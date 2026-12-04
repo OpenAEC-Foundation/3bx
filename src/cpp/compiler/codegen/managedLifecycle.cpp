@@ -164,6 +164,16 @@ bool releaseManagedValue(ParseContext &context, const DataType &type, llvm::Valu
 	return applyManagedLifecycle(context, type, value, false);
 }
 
+Section *currentFunctionLifetimeSection(ParseContext &context) {
+	if (!context.currentCodegenInstantiation)
+		return context.mainSection;
+	requireCompilerInvariant(
+		context.currentCodegenInstantiation->body && context.currentCodegenInstantiation->body->sourceSection,
+		"generated function has no inferred source section"
+	);
+	return context.currentCodegenInstantiation->body->sourceSection;
+}
+
 static void
 registerManagedStorage(ParseContext &context, llvm::Value *address, const DataType &type, Section *ownerSection, bool global) {
 	requireCompilerInvariant(address != nullptr, "managed storage registration requires an address");

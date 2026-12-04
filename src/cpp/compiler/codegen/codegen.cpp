@@ -734,8 +734,11 @@ CodegenResult generateExpressionCode(ParseContext &context, Expression *expr) {
 				llvm::AllocaInst *tempAlloca = createEntryAlloca(context, "tmp", argTypes[runtimeParameterIndex]);
 				const DataType &argumentType = argTypes[runtimeParameterIndex];
 				if (typeHasManagedLifecycle(argumentType)) {
-					Section *ownerSection = expr->range.line ? expr->range.line->section : nullptr;
-					requireCompilerInvariant(ownerSection != nullptr, "managed call temporary has no owning section");
+					// The call releases its argument temporaries after all operands have
+					// been evaluated. A nested expansion of the same flex definition
+					// must not clean up an outer call's arguments by source section.
+					Section *ownerSection = currentFunctionLifetimeSection(context);
+					requireCompilerInvariant(ownerSection != nullptr, "managed call temporary has no owning function");
 					if (!managedExpressionResultIsOwned(context, argExpr) && !retainManagedValue(context, argumentType, argVal))
 						return CodegenResult::failure();
 					registerManagedStorage(context, tempAlloca, argumentType, ownerSection);
