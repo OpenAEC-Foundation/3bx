@@ -5,7 +5,20 @@ on:
     branches: [master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
-    secrets: inherit
+    with:
+      publish_website_sdk: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+
+  website:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: ci
+    uses: OpenAEC-Foundation/dynlex-website/.github/workflows/deploy.yml@master
+    with:
+      sdk_from_ci: true
+    secrets:
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}

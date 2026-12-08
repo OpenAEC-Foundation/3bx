@@ -116,6 +116,11 @@ The reusable UI framework is maintained in [dynlex-ui](https://github.com/OpenAE
 DynLex Studio and the embeddable code editor are maintained in [dynlex-ide](https://github.com/OpenAEC-Foundation/dynlex-ide).
 This repository provides their compiler service and runtime distribution.
 
+On a push to `master`, compiler CI packages the tested browser SDK. Once CI
+passes, the pipeline calls the website repository's deployment workflow with
+that SDK. A push to the website's `master` calls the same workflow and builds
+the current compiler revision through browser CI.
+
 Export a relocatable compiler package after building the browser compiler:
 
 ```bash
