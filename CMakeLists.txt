@@ -739,6 +739,7 @@ if(DYNLEX_WEB)
         "-fexceptions"
         "-sWASM=1"
         "-sALLOW_MEMORY_GROWTH=1"
+        "-sMAXIMUM_MEMORY=4GB"
         "-sSTACK_SIZE=8388608"
         "-sMODULARIZE=1"
         "-sEXPORT_ES6=1"
