@@ -17,6 +17,13 @@ on:
         type: boolean
   workflow_call:
     inputs:
+      compiler_revision:
+        description: Build the browser compiler from this DynLex commit
+        type: string
+      publish_website_sdk:
+        description: Export the tested SDK for the website update
+        default: false
+        type: boolean
       web_only:
         required: false
         default: false
@@ -298,7 +305,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          repository: ${{ inputs.compiler_revision && 'OpenAEC-Foundation/dynlex' || github.repository }}
+          ref: ${{ inputs.compiler_revision || github.sha }}
           submodules: true
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -333,13 +343,26 @@ jobs:
       - name: Build web compiler and run smoke test
         run: ./scripts/test_web_smoke.sh
 
+      - name: Package tested browser SDK
+        if: inputs.publish_website_sdk || inputs.export_build_artifacts || vars.DYNLEX_EXPORT_BUILD_ARTIFACTS == 'true'
+        run: python3 scripts/package_web_compiler.py --output "$RUNNER_TEMP/dynlex-web-sdk.zip"
+
+      - name: Export SDK for the website
+        if: inputs.publish_website_sdk
+        uses: actions/upload-artifact@v7
+        with:
+          name: website-compiler-sdk
+          path: ${{ runner.temp }}/dynlex-web-sdk.zip
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Package tested browser build artifacts
         if: inputs.export_build_artifacts || vars.DYNLEX_EXPORT_BUILD_ARTIFACTS == 'true'
         run: |
           . scripts/llvm_toolchain.sh
           tar -C "$DYNLEX_LLVM_WEB_INSTALL_DIR/.." -czf "$RUNNER_TEMP/llvm-web.tar.gz" install
           tar -C src/web/ide/public/compiler -czf "$RUNNER_TEMP/dynlex-web-compiler.tar.gz" dynlex_web.js dynlex_web.wasm dynlex_wgsl_translator.wasm jemalloc-LICENSE.txt
-          python3 scripts/package_web_compiler.py --output "$RUNNER_TEMP/dynlex-web-sdk.zip"
           sha256sum "$RUNNER_TEMP/llvm-web.tar.gz" "$RUNNER_TEMP/dynlex-web-compiler.tar.gz" "$RUNNER_TEMP/dynlex-web-sdk.zip"
 
       - name: Export tested browser build artifacts
