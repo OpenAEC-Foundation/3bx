@@ -45,6 +45,21 @@ materializeMatchedArgument(Expression *rootExpression, PatternMatch *match, cons
 		expandMatch(rootExpression, arg, &subMatch);
 		return arg;
 	}
+	case MatchedArgument::Kind::CompactInteger: {
+		std::string_view spelling = rootExpression->range.subString.substr(argument.itemIndex);
+		size_t length = 0;
+		while (length < spelling.size() && std::isdigit(static_cast<unsigned char>(spelling[length])))
+			++length;
+		auto parsed = parseNumericLiteral(spelling.substr(0, length));
+		requireCompilerInvariant(static_cast<bool>(parsed), "matched compact integer could not be parsed");
+		auto *literal = new Expression();
+		literal->kind = Expression::Kind::Literal;
+		literal->range = rootExpression->range.subRange(argument.itemIndex, argument.itemIndex + length);
+		std::visit([&](auto value) {
+			literal->literalValue = value;
+		}, parsed.value);
+		return literal;
+	}
 	case MatchedArgument::Kind::Variable: {
 		const VariableMatch &varMatch = match->discoveredVariables[argument.itemIndex];
 		Expression *arg = new Expression();

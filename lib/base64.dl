@@ -93,6 +93,10 @@ local function decode Base64 bytes {string:source} with alphabet {C string:alpha
         return @intrinsic("construct", Base64 result, true, result, -1)
 
 the Base64 form of {string:source} means: encode Base64 bytes source with alphabet the Base64 alphabet padded true
-the Base64 URL form of {string:source} means: encode Base64 bytes source with alphabet the Base64 URL alphabet padded false
+[the Base64 URL form of {string:source}|{string:source} as URL-safe Base64] means: encode Base64 bytes source with alphabet the Base64 URL alphabet padded false
 the Base64 decoding of {string:source} means: decode Base64 bytes source with alphabet the Base64 alphabet allowing unpadded false
 the Base64 URL decoding of {string:source} means: decode Base64 bytes source with alphabet the Base64 URL alphabet allowing unpadded true
+
+flex function decode [{string:source}|{C string:source}] from Base64 into {destination}:
+    replacement:
+        @intrinsic("assign", destination, the Base64 decoding of (the string form of source))

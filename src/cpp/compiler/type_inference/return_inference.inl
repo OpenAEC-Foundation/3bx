@@ -12,6 +12,8 @@ static std::string_view definitionReturnContractViolation(const Section *section
 		return returnType.kind != DataType::Kind::Void ? std::string_view{} : "value shorthand returns nothing";
 	case DefinitionReturnContract::ReplacementValue:
 		return returnType.kind != DataType::Kind::Void ? std::string_view{} : "replacement shorthand returns nothing";
+	case DefinitionReturnContract::Boolean:
+		return returnType == DataType{DataType::Kind::Bool} ? std::string_view{} : "condition shorthand requires boolean";
 	}
 	crashCompilerBug("unknown definition return contract");
 }

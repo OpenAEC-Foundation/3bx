@@ -1,0 +1,6 @@
+tests/integration/invalid_ordinal/main.dl:12-35: Error: Invalid ordinal position or suffix
+  note: while inferring intrinsic 'require compile time' in '@intrinsic("require compile time", position > 0 and (the suffix code for position) = suffix, "Invalid ordinal position or suffix")' with arguments [a boolean, a pointer to a byte] -> an unresolved value lib/ordinal.dl:9-139
+  note: while inferring call 'the ordinal index for position with 2' with arguments [a 32-bit integer, a 32-bit integer] -> an unresolved value lib/ordinal.dl:69-106
+  note: while inferring call 'the item at (the ordinal index for position with 2) in values' with arguments [an unresolved value, an unresolved value] -> an unresolved value lib/ordinal.dl:56-117
+  note: while inferring call 'print line the 21nd item in values' with arguments [a 32-bit integer, a fixed array containing 2 items whose type is a 32-bit integer] -> an unresolved value tests/integration/invalid_ordinal/main.dl:12-35
+  note: while inferring call 'print line the 21nd item in values' with arguments [an unresolved value] -> an unresolved value tests/integration/invalid_ordinal/main.dl:1-35

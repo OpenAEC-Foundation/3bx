@@ -27,7 +27,7 @@ to get the ASCII lowercase form of {string:text}:
 to get {string:text} contains {a value:fragment}:
     return the position of fragment in text starting at 0 >= 0
 
-to get the whitespace words in {string:text}:
+to get [the whitespace words in {string:text}|{string:text} split into words]:
     set result to an empty list of string
     set cursor to 0
     loop while cursor < text's length:

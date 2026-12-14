@@ -13,4 +13,10 @@ om te krijgen verviervoudig waarde:
 
 toon verdubbel 21
 toon 7 verdrievoudigd
-print verviervoudig 11
+print line verviervoudig 11
+
+of waarde is positief: return waarde > 0
+waarde is nul wanneer: waarde = 0
+
+toon 1 is positief
+toon 0 is nul

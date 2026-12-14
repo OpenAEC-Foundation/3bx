@@ -633,7 +633,7 @@ to get {a pointer to a JSON value:value} is a JSON object:
 to get {a pointer to a JSON value:value} is not a JSON object:
     return (value = (0 as a pointer to a JSON value)) or (the kind of value != the JSON object kind)
 
-to get {a pointer to a JSON value:value} is neither a JSON object nor a JSON array:
+to get {a pointer to a JSON value:value} [is neither a JSON object nor a JSON array|is not a JSON container]:
     return value is not a JSON object and value is not a JSON array
 
 to get the JSON member index named {a value:name} in {a pointer to a JSON value:document}:
@@ -652,7 +652,7 @@ to get {a pointer to a JSON value:document} has JSON member named {a value:name}
 to get {a pointer to a JSON value:document} lacks JSON member named {a value:name}:
     return the JSON member index named name in document < 0
 
-to get the JSON member named {a value:name} in {a pointer to a JSON value:document}:
+to get the JSON member [named|for] {a value:name} in {a pointer to a JSON value:document}:
     set position to the JSON member index named name in document
     if position < 0:
         abort the program
@@ -745,7 +745,7 @@ local function the position after writing escaped JSON {string:text} into {a poi
         store 34 as a byte into output at writer
         return writer + 1
 
-to get the escaped JSON form of {string:text}:
+to get [the escaped JSON form of {string:text}|{string:text} escaped for JSON]:
     set length to the escaped JSON length of text
     set result to a new string buffer containing length bytes
     set finish to the position after writing escaped JSON text into the data of result starting at 0

@@ -418,7 +418,7 @@ to get the YAML entry at index {integer:index} in {a pointer to a YAML mapping n
         abort the program
     return the item at index in the children of parent
 
-to get {a pointer to a YAML mapping node:parent} has YAML entry named {a value:name}:
+to get {a pointer to a YAML mapping node:parent} has [YAML entry|an entry] named {a value:name}:
     return the YAML child index named the string form of name in parent >= 0
 
 to get the YAML entry named {a value:name} in {a pointer to a YAML mapping node:parent}:

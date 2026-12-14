@@ -206,6 +206,7 @@ bool expandDefinitionShorthands(ParseContext &context, SourceTransformState &sta
 		};
 		considerPrefix(syntax.actionShorthand, DefinitionShorthand::Action);
 		considerPrefix(syntax.valueShorthand, DefinitionShorthand::Value);
+		considerPrefix(syntax.conditionShorthand, DefinitionShorthand::Condition);
 		if (prefixShorthand) {
 			while (patternStart < beforeOpener.size() && std::isspace(static_cast<unsigned char>(beforeOpener[patternStart]))) {
 				patternStart++;
@@ -214,14 +215,17 @@ bool expandDefinitionShorthands(ParseContext &context, SourceTransformState &sta
 		}
 
 		if (!prefixShorthand && !startsExplicitDefinition(beforeOpener, syntax)) {
-			std::optional<size_t> replacementStart = suffixPhraseStart(beforeOpener, syntax.replacementShorthand);
-			if (replacementStart) {
-				shorthand = DefinitionShorthand::Replacement;
-				keyword = syntax.replacementShorthand;
-				keywordStart = *replacementStart;
-				patternStart = 0;
-				patternEnd = trimRight(beforeOpener.substr(0, *replacementStart)).size();
-			}
+			auto considerSuffix = [&](std::string_view candidate, DefinitionShorthand kind) {
+				std::optional<size_t> start = suffixPhraseStart(beforeOpener, candidate);
+				if (!start || candidate.size() <= keyword.size())
+					return;
+				shorthand = kind;
+				keyword = candidate;
+				keywordStart = *start;
+				patternEnd = trimRight(beforeOpener.substr(0, *start)).size();
+			};
+			considerSuffix(syntax.replacementShorthand, DefinitionShorthand::Replacement);
+			considerSuffix(syntax.replacementConditionShorthand, DefinitionShorthand::ReplacementCondition);
 		}
 
 		if (shorthand == DefinitionShorthand::None) {
@@ -246,19 +250,12 @@ bool expandDefinitionShorthands(ParseContext &context, SourceTransformState &sta
 			));
 			return false;
 		}
-		if (shorthand == DefinitionShorthand::Value && hasInlineBody) {
-			context.addDiagnostic(Diagnostic(
-				context, Diagnostic::Level::Error, "value shorthand requires multiline body",
-				Range(line, keywordStart, keywordStart + keyword.size()), "keyword", keyword
-			));
-			return false;
-		}
-
 		transformedLines.push_back(createHeaderLine(
 			context, line, indent, patternStart, patternEnd, openerStart, openerEnd, baseLogicalIndent, shorthand
 		));
-		std::string_view bodySection =
-			shorthand == DefinitionShorthand::Replacement ? syntax.replacementSectionName : syntax.executeSectionName;
+		bool isReplacement =
+			shorthand == DefinitionShorthand::Replacement || shorthand == DefinitionShorthand::ReplacementCondition;
+		std::string_view bodySection = isReplacement ? syntax.replacementSectionName : syntax.executeSectionName;
 		transformedLines.push_back(
 			createBodySectionLine(context, line, indent, bodySection, syntax.sectionOpener, openerEnd, baseLogicalIndent + 1)
 		);

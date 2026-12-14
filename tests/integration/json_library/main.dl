@@ -6,8 +6,17 @@ set document to the value of parsed
 print lines (the JSON text named "name" in document) and (the JSON boolean named "enabled" in document)
 set values to the JSON member named "values" in document
 print lines (the number of JSON items in values) and (the JSON number at index 1 in values)
+print line document is not a JSON container
+print line values is not a JSON container
+print line (the JSON value at index 0 in values) is not a JSON container
 free parsed
 
 parse "{\"missing\":}" as JSON and set invalid to it
 print lines (invalid succeeded) and (the JSON error position in invalid)
 free invalid
+
+parse "{\"entry\":[7]}" as JSON and set parsed to it
+set entry to the JSON member for "entry" in (the value of parsed)
+print line the JSON number at index 0 in entry
+print line ("line\n" escaped for JSON)
+free parsed

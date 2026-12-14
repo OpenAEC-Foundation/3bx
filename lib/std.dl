@@ -12,6 +12,11 @@ function return [nothing]:
 function return value:
     replacement:
         @intrinsic("return", value)
+flex function return value if condition:
+    replacement:
+        if condition:
+            @intrinsic("return", value)
+
 a new {type:kind} from value means: @intrinsic("construct", kind, value)
 a new {type:kind} means: @intrinsic("construct", kind)
 # --- Variables ---
@@ -25,10 +30,19 @@ function set {arguments:variables} to value:
         for each {variable} in variables:
             set variable to assigned
         set the subject to assigned
+local function the record storage for {a pointer to a value:receiver}:
+    replacement: receiver
+local function the record storage for receiver:
+    replacement: the address of receiver
+
+flex function [set the length and capacity of receiver|set receiver's length and capacity|set receiver' length and capacity] to value:
+    replacement:
+        @intrinsic("store", {target}, the record storage for receiver)
+        set (@intrinsic("property", target, "length")) and (@intrinsic("property", target, "capacity")) to value
 function ignore value:
     replacement:
         @intrinsic("discard", value)
-flex function set the subject to value:
+flex function [set the subject to|publish] value:
     replacement:
         @intrinsic("set subject", value)
 # --- Primitive types ---
@@ -73,6 +87,7 @@ numbers are {properties} means: @intrinsic("number rule", properties)
 
 [a|] pointer means: a pointer to a byte
 [a|] pointer to {type:kind} means: @intrinsic("add pointer depth", kind)
+a null {type:kind} pointer means: 0 as a pointer to kind
 [a|] pointer to {constraint:kind} means: @intrinsic("add pointer depth", kind)
 an array means: @intrinsic("array")
 [an|] array of {fixed integer:count} [item|items] means: @intrinsic("array", count)
@@ -115,6 +130,17 @@ the function named {fixed C string:name} means: @intrinsic("function", name)
 # --- Pointers ---
 
 the address of variable means: @intrinsic("address of", variable)
+
+flex function point link at place:
+    replacement:
+        set link to the address of place
+
+to swap left and right:
+    set leftAddress to the address of left
+    set rightAddress to the address of right
+    set previous to the value at leftAddress
+    store (the value at rightAddress) at leftAddress
+    store previous at rightAddress
 the value at address means: @intrinsic("dereference", address)
 to abort the program: @intrinsic("call", "libc", "abort", nothing)
 flex function deallocate {a pointer to a value:address}:
@@ -134,6 +160,12 @@ flex function initialize value at address:
 flex function destroy the value at address:
     replacement:
         @intrinsic("destroy at", address)
+to destroy the first {integer:count} [item|items] in data:
+    if count < 0:
+        abort the program
+    loop index from 0 to count:
+        destroy the value at (data + index)
+
 the element at {index} in {aggregate} means: @intrinsic("extract element", aggregate, index)
 the aggregate formed by replacing element {index} in {aggregate} with {value} means: @intrinsic("insert element", aggregate, index, value)
 the item at index in address means: @intrinsic("dereference", address + index)
@@ -405,6 +437,11 @@ function the square root of value:
     execute:
         return @intrinsic("sqrt", value)
 
+function value is less than tolerance away from target:
+    before: $ or $, $ and $
+    replacement:
+        (the absolute value of (value - target)) < tolerance
+
 function the absolute value of magnitude:
     after: default
     execute:
@@ -566,6 +603,10 @@ flex section [loop |]while condition:
     replacement:
         loop while condition
 
+flex section until condition:
+    replacement:
+        loop while not condition
+
 flex section loop count [time|times]:
     replacement:
         @intrinsic("store", iteration, 0)
@@ -580,12 +621,37 @@ flex section loop index from start to end:
             execute the body
             @intrinsic("store", index, index + 1)
 
+flex section loop index from start to end in steps of {fixed integer:step}:
+    replacement:
+        @intrinsic("require compile time", step > 0, "A loop step must be positive")
+        @intrinsic("store", index, start)
+        @intrinsic("store", {advanced}, true)
+        loop while advanced and index < end:
+            execute the body
+            @intrinsic("store", {next}, index + step)
+            @intrinsic("store", advanced, next > index)
+            @intrinsic("store", index, next)
+
 flex section for each item [at index|] in values:
     replacement:
         @intrinsic("store", {collection}, values)
         loop index from 0 to the length of collection:
             @intrinsic("store", item, the item at index in collection)
             execute the body
+
+flex section for each item [at index|] in values backwards:
+    replacement:
+        @intrinsic("store", {collection}, values)
+        loop {position} from (the length of collection) down to 0:
+            @intrinsic("store", index, position - 1)
+            @intrinsic("store", item, the item at index in collection)
+            execute the body
+
+flex section for each item [at index|] in values that is valid:
+    replacement:
+        for each item at index in values:
+            if (item is valid):
+                execute the body
 
 flex section loop index from start through end:
     replacement:
@@ -601,7 +667,7 @@ flex section loop index from start down to end:
             execute the body
             @intrinsic("store", index, index - 1)
 
-flex section loop index from start down through end:
+flex section [loop index from start down through end|count index down from start to end]:
     replacement:
         @intrinsic("store", index, start)
         loop while index >= end:
@@ -611,6 +677,10 @@ flex section loop index from start down through end:
 flex section if condition:
     replacement:
         @intrinsic("if", condition)
+
+flex section unless condition:
+    replacement:
+        @intrinsic("if", not condition)
 
 flex section else if condition:
     replacement:

@@ -19,4 +19,4 @@ struct MembersSection : public ListingSection {
 	Range nextFieldAlignmentRange;
 };
 
-bool parseFieldDeclaration(ParseContext &context, Range fieldRange, struct ClassSection *section);
+bool parseClassMemberLine(ParseContext &context, CodeLine *line, struct ClassSection *section);

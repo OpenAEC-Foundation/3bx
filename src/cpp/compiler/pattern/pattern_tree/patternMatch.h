@@ -25,7 +25,7 @@ struct AcceptedLiteralMatch {
 };
 
 struct MatchedArgument {
-	enum class Kind { Expression, SubMatch, Variable };
+	enum class Kind { Expression, SubMatch, Variable, CompactInteger };
 
 	size_t argumentIndex{};
 	Kind kind{};

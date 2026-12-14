@@ -300,15 +300,15 @@ to get {string:text} contains a match for {regular expression:expression}:
 to get {C string:text} contains a match for {regular expression:expression}:
     return the string form of text contains a match for expression
 
-to get {string:text} matches the regular expression described by {string:pattern}:
+to get {string:text} matches [the regular expression described by|the regex in] {string:pattern}:
     compile pattern as a regular expression and set compiled to it
     return text matches compiled
 
-to get {string:text} matches the regular expression described by {C string:pattern}:
+to get {string:text} matches [the regular expression described by|the regex in] {C string:pattern}:
     compile pattern as a regular expression and set compiled to it
     return text matches compiled
 
-to get {C string:text} matches the regular expression described by {C string:pattern}:
+to get {C string:text} matches [the regular expression described by|the regex in] {C string:pattern}:
     set source to the string form of text
     set syntax to the string form of pattern
     compile syntax as a regular expression and set compiled to it

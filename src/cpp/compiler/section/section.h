@@ -62,6 +62,7 @@ enum class DefinitionReturnContract {
 	Nothing,
 	Value,
 	ReplacementValue,
+	Boolean,
 };
 
 struct InstantiationKey {

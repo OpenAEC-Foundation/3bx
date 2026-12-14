@@ -1,0 +1,1 @@
+tests/required/whether_requires_boolean/main.dl:9-26: Error: Condition 'the sample passes' must return a boolean

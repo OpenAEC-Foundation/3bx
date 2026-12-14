@@ -4,4 +4,9 @@ true
 3
 2.5
 false
+false
+true
+false
 11
+7
+"line\n"

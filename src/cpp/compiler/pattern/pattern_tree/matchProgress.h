@@ -104,6 +104,7 @@ struct MatchContinuationStateHash {
 struct CompletedMatchState {
 	const PatternTreeNode *currentNode{};
 	size_t sourceElementIndex{};
+	size_t sourceCharIndex{};
 	size_t sourceArgumentIndex{};
 	size_t patternStartPos{};
 	size_t patternPos{};
@@ -119,6 +120,7 @@ struct CompletedMatchProgress {
 	PatternTreeNode *currentNode{};
 	const PatternMatch *match{};
 	size_t sourceElementIndex{};
+	size_t sourceCharIndex{};
 	size_t sourceArgumentIndex{};
 	size_t patternStartPos{};
 	size_t patternPos{};
