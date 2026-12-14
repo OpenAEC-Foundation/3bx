@@ -56,16 +56,31 @@ std::string wasmOutputPath(const ParseContext::Options &options) {
 	return options.outputPath.empty() ? options.inputPath + ".wasm" : options.outputPath;
 }
 
-std::unique_ptr<llvm::Module> optimizeWASMModule(
-	ParseContext &context, llvm::LLVMContext &llvmContext, const std::string &identifier, std::string_view generatedIR
-) {
+WASMModuleInput prepareWASMModule(ParseContext &context) {
+	sortModuleSymbols(*context.llvmModule);
+	return {context.llvmModule->getModuleIdentifier(), serializeCachedModule(*context.llvmModule)};
+}
+
+static std::unique_ptr<llvm::Module>
+readWASMModule(llvm::LLVMContext &llvmContext, const std::string &identifier, std::string_view generatedIR) {
 	// The serialized IR is the optimizer input on both clean and incremental builds.
 	// Reading it also resets LLVM's in-memory value naming and use-list order.
 	auto module = parseCachedModule(generatedIR, llvmContext);
 	module->setModuleIdentifier(identifier);
-	consumeDebugIRProducts(*module);
+	return module;
+}
+
+static void optimizeWASMModule(ParseContext &context, llvm::Module &module) {
+	consumeDebugIRProducts(module);
 	if (context.options.optimizationLevel)
-		optimizeLLVMModule(context, *module);
+		optimizeLLVMModule(context, module);
+}
+
+std::unique_ptr<llvm::Module> optimizeWASMModule(
+	ParseContext &context, llvm::LLVMContext &llvmContext, const std::string &identifier, std::string_view generatedIR
+) {
+	auto module = readWASMModule(llvmContext, identifier, generatedIR);
+	optimizeWASMModule(context, *module);
 	return module;
 }
 
@@ -110,9 +125,8 @@ std::vector<WASMObjectPartition> prepareWASMObjectPartitions(llvm::Module &modul
 	return partitions;
 }
 
-std::unique_ptr<llvm::Module> cloneWASMObjectPartition(
-	const llvm::Module &module, const WASMObjectPartition &partition, ModulePartitionCloneWork &work
-) {
+std::unique_ptr<llvm::Module>
+cloneWASMObjectPartition(const llvm::Module &module, const WASMObjectPartition &partition, ModulePartitionCloneWork &work) {
 	auto part = cloneModulePartition(module, partition.definitions, work);
 	if (!partition.containsAssembly)
 		part->setModuleInlineAsm("");
@@ -187,7 +201,7 @@ bool linkWASMObjects(ParseContext &context, std::span<const std::string> objectP
 	return true;
 }
 
-bool emitWASMModule(ParseContext &context) {
+bool emitWASMModule(ParseContext &context, WASMModuleInput input) {
 	llvm::SmallString<128> directory;
 	if (std::error_code error = llvm::sys::fs::createUniqueDirectory("dynlex-wasm", directory)) {
 		context.addDiagnostic(
@@ -200,9 +214,9 @@ bool emitWASMModule(ParseContext &context) {
 			llvm::errs() << "Failed to clean WebAssembly build directory: " << error.message() << '\n';
 	});
 	llvm::LLVMContext llvmContext;
-	auto module = optimizeWASMModule(
-		context, llvmContext, context.llvmModule->getModuleIdentifier(), serializeCachedModule(*context.llvmModule)
-	);
+	auto module = readWASMModule(llvmContext, input.identifier, input.bitcode);
+	input = {};
+	optimizeWASMModule(context, *module);
 	const auto partitions = prepareWASMObjectPartitions(*module);
 	std::vector<std::string> objects;
 	objects.reserve(partitions.size());

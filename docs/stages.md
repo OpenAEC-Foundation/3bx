@@ -297,6 +297,9 @@ the inferred body; retaining only types loses metadata needed by code generation
 Nested trial contexts look up expression constants through the complete enclosing
 trial chain. Each context owns its writes, including unknown values that shadow
 an enclosing constant; committing or rolling back a trial preserves that ownership.
+Expressions, typed clones and trial undo records share constant storage until a
+write. Unknown values share one empty slot. An undo record distinguishes that
+slot from an absent entry so rollback can restore the enclosing lookup rules.
 
 Incremental inference retains diagnostics as concrete-unit products. A warning
 in one function does not exclude unrelated functions in the same file from reuse.
@@ -1260,6 +1263,12 @@ Internal function generation preserves each runtime argument's storage address s
 the inferred instantiation. Forwarding a global reference retains its original storage; local and global references can
 therefore select distinct LLVM functions for the same inferred argument types.
 A Boolean's LLVM `i1` type alone does not guarantee a canonical C Boolean.
+
+For browser program builds, the compiler first serializes the verified LLVM module
+in symbol order and resolves diagnostic ranges while their source lines are alive.
+It then releases the inferred trees and original module. The optimizer reads the
+serialized module into a fresh LLVM context and releases the bitcode before running
+the optimization passes. Shader builds retain the original context for reflection.
 
 WebAssembly object emission is followed by the pinned LLD WebAssembly driver, embedded in both native and browser
 compilers. Each link consumes the compiler's relocatable objects and uses one thread, including in single-threaded Web Workers.

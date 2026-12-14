@@ -175,12 +175,19 @@ static std::optional<CompileTimeValue> parseCompileTimeNumericToken(std::string_
 
 CompileTimeValue getExpressionCompileTimeValue(const Expression *expr) {
 	requireCompilerInvariant(expr != nullptr, "compile-time value lookup received a null expression");
-	return expr->compileTimeValue;
+	return expr->compileTimeValue.read();
+}
+
+void storeCompileTimeValue(CopyOnWrite<CompileTimeValue> &slot, const CompileTimeValue &value) {
+	if (isCompileTimeKnown(value))
+		slot.write() = value;
+	else
+		slot.reset();
 }
 
 void setExpressionCompileTimeValue(Expression *expr, const CompileTimeValue &value) {
 	requireCompilerInvariant(expr != nullptr, "compile-time value assignment received a null expression");
-	expr->compileTimeValue = value;
+	storeCompileTimeValue(expr->compileTimeValue, value);
 }
 
 CompileTimeValue resolveImmediateCompileTimeValue(const Expression *expr) {

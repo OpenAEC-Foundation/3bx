@@ -100,15 +100,10 @@ static void observeGroupingProbe(const InferenceContext &probe, InferenceContext
 static bool groupingCanExchangeOperands(Expression *expression) {
 	if (!expressionHasGroupingShape(expression))
 		return false;
-	size_t arguments = groupingArgumentCount(expression);
-	if (!arguments)
-		return false;
+	expression = unconvertedExpression(expression);
 	const bool left = startsWithArgument(expression), right = endsWithArgument(expression);
 	auto canExchange = [&](size_t index) {
-		int slot = groupingArgumentIndex(expression, index);
-		if (slot < 0)
-			return false;
-		Expression *operand = unconvertedExpression(unconvertedExpression(expression)->arguments.at(slot));
+		Expression *operand = unconvertedExpression(expression->arguments.at(index));
 		if (operand->isExplicitGroup || !expressionHasGroupingShape(operand))
 			return false;
 		const bool operandLeft = startsWithArgument(operand), operandRight = endsWithArgument(operand);
@@ -118,7 +113,7 @@ static bool groupingCanExchangeOperands(Expression *expression) {
 			return false;
 		return (left && right) || left != operandLeft || right != operandRight;
 	};
-	return (left && canExchange(0)) || (right && canExchange(arguments - 1));
+	return (left && canExchange(0)) || (right && canExchange(expression->arguments.size() - 1));
 }
 
 static void prepareGroupingSourceNodes(CodeLine *line) {

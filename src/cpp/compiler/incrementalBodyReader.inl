@@ -301,7 +301,7 @@ class InferenceBodyReader {
 		};
 		result.kind = static_cast<Expression::Kind>(field(Field::Kind).get<int>());
 		result.type = type(field(Field::Type));
-		result.compileTimeValue = value(field(Field::Value));
+		setExpressionCompileTimeValue(&result, value(field(Field::Value)));
 		result.memoryFacts = {
 			diagnostic(field(Field::Memory).at(0)), diagnostic(field(Field::Memory).at(1)),
 			diagnostic(field(Field::Memory).at(2))
@@ -403,10 +403,6 @@ class InferenceBodyReader {
 		}
 		result.isSubMatch = field(Field::Submatch).get<bool>();
 		result.isExplicitGroup = field(Field::Grouped).get<bool>();
-		result.groupingArgumentIndices = field(Field::GroupIndices).get<std::vector<int>>();
-		result.groupingArgumentHasAdjacentSiblingSlot = field(Field::Adjacent).get<std::vector<bool>>();
-		result.groupingStartsWithArgument = field(Field::StartsArgument).get<bool>();
-		result.groupingEndsWithArgument = field(Field::EndsArgument).get<bool>();
 	}
 	template <class T> static std::optional<T> optional(const Json &value) {
 		return value.is_null() ? std::nullopt : std::optional<T>{value.get<T>()};

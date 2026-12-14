@@ -24,7 +24,7 @@ static bool ensurePureExecutionBody(
 		Expression &argument = arguments[index];
 		argument.kind = Expression::Kind::TypedPlaceholder;
 		argument.type = instantiation.argumentTypes[index];
-		argument.compileTimeValue = values[index].second;
+		setExpressionCompileTimeValue(&argument, values[index].second);
 		argument.range = Range(section->openingLine, section->openingLine->patternText);
 		bindings.emplace_back(values[index].first, &argument);
 	}

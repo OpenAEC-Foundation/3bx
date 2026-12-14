@@ -453,7 +453,7 @@ class InferenceBodyWriter {
 		field(Field::Reference, std::move(reference));
 		field(Field::Kind, static_cast<int>(item.kind));
 		field(Field::Type, type(item.type));
-		field(Field::Value, value(readValue ? readValue(&item) : item.compileTimeValue));
+		field(Field::Value, value(readValue ? readValue(&item) : item.compileTimeValue.read()));
 		field(
 			Field::Memory,
 			Json::array(
@@ -511,10 +511,6 @@ class InferenceBodyWriter {
 		field(Field::Arguments, std::move(arguments));
 		field(Field::Submatch, item.isSubMatch);
 		field(Field::Grouped, item.isExplicitGroup);
-		field(Field::GroupIndices, item.groupingArgumentIndices);
-		field(Field::Adjacent, item.groupingArgumentHasAdjacentSiblingSlot);
-		field(Field::StartsArgument, item.groupingStartsWithArgument);
-		field(Field::EndsArgument, item.groupingEndsWithArgument);
 		return record;
 	}
 	template <class T> static Json optional(const std::optional<T> &value) { return value ? Json(*value) : Json(nullptr); }

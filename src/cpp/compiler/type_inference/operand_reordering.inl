@@ -94,7 +94,7 @@ static void resetExpressionTypes(Expression *expr, ExpressionNodeSet &visited) {
 	Expression *inferredFlexExpansion = expr->inferredFlexExpansion;
 	if (expr->kind != Expression::Kind::Literal && expr->kind != Expression::Kind::TypedPlaceholder)
 		expr->type = {};
-	expr->compileTimeValue = {};
+	expr->compileTimeValue.reset();
 	expr->memoryFacts = {};
 	expr->selectedPatternDefinition = nullptr;
 	expr->selectedPatternPathIndex = std::nullopt;
@@ -329,27 +329,7 @@ static void applyGroupingSnapshot(const GroupingSnapshot &snapshot) {
 
 static bool expressionHasGroupingShape(Expression *expression) {
 	expression = unconvertedExpression(expression);
-	if (expression->kind == Expression::Kind::PatternCall && !expression->arguments.empty())
-		return true;
-	return !expression->groupingArgumentIndices.empty();
-}
-
-static size_t groupingArgumentCount(Expression *expression) {
-	expression = unconvertedExpression(expression);
-	if (expression->kind == Expression::Kind::PatternCall)
-		return expression->arguments.size();
-	return expression->groupingArgumentIndices.size();
-}
-
-static int groupingArgumentIndex(Expression *expression, size_t sourceArgumentIndex) {
-	expression = unconvertedExpression(expression);
-	if (!expression)
-		return -1;
-	if (expression->kind == Expression::Kind::PatternCall)
-		return static_cast<int>(sourceArgumentIndex);
-	if (sourceArgumentIndex >= expression->groupingArgumentIndices.size())
-		return -1;
-	return expression->groupingArgumentIndices[sourceArgumentIndex];
+	return expression->kind == Expression::Kind::PatternCall && !expression->arguments.empty();
 }
 
 static bool startsWithArgument(Expression *expression);
@@ -564,23 +544,18 @@ static int countMatchedParameters(Expression *expression, PatternDefinition *def
 // There can never be multiple left or right boundary slots.
 static bool startsWithArgument(Expression *expression) {
 	expression = unconvertedExpression(expression);
-	if (expression->kind == Expression::Kind::PatternCall)
-		return expression->patternMatch->nodesPassed.front()->type == PatternElement::Type::Variable;
-	return expression->groupingStartsWithArgument;
+	return expression->kind == Expression::Kind::PatternCall &&
+		   expression->patternMatch->nodesPassed.front()->type == PatternElement::Type::Variable;
 }
 
 static bool endsWithArgument(Expression *expression) {
 	expression = unconvertedExpression(expression);
-	if (expression->kind == Expression::Kind::PatternCall)
-		return expression->patternMatch->nodesPassed.back()->type == PatternElement::Type::Variable;
-	return expression->groupingEndsWithArgument;
+	return expression->kind == Expression::Kind::PatternCall &&
+		   expression->patternMatch->nodesPassed.back()->type == PatternElement::Type::Variable;
 }
 
 static bool argumentHasAdjacentSiblingSlot(Expression *expression, size_t argumentIndex) {
 	expression = unconvertedExpression(expression);
-	if (expression->kind != Expression::Kind::PatternCall) {
-		return expression->groupingArgumentHasAdjacentSiblingSlot[argumentIndex];
-	}
 	if (!expression->patternMatch || !expression->patternMatch->matchedEndNode)
 		return false;
 	for (PatternDefinition *definition : expression->patternMatch->matchingDefinitions) {
@@ -717,8 +692,8 @@ class GroupingInferenceTransaction {
 			requireCompilerInvariant(savedTrialJournal, "nested grouping inference transaction has no parent journal");
 			savedTrialJournal->absorb(std::move(journal));
 		} else {
-			for (const auto &[expression, value] : context.trialExpressionValues)
-				setExpressionCompileTimeValue(expression, value);
+			for (auto &[expression, value] : context.trialExpressionValues)
+				expression->compileTimeValue = std::move(value);
 			commitTrialCodeLineGroupings(context);
 			for (const auto &[definition, instantiation] : context.trialCallableInstantiations) {
 				requireCompilerInvariant(

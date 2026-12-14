@@ -39,11 +39,7 @@
 	X(Intrinsic, "intrinsic")                                                                                                  \
 	X(Arguments, "arguments")                                                                                                  \
 	X(Submatch, "submatch")                                                                                                    \
-	X(Grouped, "grouped")                                                                                                      \
-	X(GroupIndices, "group_indices")                                                                                           \
-	X(Adjacent, "adjacent")                                                                                                    \
-	X(StartsArgument, "starts_argument")                                                                                       \
-	X(EndsArgument, "ends_argument")
+	X(Grouped, "grouped")
 
 enum class InferenceBodyExpressionField : size_t {
 #define DYNLEX_INFERENCE_EXPRESSION_ENUM(name, text) name,

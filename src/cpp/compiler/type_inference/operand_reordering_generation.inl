@@ -124,11 +124,10 @@ static GroupingGenerator<GroupingGenerationStep> generatePrioritizedGroupingArgu
 		co_return;
 	}
 
-	int actualArgumentIndex = groupingArgumentIndex(parentExpression, sourceArgumentIndex);
 	bool isLeftBoundaryArgument = hasLeftEdge && sourceArgumentIndex == 0;
 	bool isRightBoundaryArgument =
-		hasRightEdge && sourceArgumentIndex + 1 == static_cast<int>(groupingArgumentCount(parentExpression));
-	if (actualArgumentIndex < 0 || (!includeBoundaryArguments && (isLeftBoundaryArgument || isRightBoundaryArgument))) {
+		hasRightEdge && sourceArgumentIndex + 1 == static_cast<int>(unconvertedExpression(parentExpression)->arguments.size());
+	if (!includeBoundaryArguments && (isLeftBoundaryArgument || isRightBoundaryArgument)) {
 		auto remainingChoices = generatePrioritizedGroupingArgumentChoices(
 			parentExpression, hasLeftEdge, hasRightEdge, includeBoundaryArguments, sourceArgumentIndex - 1, state
 		);
@@ -137,21 +136,21 @@ static GroupingGenerator<GroupingGenerationStep> generatePrioritizedGroupingArgu
 		co_return;
 	}
 
-	Expression *savedArgument = unconvertedExpression(parentExpression)->arguments[actualArgumentIndex];
+	Expression *savedArgument = unconvertedExpression(parentExpression)->arguments[sourceArgumentIndex];
 	Expression *argumentExpression = savedArgument;
 	bool forceLocalArgument = argumentHasAdjacentSiblingSlot(parentExpression, sourceArgumentIndex);
 	auto argumentChoices = generatePrioritizedGroupingChoices(
 		argumentExpression, isLeftBoundaryArgument || isRightBoundaryArgument, false, forceLocalArgument, true, state
 	);
 	while (argumentChoices.next()) {
-		unconvertedExpression(parentExpression)->arguments[actualArgumentIndex] = argumentExpression;
+		unconvertedExpression(parentExpression)->arguments[sourceArgumentIndex] = argumentExpression;
 		auto remainingChoices = generatePrioritizedGroupingArgumentChoices(
 			parentExpression, hasLeftEdge, hasRightEdge, includeBoundaryArguments, sourceArgumentIndex - 1, state
 		);
 		while (remainingChoices.next())
 			co_yield GroupingGenerationStep{};
 	}
-	unconvertedExpression(parentExpression)->arguments[actualArgumentIndex] = savedArgument;
+	unconvertedExpression(parentExpression)->arguments[sourceArgumentIndex] = savedArgument;
 }
 
 static GroupingGenerator<GroupingGenerationStep> generatePrioritizedGroupingChoices(
@@ -175,7 +174,7 @@ static GroupingGenerator<GroupingGenerationStep> generatePrioritizedGroupingChoi
 	bool hasRightEdge = endsWithArgument(parentExpression);
 	auto argumentChoices = generatePrioritizedGroupingArgumentChoices(
 		parentExpression, hasLeftEdge, hasRightEdge, includeBoundaryArguments,
-		static_cast<int>(groupingArgumentCount(parentExpression)) - 1, state
+		static_cast<int>(unconvertedExpression(parentExpression)->arguments.size()) - 1, state
 	);
 	while (argumentChoices.next())
 		co_yield GroupingGenerationStep{};
@@ -197,9 +196,6 @@ canClaimGroupingSpan(int start, int end, int rootIndex, Expression *rootExpressi
 		return false;
 	bool hasLeftEdge = startsWithArgument(rootExpression);
 	bool hasRightEdge = endsWithArgument(rootExpression);
-	size_t sourceArgumentCount = groupingArgumentCount(rootExpression);
-	if ((hasLeftEdge || hasRightEdge) && sourceArgumentCount == 0)
-		return false;
 	if (hasLeftEdge && rootIndex == start)
 		return false;
 	if (hasRightEdge && rootIndex == end)
@@ -233,7 +229,8 @@ struct GroupingParentOperand {
 };
 
 static bool isBinaryInfixGroupingOperator(Expression *expression) {
-	return startsWithArgument(expression) && endsWithArgument(expression) && groupingArgumentCount(expression) == 2;
+	return startsWithArgument(expression) && endsWithArgument(expression) &&
+		   unconvertedExpression(expression)->arguments.size() == 2;
 }
 
 static bool permitsGroupingOperand(const std::optional<GroupingParentOperand> &parentOperand, Expression *operand) {
@@ -276,7 +273,7 @@ static GroupingGenerator<Expression *> generateFlatExpressionGroupings(
 );
 
 static GroupingGenerator<Expression *> generateRightExpressionGroupings(
-	Expression *rootExpression, int rootIndex, int end, bool hasRightEdge, int rightArgumentIndex, Expression *savedRight,
+	Expression *rootExpression, int rootIndex, int end, bool hasRightEdge, Expression *savedRight,
 	GroupingGenerationState &state
 ) {
 	if (!hasRightEdge) {
@@ -293,13 +290,13 @@ static GroupingGenerator<Expression *> generateRightExpressionGroupings(
 		Expression *rightResult = rightGroupings.current();
 		if (expressionContains(rightResult, rootExpression))
 			continue;
-		unconvertedExpression(rootExpression)->arguments[rightArgumentIndex] = rightResult;
+		unconvertedExpression(rootExpression)->arguments.back() = rightResult;
 		Expression *candidateRoot = rootExpression;
 		auto choices = generatePrioritizedGroupingChoices(candidateRoot, true, true, false, true, state);
 		while (choices.next())
 			co_yield rootExpression;
 	}
-	unconvertedExpression(rootExpression)->arguments[rightArgumentIndex] = savedRight;
+	unconvertedExpression(rootExpression)->arguments.back() = savedRight;
 }
 
 static GroupingGenerator<Expression *> generateFlatExpressionGroupings(
@@ -345,13 +342,9 @@ static GroupingGenerator<Expression *> generateFlatExpressionGroupings(
 				start, rootIndex - 1, state, GroupingParentOperand{rootExpression, true}
 			)))
 			continue;
-		size_t sourceArgumentCount = groupingArgumentCount(rootExpression);
-		int leftArgumentIndex = hasLeftEdge ? groupingArgumentIndex(rootExpression, 0) : -1;
-		int rightArgumentIndex = hasRightEdge ? groupingArgumentIndex(rootExpression, sourceArgumentCount - 1) : -1;
-		Expression *savedLeft =
-			leftArgumentIndex >= 0 ? unconvertedExpression(rootExpression)->arguments[leftArgumentIndex] : nullptr;
-		Expression *savedRight =
-			rightArgumentIndex >= 0 ? unconvertedExpression(rootExpression)->arguments[rightArgumentIndex] : nullptr;
+		const auto &arguments = unconvertedExpression(rootExpression)->arguments;
+		Expression *savedLeft = hasLeftEdge ? arguments.front() : nullptr;
+		Expression *savedRight = hasRightEdge ? arguments.back() : nullptr;
 		bool inserted = state.fixedGroupingRoots.insert(rootExpression).second;
 
 		if (hasLeftEdge) {
@@ -361,26 +354,24 @@ static GroupingGenerator<Expression *> generateFlatExpressionGroupings(
 				Expression *leftResult = leftGroupings.current();
 				if (expressionContains(leftResult, rootExpression))
 					continue;
-				unconvertedExpression(rootExpression)->arguments[leftArgumentIndex] = leftResult;
-				auto rightGroupings = generateRightExpressionGroupings(
-					rootExpression, rootIndex, end, hasRightEdge, rightArgumentIndex, savedRight, state
-				);
+				unconvertedExpression(rootExpression)->arguments.front() = leftResult;
+				auto rightGroupings =
+					generateRightExpressionGroupings(rootExpression, rootIndex, end, hasRightEdge, savedRight, state);
 				while (rightGroupings.next())
 					co_yield rightGroupings.current();
-				unconvertedExpression(rootExpression)->arguments[leftArgumentIndex] = savedLeft;
+				unconvertedExpression(rootExpression)->arguments.front() = savedLeft;
 			}
 		} else {
-			auto rightGroupings = generateRightExpressionGroupings(
-				rootExpression, rootIndex, end, hasRightEdge, rightArgumentIndex, savedRight, state
-			);
+			auto rightGroupings =
+				generateRightExpressionGroupings(rootExpression, rootIndex, end, hasRightEdge, savedRight, state);
 			while (rightGroupings.next())
 				co_yield rightGroupings.current();
 		}
 
-		if (leftArgumentIndex >= 0)
-			unconvertedExpression(rootExpression)->arguments[leftArgumentIndex] = savedLeft;
-		if (rightArgumentIndex >= 0)
-			unconvertedExpression(rootExpression)->arguments[rightArgumentIndex] = savedRight;
+		if (hasLeftEdge)
+			unconvertedExpression(rootExpression)->arguments.front() = savedLeft;
+		if (hasRightEdge)
+			unconvertedExpression(rootExpression)->arguments.back() = savedRight;
 		if (inserted)
 			state.fixedGroupingRoots.erase(rootExpression);
 	}
@@ -416,18 +407,12 @@ static void collectFlatGroupingNodes(Expression *expr, GroupingGenerationState &
 
 		bool hasLeftEdge = startsWithArgument(expression);
 		bool hasRightEdge = endsWithArgument(expression);
-		size_t sourceArgumentCount = groupingArgumentCount(expression);
-		if (hasRightEdge && sourceArgumentCount > 0) {
-			int rightArgumentIndex = groupingArgumentIndex(expression, sourceArgumentCount - 1);
-			if (rightArgumentIndex >= 0)
-				pending.push({unconvertedExpression(expression)->arguments[rightArgumentIndex], true, false, false});
-		}
+		const auto &arguments = unconvertedExpression(expression)->arguments;
+		if (hasRightEdge)
+			pending.push({arguments.back(), true, false, false});
 		pending.push({expression, frame.isOnBoundary, frame.isRoot, true});
-		if (hasLeftEdge && sourceArgumentCount > 0) {
-			int leftArgumentIndex = groupingArgumentIndex(expression, 0);
-			if (leftArgumentIndex >= 0)
-				pending.push({unconvertedExpression(expression)->arguments[leftArgumentIndex], true, false, false});
-		}
+		if (hasLeftEdge)
+			pending.push({arguments.front(), true, false, false});
 	}
 }
 

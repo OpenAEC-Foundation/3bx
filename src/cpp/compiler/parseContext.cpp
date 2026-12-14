@@ -303,10 +303,6 @@ Expression *cloneExpressionTreeImpl(
 		expression->reusableTemplateExpression ? expression->reusableTemplateExpression : expression;
 	clone->isSubMatch = expression->isSubMatch;
 	clone->isExplicitGroup = expression->isExplicitGroup;
-	clone->groupingArgumentIndices = expression->groupingArgumentIndices;
-	clone->groupingArgumentHasAdjacentSiblingSlot = expression->groupingArgumentHasAdjacentSiblingSlot;
-	clone->groupingStartsWithArgument = expression->groupingStartsWithArgument;
-	clone->groupingEndsWithArgument = expression->groupingEndsWithArgument;
 	clone->type = preserveInferenceMetadata ? expression->type : DataType{};
 	clone->selectedPatternDefinition = preserveInferenceMetadata ? expression->selectedPatternDefinition : nullptr;
 	clone->selectedPatternPathIndex = preserveInferenceMetadata ? expression->selectedPatternPathIndex : std::nullopt;
@@ -315,7 +311,8 @@ Expression *cloneExpressionTreeImpl(
 	clone->selectedInstantiation = preserveInferenceMetadata ? expression->selectedInstantiation : nullptr;
 	clone->subjectSetter = nullptr;
 	clone->subjectPlace = nullptr;
-	clone->compileTimeValue = preserveInferenceMetadata ? expression->compileTimeValue : CompileTimeValue{};
+	if (preserveInferenceMetadata)
+		clone->compileTimeValue = expression->compileTimeValue;
 	clone->arguments.reserve(expression->arguments.size());
 	for (Expression *argument : expression->arguments)
 		clone->arguments.push_back(cloneExpressionTreeImpl(storage, argument, preserveInferenceMetadata, owningBody));

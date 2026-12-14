@@ -67,7 +67,8 @@ struct Expression {
 
 	Kind kind = Kind::Pending;
 	DataType type;
-	CompileTimeValue compileTimeValue{};
+	// Most nodes have no constant. Share the empty value and detach only on a known result.
+	CopyOnWrite<CompileTimeValue> compileTimeValue;
 	MemoryFacts memoryFacts;
 	std::uint64_t inferenceRevision = 0;
 	Range range;
@@ -165,19 +166,6 @@ struct Expression {
 	// Grouped expressions are inferred independently and should not be flattened
 	// back into surrounding operator regrouping.
 	bool isExplicitGroup = false;
-
-	// For expanded flex roots: actual argument indices that correspond to the
-	// source pattern's parameter slots, in source order.
-	std::vector<int> groupingArgumentIndices;
-	// For each source-order grouping argument slot above, whether it had an
-	// adjacent sibling parameter slot in the original matched pattern.
-	std::vector<bool> groupingArgumentHasAdjacentSiblingSlot;
-	// For expanded flex roots: whether the original matched pattern started or
-	// ended with an argument slot. This lets operand regrouping keep working
-	// after flex expansion removes the original PatternCall node.
-	bool groupingStartsWithArgument = false;
-	bool groupingEndsWithArgument = false;
-	// Precedence of the source pattern that expanded into this expression root.
 };
 
 // Own nodes independently of their mutable operand grouping. Argument pointers
