@@ -431,7 +431,8 @@ Changed declaration products invalidate settled body units whose matches or
 candidate sets could change. Individual settled lookups use candidate fingerprints
 when a whole unit cannot replay. These fingerprints include the definition
 signatures whose required literals can occur in the reference, including numeric
-spellings and wildcard-start patterns. Adding an overload can invalidate a cached
+spellings, possible literal fragments in compact words, and wildcard-start
+patterns. Adding an overload can invalidate a cached
 success or failure. Required-literal paths and query literals are sorted and
 unique. `matcher_key_computations` and `matcher_signature_lookups` report work on
 these fingerprints separately from matcher executions.

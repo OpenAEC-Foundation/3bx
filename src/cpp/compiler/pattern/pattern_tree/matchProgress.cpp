@@ -1,4 +1,5 @@
 #include "matchProgress.h"
+#include "compactSpelling.h"
 #include "compiler.h"
 #include "dataSections.h"
 #include "numericLiteral.h"
@@ -135,16 +136,6 @@ remainingPatternElement(const PatternReference *reference, size_t elementIndex, 
 	if (charIndex > 0 && charIndex < text.size())
 		text.remove_prefix(charIndex);
 	return {true, element.type, text};
-}
-
-// A declaration can consume the letter run before an adjacent decimal capture.
-static size_t compactLiteralPrefix(std::string_view text) {
-	size_t length = 0;
-	while (length < text.size() && std::isalpha(static_cast<unsigned char>(text[length])))
-		++length;
-	if (length != 0 && length < text.size() && std::isdigit(static_cast<unsigned char>(text[length])))
-		return length;
-	return 0;
 }
 
 // A literal continuation belongs to the enclosing pattern. Prefer reaching it
@@ -737,9 +728,7 @@ MatchStep MatchProgress::step(MatchStorage &storage, const std::vector<PatternDe
 			};
 
 			if (elementType == PatternElement::Type::VariableLike) {
-				size_t digits = 0;
-				while (digits < elementText.size() && std::isdigit(static_cast<unsigned char>(elementText[digits])))
-					++digits;
+				size_t digits = compactDecimalPrefix(elementText);
 				if (digits != 0 && (sourceCharIndex != 0 || digits < elementText.size()) &&
 					parseNumericLiteral(elementText.substr(0, digits))) {
 					MatchProgress next = *this;

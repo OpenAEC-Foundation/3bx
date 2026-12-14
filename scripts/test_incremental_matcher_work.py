@@ -119,6 +119,14 @@ to get [doubled] input:
     main.write_text(edited + 'to unresolved {value}: @intrinsic("discard", value)\n')
     assert build(entry=main)[1:] == build(False, entry=main)[1:]
 
+    main = root / "settled_missing_compact_lookup.dl"
+    expression = '@intrinsic("return", @intrinsic("subtract", area of 3x2 grid, 6))\n'
+    main.write_text(expression)
+    failed = build(entry=main, success=False)
+    assert "This pattern couldn't be resolved" in failed[1]
+    main.write_text(expression + 'area of {rows}[x]{columns} grid means: @intrinsic("multiply", rows, columns)\n')
+    assert build(entry=main)[1:] == build(False, entry=main)[1:]
+
 
 def check_mixed_body_resolution_reuse(root, build):
     main = root / "mixed_body_resolution_reuse.dl"
