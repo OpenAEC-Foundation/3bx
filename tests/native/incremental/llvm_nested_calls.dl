@@ -12,4 +12,5 @@ to get collected {text:input}:
     @intrinsic("store", length1, length of (@intrinsic("add", input, 1)))
     @intrinsic("return", @intrinsic("add", length0, length1))
 @intrinsic("store", input, @intrinsic("call", "libc", "getenv", text, "PATH"))
+@intrinsic("discard", 42)
 @intrinsic("return", @intrinsic("add", collected input, 17))

@@ -8,6 +8,13 @@ to [check nested LLVM calls in] {string:root} [using] {string:compiler} [from] {
     set path to root + "/nested.ll"
     write test file (project's entry) containing source
     set initial to the cached artifact of project writing path
+    write test file (project's entry) containing (source with "42" replaced by "43")
+    set unchanged to the cached artifact of project writing path
+    set unchangedStats to the statistics for test build unchanged
+    check tool result ((the counter "functions_ir_reused" in test statistics unchangedStats) >= 2) reporting (unchanged's statistics)
+    check idle counters ["llvm_outputs_built", "llvm_optimizer_pipelines_executed", "llvm_optimizer_pipelines_reused"] in unchangedStats
+    free unchangedStats
+    check tool result (initial's output = unchanged's output) reporting "Discarded value changed LLVM text"
     write test file (project's entry) containing (source with ", 17)" replaced by ", 19)")
     set edited to the cached artifact of project writing path
     set stats to the statistics for test build edited

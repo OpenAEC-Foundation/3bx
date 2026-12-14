@@ -1448,6 +1448,18 @@ split the skipped runs. Snapshot size, load and store time are available as
 `llvm_optimizer_store_ms`. Cached bitcode carries a versioned header with
 the module and function name counters so removed names still affect the
 next LLVM-generated name exactly as in a fresh build.
+The importer discards temporary name allocations made while LLVM replaces
+declarations with cached definitions. The bitcode writer emits local names
+in IR order so insertion order in the symbol table cannot change the cache
+key for identical generated code.
+
+LLVM passes can visit a value's users in the order that operands were attached.
+Cloning a cached body changes that order. Both fresh and incremental builds
+reattach instruction operands in program order before module optimization and
+after each function simplification. This keeps call-site traversal, generated
+names and printed predecessor lists consistent across builds.
+See the [Ribbon replay measurements](profiling/optimizer-replay.md) for the
+cost of recording and reusing these products.
 
 Native object output shares the frontend and unoptimized function-IR products.
 The complete object is an independently cached artifact. An unchanged object
@@ -1467,6 +1479,9 @@ COMDATs, or block addresses stay together. The compiler gives local symbols
 hidden linker-visible names so references can cross object boundaries.
 
 Each group's bitcode and target configuration identify its relocatable object.
+Function and object keys encode only the metadata kinds, operand bundles and
+synchronization scopes the unit references. Registering a name while optimizing
+an unrelated function cannot invalidate an unchanged object's key.
 An active edit runs the shared optimizer and prepares the groups for comparison. Groups whose inputs match saved objects skip machine lowering.
 Unchanged object keys and a valid destination skip linking. Destination changes,
 output damage and standard output link the saved objects for the current

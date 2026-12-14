@@ -65,7 +65,7 @@ index 87ae36afb4..8ce0d85f65 100644
    // delay parsing the data layout string until after upgrades and overrides
    // have been applied, allowing to fix illegal data layout strings.
 diff --git a/llvm/lib/Bitcode/Writer/BitcodeWriter.cpp b/llvm/lib/Bitcode/Writer/BitcodeWriter.cpp
-index f4857461ca..3eedcd1479 100644
+index f4857461ca..3620214568 100644
 --- a/llvm/lib/Bitcode/Writer/BitcodeWriter.cpp
 +++ b/llvm/lib/Bitcode/Writer/BitcodeWriter.cpp
 @@ -11,6 +11,7 @@
@@ -134,6 +134,15 @@ index f4857461ca..3eedcd1479 100644
          GenerateHash(GenerateHash), ModHash(ModHash),
          BitcodeStartBit(Stream.GetCurrentBitNo()) {}
  
+@@ -440,7 +452,7 @@ private:
+                        SmallVectorImpl<uint64_t> &Vals);
+   void writeInstruction(const Instruction &I, unsigned InstID,
+                         SmallVectorImpl<unsigned> &Vals);
+-  void writeFunctionLevelValueSymbolTable(const ValueSymbolTable &VST);
++  void writeFunctionLevelValueSymbolTable(const Function &F);
+   void writeGlobalValueSymbolTable(
+       DenseMap<const Function *, uint64_t> &FunctionToBitcodeIndex);
+   void writeUseList(UseListOrder &&Order);
 @@ -451,8 +463,12 @@ private:
    void writeBlockInfo();
    void writeModuleHash(StringRef View);
@@ -227,7 +236,77 @@ index f4857461ca..3eedcd1479 100644
  
      for (auto &Input : Bundle.Inputs)
        pushValueOrMetadata(Input, InstID, Record);
-@@ -5631,6 +5664,14 @@ void BitcodeWriter::writeModule(const Module &M,
+@@ -3715,9 +3748,9 @@ void ModuleBitcodeWriter::writeGlobalValueSymbolTable(
+ }
+ 
+ /// Emit names for arguments, instructions and basic blocks in a function.
+-void ModuleBitcodeWriter::writeFunctionLevelValueSymbolTable(
+-    const ValueSymbolTable &VST) {
+-  if (VST.empty())
++void ModuleBitcodeWriter::writeFunctionLevelValueSymbolTable(const Function &F) {
++  const auto *VST = F.getValueSymbolTable();
++  if (!VST || VST->empty())
+     return;
+ 
+   Stream.EnterSubblock(bitc::VALUE_SYMTAB_BLOCK_ID, 4);
+@@ -3726,17 +3759,21 @@ void ModuleBitcodeWriter::writeFunctionLevelValueSymbolTable(
+   // FIXME: We know if the type names can use 7-bit ascii.
+   SmallVector<uint64_t, 64> NameVals;
+ 
+-  for (const ValueName &Name : VST) {
++  // The symbol table's bucket order depends on when names were inserted.
++  // Emit names in IR order so a cloned function has identical bitcode.
++  auto WriteName = [&](const Value &V) {
++    if (!V.hasName())
++      return;
+     // Figure out the encoding to use for the name.
+-    StringEncoding Bits = getStringEncoding(Name.getKey());
++    StringEncoding Bits = getStringEncoding(V.getName());
+ 
+     unsigned AbbrevToUse = VST_ENTRY_8_ABBREV;
+-    NameVals.push_back(VE.getValueID(Name.getValue()));
++    NameVals.push_back(VE.getValueID(&V));
+ 
+     // VST_CODE_ENTRY:   [valueid, namechar x N]
+     // VST_CODE_BBENTRY: [bbid, namechar x N]
+     unsigned Code;
+-    if (isa<BasicBlock>(Name.getValue())) {
++    if (isa<BasicBlock>(V)) {
+       Code = bitc::VST_CODE_BBENTRY;
+       if (Bits == SE_Char6)
+         AbbrevToUse = VST_BBENTRY_6_ABBREV;
+@@ -3748,12 +3785,19 @@ void ModuleBitcodeWriter::writeFunctionLevelValueSymbolTable(
+         AbbrevToUse = VST_ENTRY_7_ABBREV;
+     }
+ 
+-    for (const auto P : Name.getKey())
++    for (const auto P : V.getName())
+       NameVals.push_back((unsigned char)P);
+ 
+     // Emit the finished record.
+     Stream.EmitRecord(Code, NameVals, AbbrevToUse);
+     NameVals.clear();
++  };
++  for (const Argument &A : F.args())
++    WriteName(A);
++  for (const BasicBlock &BB : F) {
++    WriteName(BB);
++    for (const Instruction &I : BB)
++      WriteName(I);
+   }
+ 
+   Stream.ExitBlock();
+@@ -3963,8 +4007,7 @@ void ModuleBitcodeWriter::writeFunction(
+   }
+ 
+   // Emit names for all the instructions etc.
+-  if (auto *Symtab = F.getValueSymbolTable())
+-    writeFunctionLevelValueSymbolTable(*Symtab);
++  writeFunctionLevelValueSymbolTable(F);
+ 
+   if (NeedsMetadataAttachment)
+     writeFunctionMetadataAttachment(F);
+@@ -5631,6 +5674,14 @@ void BitcodeWriter::writeModule(const Module &M,
                                  bool ShouldPreserveUseListOrder,
                                  const ModuleSummaryIndex *Index,
                                  bool GenerateHash, ModuleHash *ModHash) {
@@ -242,7 +321,7 @@ index f4857461ca..3eedcd1479 100644
    assert(!WroteStrtab);
  
    // The Mods vector is used by irsymtab::build, which requires non-const
-@@ -5642,7 +5683,7 @@ void BitcodeWriter::writeModule(const Module &M,
+@@ -5642,7 +5693,7 @@ void BitcodeWriter::writeModule(const Module &M,
  
    ModuleBitcodeWriter ModuleWriter(M, StrtabBuilder, *Stream,
                                     ShouldPreserveUseListOrder, Index,

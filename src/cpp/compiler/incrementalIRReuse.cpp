@@ -428,8 +428,13 @@ bool IncrementalIRReuse::import(ParseContext &context, const nlohmann::json &cur
 		managedGlobals.emplace_back(
 			llvm::cast<llvm::GlobalVariable>(storage.address), llvm::cast<llvm::GlobalVariable>(storage.initializedAddress)
 		);
-	if (llvm::Linker::linkModules(*context.llvmModule, std::move(cached), llvm::Linker::Flags::LinkOnlyNeeded))
+	// LLVM temporarily renames the incoming definitions and the declarations
+	// they replace. Those collisions do not occur when generating fresh IR.
+	auto &symbols = currentModule->getValueSymbolTable();
+	const auto generatedNames = symbols.getUniqueNameCounter();
+	if (llvm::Linker::linkModules(*currentModule, std::move(cached), llvm::Linker::Flags::LinkOnlyNeeded))
 		throw std::runtime_error("failed to import cached function IR");
+	symbols.restoreUniqueNameCounter(generatedNames);
 	for (size_t index = 0; index < managedGlobals.size(); ++index) {
 		auto &storage = context.managedGlobalStorage[index];
 		storage.address = managedGlobals[index].first;

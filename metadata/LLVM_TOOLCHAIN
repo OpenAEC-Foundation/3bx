@@ -2,4 +2,4 @@ repository https://github.com/OpenAEC-Foundation/llvm-project.git
 revision 5bd80996805552ae907c6e7d8190f27a3983b706
 major 23
 bootstrap 20
-schema 3
+schema 4

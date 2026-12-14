@@ -79,7 +79,20 @@ static void checkNameState() {
 	expect(freshValue->getName() == clonedValue->getName(), "cloned function allocated a different local name");
 }
 
+static void checkPartitionRegistryInputs() {
+	llvm::LLVMContext context;
+	auto part = parse(context, "define i32 @f() { ret i32 1 }");
+	const auto input = serializeLLVMPartitionInput(*part);
+	context.getMDKindID("heapallocsite");
+	context.getOrInsertBundleTag("nonnull");
+	context.getOrInsertSyncScopeID("unrelated");
+	expect(serializeLLVMPartitionInput(*part) == input, "An unrelated context registration invalidated an object");
+	part->getFunction("f")->setMetadata("heapallocsite", llvm::MDNode::get(context, {}));
+	expect(serializeLLVMPartitionInput(*part) != input, "Referenced metadata was omitted from the partition key");
+}
+
 int main() {
+	checkPartitionRegistryInputs();
 	checkNameState();
 	llvm::LLVMContext context;
 	const std::string source = R"(

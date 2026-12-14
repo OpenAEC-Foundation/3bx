@@ -20,6 +20,19 @@ inline std::string serializeCachedModule(const llvm::Module &module, bool preser
 	return bitcode;
 }
 
+inline std::string serializeLLVMPartitionInput(const llvm::Module &module) {
+	// Another pipeline can register metadata kinds, operand bundles or sync
+	// scopes in the same context without changing this partition.
+	auto bytes = captureLLVMModuleNameState(module);
+	{
+		llvm::raw_string_ostream output(bytes);
+		llvm::BitcodeWriter writer(output);
+		writer.writeModule(module, llvm::BitcodeWriter::RegistryMode::Referenced, true);
+		writer.writeStrtab();
+	}
+	return bytes;
+}
+
 inline std::unique_ptr<llvm::Module>
 parseCachedModule(std::string_view bitcode, llvm::LLVMContext &context, llvm::ParserCallbacks callbacks = {}) {
 	const auto stateSize = llvmModuleNameStateSize(bitcode);

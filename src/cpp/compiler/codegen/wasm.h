@@ -27,9 +27,8 @@ struct WASMObjectPartition {
 
 std::unique_ptr<llvm::TargetMachine> createWASMTargetMachine(ParseContext &context, std::string &errorMessage);
 std::string wasmOutputPath(const ParseContext::Options &options);
-std::unique_ptr<llvm::Module> readWASMModule(
-	llvm::LLVMContext &llvmContext, const std::string &identifier, std::string_view generatedIR
-);
+std::unique_ptr<llvm::Module>
+readWASMModule(llvm::LLVMContext &llvmContext, const std::string &identifier, std::string_view generatedIR);
 std::vector<WASMObjectPartition> prepareWASMObjectPartitions(llvm::Module &module);
 std::unique_ptr<llvm::Module>
 cloneWASMObjectPartition(const llvm::Module &module, const WASMObjectPartition &partition, ModulePartitionCloneWork &work);

@@ -466,13 +466,24 @@ class OptimizerReplayState {
 	}
 };
 
+// LLVM prepends operands to each value's use list. Reattach them in program
+// order so that inlining, PHI construction and dead argument elimination see
+// the same traversal order after cloning as after generating the body.
+void orderInstructionUses(llvm::Function &function) {
+	for (auto &instruction : llvm::instructions(function))
+		for (llvm::Use &operand : instruction.operands())
+			operand.set(operand.get());
+}
+
 struct LocalFunctionPipeline : llvm::RequiredPassInfoMixin<LocalFunctionPipeline> {
 	llvm::FunctionPassManager passes;
-	OptimizerReplayState &state;
-	LocalFunctionPipeline(llvm::FunctionPassManager passes, OptimizerReplayState &state)
+	OptimizerReplayState *state;
+	LocalFunctionPipeline(llvm::FunctionPassManager passes, OptimizerReplayState *state)
 		: passes(std::move(passes)), state(state) {}
 	llvm::PreservedAnalyses run(llvm::Function &function, llvm::FunctionAnalysisManager &analyses) {
-		return state.run(function, analyses, passes);
+		auto preserved = state ? state->run(function, analyses, passes) : passes.run(function, analyses);
+		orderInstructionUses(function);
+		return preserved;
 	}
 };
 
@@ -536,16 +547,18 @@ LLVMOptimizerReplayProduct runLLVMOptimizerPipeline(
 	if (reuse) {
 		const auto identity = pipelineIdentity(module, machine, settings, tuning, reuse->identity);
 		state = std::make_unique<OptimizerReplayState>(module.getContext(), module, reuse->previous, analysis, identity);
-		builder.registerFunctionSimplificationPipelineTransformCallback([&](llvm::FunctionPassManager passes,
-																			llvm::OptimizationLevel, llvm::ThinOrFullLTOPhase) {
-			llvm::FunctionPassManager wrapped;
-			wrapped.addPass(LocalFunctionPipeline(std::move(passes), *state));
-			return wrapped;
-		});
 	}
+	builder.registerFunctionSimplificationPipelineTransformCallback([&](llvm::FunctionPassManager passes,
+																		llvm::OptimizationLevel, llvm::ThinOrFullLTOPhase) {
+		llvm::FunctionPassManager wrapped;
+		wrapped.addPass(LocalFunctionPipeline(std::move(passes), state.get()));
+		return wrapped;
+	});
 	auto level = optimizerLevel(settings.optimizationLevel);
 	auto pipeline = settings.prepareThinLTO ? builder.buildThinLTOPreLinkDefaultPipeline(level)
 											: builder.buildPerModuleDefaultPipeline(level);
+	for (auto &function : module)
+		orderInstructionUses(function);
 	pipeline.run(module, modules);
 	return state ? state->encode() : LLVMOptimizerReplayProduct{};
 }

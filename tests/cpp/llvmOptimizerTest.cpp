@@ -83,7 +83,45 @@ static void checkProviderEdit(const std::string &before, const std::string &afte
 	}
 }
 
+static void checkCallUseOrder() {
+	// Importing a body attaches its uses after the newly generated functions.
+	// Dead argument elimination walks those uses to name the extracted values.
+	const std::string source = R"(
+        declare i32 @read(i32)
+        define internal {i32, i32, i32} @parts(i32 %x) noinline {
+            %a = call i32 @read(i32 %x)
+            %b = call i32 @read(i32 %a)
+            %c = call i32 @read(i32 %b)
+            %one = insertvalue {i32, i32, i32} poison, i32 %a, 0
+            %two = insertvalue {i32, i32, i32} %one, i32 %b, 1
+            %three = insertvalue {i32, i32, i32} %two, i32 %c, 2
+            ret {i32, i32, i32} %three
+        }
+        define i32 @entry(i32 %x) {
+            %first = call {i32, i32, i32} @parts(i32 %x)
+            %a = extractvalue {i32, i32, i32} %first, 0
+            %second = call {i32, i32, i32} @parts(i32 %a)
+            %b = extractvalue {i32, i32, i32} %second, 1
+            ret i32 %b
+        }
+    )";
+	llvm::LLVMContext originalContext, importedContext, cachedContext;
+	auto original = parse(originalContext, source);
+	auto imported = parse(importedContext, source);
+	auto cached = parse(cachedContext, source);
+	imported->getFunction("parts")->reverseUseList();
+	LLVMOptimizerReplayInput empty{"order", {}};
+	auto saved = runLLVMOptimizerPipeline(*imported, nullptr, {}, &empty);
+	runLLVMOptimizerPipeline(*original, nullptr, {});
+	expect(render(*imported) == render(*original), "Call use order changed optimized LLVM text");
+	LLVMOptimizerReplayInput previous{"order", saved.snapshot};
+	auto product = runLLVMOptimizerPipeline(*cached, nullptr, {}, &previous);
+	expect(product.work.reused > 0, "No pipelines replayed in the call order test");
+	expect(render(*cached) == render(*original), "Restoring call sites changed optimized LLVM text");
+}
+
 int main() {
+	checkCallUseOrder();
 	// Inlining a callback can add a direct edge and merge call-graph SCCs.
 	// Cached local products must remain valid across that pipeline scheduling.
 	const std::string indirectRecursion = R"(

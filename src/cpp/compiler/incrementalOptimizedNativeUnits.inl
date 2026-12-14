@@ -210,7 +210,7 @@ bool buildWASMLinkedOutput(
 			return !function.isDeclarationForLinker();
 		});
 		statistics.nativeFunctions += functions;
-		const std::string input = digest(environment + serializeCachedModule(*part));
+		const std::string input = digest(environment + serializeLLVMPartitionInput(*part));
 		const auto entry = directory / ("native-unit-" + input + ".entry");
 		auto key = readEntry(entry);
 		std::optional<std::string> bytes;

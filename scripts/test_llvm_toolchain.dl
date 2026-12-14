@@ -1,7 +1,7 @@
 import ../tests/release/release_test.dl
 
 the pinned test LLVM revision means: "5bd80996805552ae907c6e7d8190f27a3983b706"
-the pinned test LLVM marker means: (the string form of the pinned test LLVM revision) + ":3:"
+the pinned test LLVM marker means: (the string form of the pinned test LLVM revision) + ":4:"
 
 to get [the LLVM contract command] {C string:name} [in] {string:root} [from] {string:project} [using] {string:shell}:
     set command to the test command for shell in root with (project + "/tests/native/toolchain/probe.sh"), name and (project + "/scripts/llvm_toolchain.sh")

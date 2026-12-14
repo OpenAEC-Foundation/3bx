@@ -19,11 +19,7 @@ struct ModulePartitionCloneWork {
 	size_t declarations = 0;
 };
 
-enum class ModuleCloneReferences {
-	Declarations,
-	GlobalInitializers,
-	Existing
-};
+enum class ModuleCloneReferences { Declarations, GlobalInitializers, Existing };
 
 struct ModuleCloneOptions {
 	ModuleCloneReferences references = ModuleCloneReferences::Declarations;
