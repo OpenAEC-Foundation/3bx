@@ -39,6 +39,14 @@ class CommandLineSourceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "4\n")
 
+    def test_source_relative_path_uses_command_directory(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="dynlex command ") as directory:
+            result = self.run_dynlex(
+                'print line @intrinsic("source relative path", "data/../marker.txt")', cwd=Path(directory)
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, f"{Path(directory).resolve() / 'marker.txt'}\n")
+
     def test_double_dash_forces_source_mode(self) -> None:
         result = self.run_dynlex("--", "print", "line", "5")
 

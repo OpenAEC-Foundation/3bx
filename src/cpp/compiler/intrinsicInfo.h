@@ -126,6 +126,8 @@ enum class IntrinsicTargets { All, Native, NativeOrWasm };
 	X(AtomicFetchSub, "atomic fetch sub", 4, IntrinsicReturnKind::Custom, 3, 3, IntrinsicPurityKind::Impure)
 
 #define DYNLEX_INTRINSIC_RANGED_TABLE(X)                                                                                       \
+	X(SourceRelativePath, "source relative path", 2, 2, IntrinsicReturnKind::Custom, 1, 1, IntrinsicPurityKind::Pure,          \
+	  IntrinsicTargets::Native)                                                                                                \
 	X(Construct, "construct", 2, -1, IntrinsicReturnKind::Custom, 1, 1, IntrinsicPurityKind::Custom, IntrinsicTargets::All)    \
 	X(Return, "return", 1, 2, IntrinsicReturnKind::Void, 0, 0, IntrinsicPurityKind::Custom, IntrinsicTargets::All)             \
 	X(Call, "call", 4, -1, IntrinsicReturnKind::Custom, 1, 3, IntrinsicPurityKind::Impure, IntrinsicTargets::NativeOrWasm)     \

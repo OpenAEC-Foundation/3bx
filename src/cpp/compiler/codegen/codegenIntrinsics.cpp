@@ -416,6 +416,8 @@ CodegenResult generateIntrinsicCode(
 	}
 	if (kind == IntrinsicKind::SizeOf)
 		return generateSizeOfIntrinsic(context, args);
+	if (kind == IntrinsicKind::SourceRelativePath)
+		return generateStringConstant(context, getCompileTimeString(context, callExpr));
 	if (kind == IntrinsicKind::BuildInfo || kind == IntrinsicKind::TargetIs || kind == IntrinsicKind::ShaderStageIs ||
 		kind == IntrinsicKind::TypeExtent)
 		return generateCompileTimeResultIntrinsic(context, callExpr, resultType);

@@ -140,6 +140,20 @@ void ExpressionInferenceSupport::inferSizeOfIntrinsic() {
 	expr->type = {DataType::Kind::Int, 8};
 }
 
+void ExpressionInferenceSupport::inferSourceRelativePathIntrinsic() {
+	CompileTimeValue value = resolveStoredCompileTimeValue(expr->arguments[1], flexBindingFrameStack, &context);
+	const auto *spelling = std::get_if<std::string>(&value);
+	if (!spelling) {
+		failCompileTimeOnlyIntrinsicArgument(1, "a compile-time relative path string");
+		return;
+	}
+	if (!resolveSourceRelativePath(expr->range, *spelling)) {
+		failIntrinsicArgumentRequirement(1, "a nonempty relative path without NUL bytes");
+		return;
+	}
+	expr->type = {DataType::Kind::Int, 1, 1};
+}
+
 void ExpressionInferenceSupport::inferBuildInfoIntrinsic() {
 	Expression *keyExpr = expr->arguments[1];
 	if (!inferExpression(keyExpr, context, false, flexBindingFrameStack))
