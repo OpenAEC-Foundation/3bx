@@ -1,0 +1,15 @@
+integer means: @intrinsic("type", "int")
+function return value:
+    replacement: @intrinsic("return", value)
+to get left - right:
+    return @intrinsic("subtract", left, right)
+to get value adjusted:
+    return value
+to get the tested form of value:
+    return value - 1 adjusted
+to get the wrapped form of value:
+    return the tested form of value
+to stable:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "stable"))
+to edited:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))

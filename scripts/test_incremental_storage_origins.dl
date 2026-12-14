@@ -1,0 +1,77 @@
+import ./incremental_edit_test.dl
+
+to [check storage origin reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set declarations to (the string form of "integer means: @intrinsic(\"type\", \"int\")\nfunction origin {integer:number}:\n    execute:\n        @intrinsic(\"store\", result, number)\n        @intrinsic(\"return\", @intrinsic(\"address of\", result))\n")
+    set macroValue to (the string form of "function local address for {integer:value}:\n    replacement:\n        @intrinsic(\"store\", hidden, value)\n        @intrinsic(\"address of\", hidden)\nfunction nested address for {integer:value}:\n    replacement: local address for value\n")
+    set wrapper to the string form of "function wrapper:\n    execute:\n        @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"wrapped\"))\n        @intrinsic(\"return\", origin @intrinsic(\"command line argument count\"))\n"
+    set nested to (declarations with "@intrinsic(\"return\", @intrinsic(\"address of\", result))" replaced by "@intrinsic(\"return\", nested address for result)") + macroValue
+    set sources to [declarations, (declarations + wrapper), nested]
+    set names to ["direct", "callee", "macro"]
+    loop index from 0 to 3:
+        set name to the string form of (the item at index in names)
+        set definitions to the item at index in sources
+        set main to (root + "/" + (formatted "storage_origins_{name}.dl"))
+        set call to ((the string form of "wrapper") if (name = "callee"), else (the string form of "origin @intrinsic(\"command line argument count\")"))
+        set source to (definitions + (formatted "@intrinsic(\"discard\", {call})\n"))
+        write test file main containing source
+        set initial to the cached build of main in project expecting success true
+        write test file main containing (source + "@intrinsic(\"discard\", 0)\n")
+        set edited to the checked build of main in project expecting success true
+        check tool result ((the build counter "inference_instantiations_reused" for edited) >= 1) reporting (edited's statistics)
+        set commented to ((source + "@intrinsic(\"discard\", 0)\n") with "    execute:\n" replaced by "    execute:\n        # Keep invocation identities across comment edits.\n")
+        write test file main containing commented
+        set comment to the cached build of main in project expecting success true
+        check tool result (the build flag "frontend_reused" for comment) reporting (comment's statistics)
+        write test file main containing (commented + "@intrinsic(\"discard\", 1)\n")
+        set afterComment to the checked build of main in project expecting success true
+        check tool result ((the build counter "inference_instantiations_reused" for afterComment) >= 1) reporting (afterComment's statistics)
+        write test file main containing (definitions + (formatted "@intrinsic(\"check deallocation\", {call})\n"))
+        set diagnosed to the checked build of main in project expecting success false
+        check tool result ((diagnosed's diagnostics) contains "deallocat") reporting "Storage origin reuse failed"
+        set null to (the string form of "@intrinsic(\"construct\", @intrinsic(\"add pointer depth\", integer))")
+        set changed to (definitions with ((the string form of "nested address for result") if (name = "macro"), else (the string form of "@intrinsic(\"address of\", result)")) replaced by null)
+        write test file main containing (changed + (formatted "@intrinsic(\"check deallocation\", {call})\n"))
+        set verified to the checked build of main in project expecting success true
+
+    set main to root + "/storage_origins_global.dl"
+    set source to the test file contents at (fixtures + "/storage_origin_reuse.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source + "@intrinsic(\"discard\", 0)\n")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for edited) >= 1) reporting "scoped global write prevented inference reuse"
+    write test file main containing (source + "@intrinsic(\"check deallocation\", pointer)\n")
+    set diagnosed to the checked build of main in project expecting success false
+    check tool result ((diagnosed's diagnostics) contains "deallocat") reporting "Storage origin reuse failed"
+
+    set main to root + "/storage_origins_parameter.dl"
+    set parameter to (declarations with "@intrinsic(\"address of\", result)" replaced by "@intrinsic(\"address of\", number)")
+    set source to (parameter + "@intrinsic(\"discard\", origin @intrinsic(\"command line argument count\"))\n@intrinsic(\"check deallocation\", origin @intrinsic(\"command line argument count\"))\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source + "@intrinsic(\"discard\", 0)\n")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for edited) >= 1) reporting (edited's statistics)
+
+    set main to root + "/storage_origins_body_edit.dl"
+    set before to (the string form of "        @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"before\"))\n")
+    set after to (the string form of "        @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"after\"))\n")
+    set source to (nested with "    execute:\n" replaced by (("    execute:\n" + before) + after))
+    add "@intrinsic(\"discard\", origin @intrinsic(\"command line argument count\"))\n" to source
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "before\nafter\n"
+    write test file main containing (source with before replaced by "")
+    set edited to the checked build of main in project expecting success true
+    check tool result (the build flag "root_execution_reused" for edited) reporting "moving an unchanged macro invocation invalidated its caller"
+    check tool result ((the build counter "preinferred_instantiations" for edited) >= 1) reporting (edited's statistics)
+    check cached build edited printed "after\n"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check storage origin reuse in project with fixtures
+remove test tree root

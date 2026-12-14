@@ -1,0 +1,1 @@
+@intrinsic("discard", @intrinsic("shader uniform", "", 0, @intrinsic("type", "float", 32)))

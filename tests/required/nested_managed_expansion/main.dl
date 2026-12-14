@@ -1,0 +1,19 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        token
+    members:
+        id as integer
+    retain: @intrinsic("return")
+    release:
+        @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "release %d\n", @intrinsic("property", @intrinsic("lifecycle value"), "id")))
+
+flex section hold number:
+    replacement:
+        @intrinsic("store", {local}, @intrinsic("construct", token, number))
+        @intrinsic("execute body")
+
+hold 1:
+    hold 2:
+        @intrinsic("discard", 0)
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "outer"))

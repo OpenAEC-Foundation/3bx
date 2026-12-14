@@ -1,0 +1,14 @@
+integer means: @intrinsic("type", "int")
+small means: @intrinsic("type", "int", 32)
+large means: @intrinsic("type", "int", 64)
+decimal means: @intrinsic("type", "float", 64)
+fixed integer means: @intrinsic("fix", integer)
+function [selected] {small:value}:
+    execute:
+        @intrinsic("return", @intrinsic("add", value, 1))
+function [selected] {large:value}:
+    execute:
+        @intrinsic("return", @intrinsic("add", value, 10))
+function [forward] {value} [using] {fixed integer:width}:
+    execute:
+        @intrinsic("return", selected @intrinsic("cast", value, @intrinsic("type", "int", width)))

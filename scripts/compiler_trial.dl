@@ -1,0 +1,29 @@
+import ./process_watchdog.dl
+
+# Compiler probes need stderr separately, including partial output on timeout.
+to get [the compiler trial for] {process command:command} [within] {integer:duration} [milliseconds]:
+    configure command merging errors false inheriting output false isolating children true
+    set child to the unattended launch of command
+    set empty to the string form of ""
+    if child failed to launch:
+        return @intrinsic("construct", a process result, false, false, empty, empty, 125 as a word sized integer, false, 0, the starting error of child)
+    close the standard input of child and set closed to it
+    check tool result (closed succeeded) reporting (closed's error message)
+    wait up to duration milliseconds for child and set status to it
+    check tool result (status succeeded) reporting (status's error message)
+    set timeout to status does not report completion
+    if timeout:
+        stop timed out tree for child
+        wait for child and set stopped to it
+        check tool result (stopped succeeded) reporting (stopped's error message)
+    set output to the completed test output from child reading errors false
+    set errors to the completed test output from child reading errors true
+    clean up child and set cleaned to it
+    check tool result (cleaned succeeded) reporting (cleaned's error message)
+    set code to status's exit code
+    set detail to the string form of ""
+    if timeout:
+        set code to 124 as a word sized integer
+        set detail to formatted "Command timed out after {duration} ms"
+    if status reports termination: set code to (the negative of (status's termination signal)) as a word sized integer
+    return @intrinsic("construct", a process result, true, not timeout, output, errors, code, status reports termination, status's termination signal, detail)

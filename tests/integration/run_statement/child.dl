@@ -1,0 +1,6 @@
+import lib/std.dl
+
+to get the program name:
+    return "child"
+
+print line the program name

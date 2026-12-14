@@ -1,0 +1,93 @@
+import ./lsp_incremental_test.dl
+
+class:
+    patterns: [an|] editor comment fixture
+    members:
+        revision as an editor revision fixture
+        source as a string
+        helper as a string
+        helperSource as a string
+        helperReport as a string
+
+to get [the stable editor call details from] {string:source} [in] {string:path} [using] {a pointer to an LSP client:client}:
+    set lines to source split at "\n"
+    set details to the string form of ""
+    loop row from 0 to (the length of lines):
+        if (the item at row in lines) starts with "stable 1":
+            set hover to the test LSP result of "textDocument/hover" at line row column 1 in path using client
+            set definition to the test LSP result of "textDocument/definition" at line row column 1 in path using client
+            set details to ((the compact JSON form of hover) + "\n") + (the compact JSON form of definition)
+            free hover
+            free definition
+            free lines
+            return details
+    free lines
+    return details
+
+to [check comment edit to] {string:target} [with] {string:text} [reusing] {integer:reused} [contexts expecting an error] {boolean:error} [in] {a pointer to an editor comment fixture:state}:
+    set fixture to the address of (state's revision)
+    set client to fixture's client
+    set path to fixture's path
+    increment fixture's version
+    if (target = state's helper) and (state's helperSource is empty):
+        open test LSP document target containing text using client
+    else:
+        send full test edit to target at version fixture's version with text using client
+    if target = path:
+        set state's source to text
+    else:
+        set state's helperSource to text
+    set secondary to the string form of ""
+    if not (state's helperSource is empty): set secondary to state's helper
+    set actual to the incremental editor observation for path also reading secondary with previous secondary report state's helperReport using client
+    set state's helperReport to actual's secondaryDiagnostics
+    set details to the stable editor call details from state's source in path using client
+    set fresh to the incremental editor client for fixture's server in fixture's directory tracing false
+    open test LSP document path containing state's source using fresh
+    if not (secondary is empty): open test LSP document secondary containing state's helperSource using fresh
+    set expected to the incremental editor observation for path also reading secondary with previous secondary report (the string form of "[]") using fresh
+    set freshDetails to the stable editor call details from state's source in path using fresh
+    finish LSP test using fresh
+    compare incremental editor observation actual to expected at version fixture's version expecting an error error
+    check tool result (details = freshDetails) reporting (formatted "Edited {details}, fresh {freshDetails}")
+    check tool result ((the editor counter "contexts_reused" from actual) = reused) reporting (actual's trace)
+    check tool result ((the editor counter "contexts_evaluated" from actual) = (2 - reused)) reporting (actual's trace)
+
+to [test editor incremental comments with server] {string:server}:
+    loop style from 0 to 2:
+        set prefix to the string form of ("#" if style = 0, else "//")
+        set directory to the test directory
+        write test file (directory + "/config.dl") containing (formatted "dynlex options:\n    comment: \"{prefix}\"\n")
+        set helper to directory + "/helper.dl"
+        set helperSource to ("to stable {value}: @intrinsic(\"discard\", value) " + prefix) + " initial\n"
+        write test file helper containing helperSource
+        set source to formatted "import helper.dl\n@intrinsic(\"discard\", \"{prefix} literal\")\nstable 1\n\n"
+        set revision to the editor revision fixture for server in directory opening source
+        set path to revision's path
+        set client to revision's client
+        set initial to the incremental editor observation for path using client
+        check tool result (initial's diagnostics = "[]") reporting (initial's diagnostics)
+        ignore the stable editor call details from source in path using client
+        set fixture to @intrinsic("construct", an editor comment fixture, revision, source, helper, the string form of "", the string form of "[]")
+        set state to the address of fixture
+        set changed to source with "stable 1\n" replaced by (formatted "stable 1 {prefix} longer café 🧪\n")
+        check comment edit to path with changed reusing 2 contexts expecting an error false in state
+        check comment edit to path with (changed with "🧪" replaced by "short") reusing 2 contexts expecting an error false in state
+        set lastLine to (the substring of source from 0 spanning (source's length - 1) bytes) + (formatted "{prefix} comment on blank line\n")
+        check comment edit to path with lastLine reusing 2 contexts expecting an error false in state
+        check comment edit to path with source reusing 2 contexts expecting an error false in state
+        check comment edit to helper with (helperSource with "initial" replaced by "a much longer imported comment") reusing 2 contexts expecting an error false in state
+        check comment edit to helper with (helperSource with "\"discard\", value" replaced by "\"discard\", 27") reusing 0 contexts expecting an error false in state
+        check comment edit to helper with helperSource reusing 0 contexts expecting an error false in state
+        check comment edit to path with (source with " literal" replaced by " changed literal") reusing 0 contexts expecting an error false in state
+        check comment edit to path with source reusing 0 contexts expecting an error false in state
+        check comment edit to path with ((prefix + " inserted line\n") + source) reusing 0 contexts expecting an error false in state
+        check comment edit to path with source reusing 0 contexts expecting an error false in state
+        set bell to a new string buffer containing 1 byte
+        store (7 as a byte) into (the data of bell) at 0
+        check comment edit to path with (changed with "🧪" replaced by ("🧪" + bell)) reusing 0 contexts expecting an error true in state
+        check comment edit to path with source reusing 0 contexts expecting an error false in state
+        check comment edit to path with (source with "stable 1" replaced by "missing 1") reusing 0 contexts expecting an error true in state
+        check comment edit to path with source reusing 0 contexts expecting an error false in state
+        finish LSP test using client
+        remove test tree directory

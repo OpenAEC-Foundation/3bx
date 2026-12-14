@@ -1,0 +1,10 @@
+import lib/host.dl
+import lib/process.dl
+import lib/check.dl
+
+to get [the fixture child command for] {C string:mode}:
+    set location to the running executable path
+    require condition (location succeeded) reporting "Could not locate the fixture executable"
+    set command to a process command for location's value
+    add mode as an argument to command
+    return command

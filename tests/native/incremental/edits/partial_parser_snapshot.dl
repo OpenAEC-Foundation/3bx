@@ -1,0 +1,4 @@
+function first: execute: @intrinsic("discard", 1)
+function broken: execute: @intrinsic("discard", 2)
+function later: execute: @intrinsic("discard", "retained syntax sentinel")
+@intrinsic("discard", 0)

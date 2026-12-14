@@ -1,0 +1,6 @@
+integer means: @intrinsic("type", "int")
+to alpha {integer:value}:
+    use value with later
+to use value with later:
+    @intrinsic("discard", value)
+alpha 1

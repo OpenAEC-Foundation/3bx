@@ -1,0 +1,4 @@
+import lib/shader.dl
+
+set the smooth shader interpolant named "surface" at location 0 to ([0.1, 0.2, 0.3, 1.0] as an aggregate of 4 floating-point number values)
+set the output position with x 0.0, y 0.0, z 0.0 and w 1.0

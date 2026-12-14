@@ -1,0 +1,6 @@
+to get identity {item}:
+    @intrinsic("return", item)
+to unused {item}: @intrinsic("discard", item)
+to get active {item}:
+    @intrinsic("return", @intrinsic("add", item, 1))
+@intrinsic("discard", active @intrinsic("command line argument count"))

@@ -1,0 +1,2 @@
+import ./resource.dl
+@intrinsic("store", value, @intrinsic("construct", a resource, 1))

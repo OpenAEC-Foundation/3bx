@@ -1,0 +1,4 @@
+integer means: @intrinsic("type", "int")
+to first: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "first"))
+to caller: first
+caller

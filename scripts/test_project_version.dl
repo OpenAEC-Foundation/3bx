@@ -1,0 +1,20 @@
+import ./cmake_test.dl
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set root to the test directory
+make test directory (root + "/metadata")
+make test directory (root + "/cmake")
+set module to "/cmake/ProjectVersion.cmake"
+write test file (root + module) containing (the test file contents at (project + module))
+write test file (root + "/CMakeLists.txt") containing "cmake_minimum_required(VERSION 3.21)\ninclude(cmake/ProjectVersion.cmake)\nproject(version_test VERSION ${DYNLEX_VERSION} LANGUAGES NONE)\nfile(GENERATE OUTPUT \"${CMAKE_CURRENT_BINARY_DIR}/version.txt\" CONTENT \"${PROJECT_VERSION}\\n\")\n"
+set version to root + "/metadata/VERSION"
+set output to root + "/build/version.txt"
+write test file version containing "2026.45.0\n"
+configure test project in root
+require condition ((the test file contents at output) = "2026.45.0\n") reporting "Incorrect configured version"
+write test file version containing "2026.48.0\n"
+build test project in root
+require condition ((the test file contents at output) = "2026.48.0\n") reporting "Build retained the old project version"
+remove test tree root

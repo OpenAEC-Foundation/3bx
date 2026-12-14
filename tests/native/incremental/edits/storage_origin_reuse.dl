@@ -1,0 +1,8 @@
+integer means: @intrinsic("type", "int")
+function publish {integer:number}:
+    globals: pointer
+    execute:
+        @intrinsic("store", local, number)
+        @intrinsic("store", pointer, @intrinsic("address of", local))
+@intrinsic("store", pointer, @intrinsic("construct", @intrinsic("add pointer depth", integer)))
+publish @intrinsic("command line argument count")

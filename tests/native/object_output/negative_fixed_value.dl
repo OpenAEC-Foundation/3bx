@@ -1,0 +1,7 @@
+import lib/std.dl
+
+to get the fixed value {fixed integer:value}:
+    print line value
+    return value
+
+ignore the fixed value -1

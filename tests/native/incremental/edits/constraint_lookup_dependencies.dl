@@ -1,0 +1,5 @@
+function {left} [plus] {right}:
+    execute:
+        @intrinsic("return", @intrinsic("type", "int"))
+to consume {1 plus 2:value}: @intrinsic("discard", value)
+consume 1

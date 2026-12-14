@@ -1,14 +1,26 @@
 import lib/json_rpc.dl
+import ../../support/json_rpc_peer.dl
 
-to get [the|] JSON-RPC transport test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+to [send a fragmented fixture frame with header] {string:header} [and body] {string:body}:
+    set frame to header + "\r\n\r\n" + body
+    loop index from 0 to frame's length:
+        write fixture bytes (the substring of frame from index spanning 1 byte) to descriptor 1
 
-set script to "import json,sys\nmessages=[({'jsonrpc':'2.0','method':'one','params':{'text':'hé😀'}},['X-Test: first','content-length: {length}']),({'jsonrpc':'2.0','method':'two'},['CONTENT-LENGTH: {length}','Content-Type: application/vscode-jsonrpc; charset=utf-8'])]\nfor message,headers in messages:\n payload=json.dumps(message,separators=(',',':'),ensure_ascii=False).encode('utf-8')\n frame=('\\r\\n'.join(line.format(length=len(payload)) for line in headers)+'\\r\\n\\r\\n').encode('ascii')+payload\n for byte in frame:\n  sys.stdout.buffer.write(bytes([byte])); sys.stdout.buffer.flush()\nrequest=sys.stdin.buffer.read()\nseparator=request.index(b'\\r\\n\\r\\n')\nheaders=request[:separator].decode('ascii').split('\\r\\n')\nlength=int(next(line.split(':',1)[1] for line in headers if line.split(':',1)[0].lower()=='content-length'))\npayload=request[separator+4:separator+4+length]\nmessage=json.loads(payload)\nvalid=message=={'jsonrpc':'2.0','method':'client/message','params':[1,True]}\nreply=json.dumps({'jsonrpc':'2.0','method':'verified','params':valid},separators=(',',':')).encode()\nsys.stdout.buffer.write(b'Content-Length: '+str(len(reply)).encode()+b'\\r\\n\\r\\n'+reply);sys.stdout.buffer.flush()"
-set command to a process command for the JSON-RPC transport test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add script as an argument to command
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "serve") reporting "Unknown child mode"
+    set body to the string form of "{\"jsonrpc\":\"2.0\",\"method\":\"one\",\"params\":{\"text\":\"hé😀\"}}"
+    send a fragmented fixture frame with header (formatted "X-Test: first\r\ncontent-length: {body's length}") and body body
+    set body to the string form of "{\"jsonrpc\":\"2.0\",\"method\":\"two\"}"
+    send a fragmented fixture frame with header (formatted "CONTENT-LENGTH: {body's length}\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8") and body body
+    set message to the next fixture message
+    require condition (@intrinsic("call", "libc", "getchar", an integer) < 0) reporting "Expected client input to close"
+    expect fixture JSON message matching "{\"jsonrpc\":\"2.0\",\"method\":\"client/message\",\"params\":[1,true]}"
+    free message
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"method\":\"verified\",\"params\":true}"
+    exit the program with status 0
 
+set command to the fixture child command for "serve"
 launch command and set child to it
 set opened to the result of connecting JSON-RPC to child
 print line opened succeeded

@@ -1,0 +1,81 @@
+import ./matcher_cache_test.dl
+import ./cache_graph.dl
+
+to [check recursive parameters in] {an incremental test build:build} [expecting promotion] {boolean:expected}:
+    set projection to the payload named "all_function_projection" for build build
+    set declarations to the JSON member named "inactive" in projection
+    check tool result (declarations' length = 2) reporting "Expected two recursive declarations"
+    free projection
+    check classification of "alpha value:" in build promotes parameter expected
+    check classification of "beta value:" in build promotes parameter expected
+
+to [check classification failure cascade] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set provider to (the string form of "to get base item:\n    @intrinsic(\"return\", item)\n")
+    for each depth in [2, 4]:
+        set main to (root + "/" + (formatted "classification_failure_{depth}.dl"))
+        set removed to the string form of ""
+        set previous to the string form of "base"
+        loop index from 0 to depth:
+            set name to formatted "hop{index}"
+            if index = (depth - 1): set name to "result"
+            add (formatted "to get {name} item:\n    @intrinsic(\"return\", {previous} item)\n") to removed
+            set previous to name
+        add "@intrinsic(\"discard\", result 1)\n" to removed
+        set source to provider + removed
+        write test file main containing source
+        set initial to the cached build of main in project expecting success true
+        set unused to source with "\"return\", item)" replaced by "\"return\", 0)"
+        for each text in [removed, removed, ("# Shift diagnostic anchors\n" + removed), source, (unused + "to unrelated:\n    absent call\n"), source, unused, source]:
+            write test file main containing text
+            set success to text = source
+            set edited to the checked build of main in project expecting success success
+            if not success:
+                check tool result (edited's diagnostics contains "  note:") reporting "The failed call lost its unused-parameter explanation"
+
+        set spare to (the string form of "to spare item:\n    @intrinsic(\"discard\", item)\n")
+        write test file main containing (source + spare)
+        set initial to the cached build of main in project expecting success true
+        write test file main containing (removed + spare)
+        set failed to the checked build of main in project expecting success false
+        check tool result ((the build counter "classification_units_reactivated" for failed) >= depth) reporting (failed's statistics)
+        check tool result ((the build counter "classification_units_reused" for failed) >= 1) reporting "unrelated classification was discarded"
+
+    set main to root + "/classification_named_environment.dl"
+    set source to the test file contents at (fixtures + "/classification_failure_cascade.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "8\n"
+    write test file main containing (source with "answer unrelated name:" replaced by "answer selected name:")
+    check cached build (the checked build of main in project expecting success true) printed "42\n"
+    write test file main containing source
+    check cached build (the checked build of main in project expecting success true) printed "8\n"
+
+to [check recursive classification cascade] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/recursive_classification.dl"
+    set source to the test file contents at (fixtures + "/recursive_classification_cascade.dl")
+
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    check recursive parameters in initial expecting promotion true
+    set removed to (source with "    @intrinsic(\"discard\", value)\n" replaced by "")
+    write test file main containing removed
+    set verified to the checked build of main in project expecting success true
+    check recursive parameters in verified expecting promotion false
+    write test file main containing (removed + "alpha 1\n")
+    set failed to the checked build of main in project expecting success false
+    check tool result ((failed's diagnostics) is not empty) reporting "the invalid call produced no diagnostic"
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+
+    check recursive parameters in verified expecting promotion true
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check classification failure cascade in project with fixtures
+check recursive classification cascade in project with fixtures
+remove test tree root

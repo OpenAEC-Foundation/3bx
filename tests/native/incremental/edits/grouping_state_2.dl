@@ -1,0 +1,11 @@
+flex section while condition:
+    replacement: @intrinsic("loop while", condition)
+to get identity {value}:
+    @intrinsic("return", value)
+to get measured {value}:
+    @intrinsic("return", identity identity value)
+to use {value}:
+    @intrinsic("store", counter, 0)
+    while @intrinsic("less than", counter, measured value):
+        @intrinsic("store", counter, @intrinsic("add", counter, 1))
+use @intrinsic("command line argument count")

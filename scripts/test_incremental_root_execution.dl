@@ -1,0 +1,263 @@
+import ./cache_inference_units.dl
+
+to [check common inputs in] {a pointer to a JSON value:before} [and] {a pointer to a JSON value:after} [requiring overlap] {boolean:required}:
+    set common to 0
+    loop index from 0 to (before's length):
+        set member to the item at index in (before's members)
+        if not (after lacks JSON member named (member's name)):
+            increment common
+            check tool result (same cache field (member's name) in before and after) reporting "Unchanged lookup results changed an existing inference source input"
+    if required: check tool result (common > 0) reporting "Constructor produced no reusable inference source inputs"
+
+to [check root execution reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/root_execution.dl"
+    set source to the test file contents at (fixtures + "/root_execution_reuse.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "0\nbefore\nreport\n"
+
+    set edited to (source with "    @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"before\"))\n" replaced by "")
+    for each message in ["report", "again"]:
+        write test file main containing (edited with "integer, \"report\"" replaced by (formatted "integer, \"{message}\""))
+        set rebuilt to the checked build of main in project expecting success true
+        check cached build rebuilt printed (("0\n" + message) + "\n")
+        check tool result (the build flag "root_execution_reused" for rebuilt) reporting "Stable function body edit re-inferred the entry point"
+
+    write test file main containing ((the test file contents at main) with "@intrinsic(\"command line argument count\")" replaced by "@intrinsic(\"add\", @intrinsic(\"command line argument count\"), 1)")
+    set changedRoot to the checked build of main in project expecting success true
+    check cached build changedRoot printed "1\nagain\n"
+    check tool result (not (the build flag "root_execution_reused" for changedRoot)) reporting (changedRoot's statistics)
+
+to [check root class reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/root_class_layout.dl"
+    set source to the test file contents at (fixtures + "/root_class_reuse.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "before\n2\nbefore\n11\n"
+    write test file main containing (source with "\"before\"" replaced by "\"after\"")
+    set edited to the checked build of main in project expecting success true
+    check tool result (the build flag "root_execution_reused" for edited) reporting (edited's statistics)
+    check cached build edited printed "after\n2\nafter\n11\n"
+
+to [check local function symbols] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/local_symbol_names.dl"
+    set first to root + "/local_first.dl"
+    set second to root + "/local_second.dl"
+    write test file main containing "import local_first.dl\nimport local_second.dl\nfirst action\nsecond action\n"
+    set helper to the test file contents at (fixtures + "/local_function_symbols.dl")
+    write test file first containing ((helper with "{message}" replaced by "first") with "{action}" replaced by "first")
+    write test file second containing ((helper with "{message}" replaced by "second") with "{action}" replaced by "second")
+    check cached build (the cached build of main in project expecting success true) printed "first\nsecond\n"
+    write test file second containing ((helper with "{message}" replaced by "changed") with "{action}" replaced by "second")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "first\nchanged\n"
+
+to [check static function dependency] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/static_function_dependency.dl"
+    set source to the test file contents at (fixtures + "/static_function_dependency.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "42\n"
+    write test file main containing (source + "@intrinsic(\"discard\", 0)\n")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "functions_ir_reused" for edited) >= 1) reporting (edited's statistics)
+    check tool result ((the build counter "cached_ir_dependency_scans" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "cached_ir_dependency_hits" for edited) > 0) reporting (edited's statistics)
+    check cached build edited printed "42\n"
+
+to [check number rule result] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/entry_number_rule.dl"
+    set source to the test file contents at (fixtures + "/number_rule_result.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    for each message in ["after", "again"]:
+        write test file main containing (source with "\"before\"" replaced by (formatted "\"{message}\""))
+        set changed to the checked build of main in project expecting success true
+        check cached build changed printed (message + "\n")
+        check tool result (the build flag "root_execution_reused" for changed) reporting "number rule prevented entry replay"
+        check tool result ((the build counter "constraint_values_reused" for changed) = 1) reporting (changed's statistics)
+        set projection to the payload named "all_function_projection" for build changed
+        set schedule to the JSON member named "constraint_probe_schedule" in projection
+        set values to the JSON member named "values" in schedule
+        check tool result ((values' length = 1) and ((the JSON value at index 0 in values) is not JSON null)) reporting "Missing constraint probe result"
+        free projection
+
+    # A changed provider must recompute its result before validating entry inputs.
+    set changedRule to (source with "\"int\", 64" replaced by "\"int\", 32")
+    write test file main containing changedRule
+    set changed to the checked build of main in project expecting success true
+    check tool result (not (the build flag "root_execution_reused" for changed)) reporting (changed's statistics)
+    write test file main containing (changedRule with "\"before\"" replaced by "\"updated\"")
+    set changed to the checked build of main in project expecting success true
+    check tool result (the build flag "root_execution_reused" for changed) reporting (changed's statistics)
+
+    # A rejected provider result must not leave a reusable successful rule behind.
+    write test file main containing (source with "@intrinsic(\"type\", \"int\", 64)" replaced by "0")
+    set verified to the checked build of main in project expecting success false
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+
+    set warning to (source with "@intrinsic(\"type\", \"int\", 64)" replaced by "@intrinsic(\"type\", \"any\")")
+    write test file main containing warning
+    set verified to the checked build of main in project expecting success true
+    write test file main containing (warning with "\"before\"" replaced by "\"warning retained\"")
+    set changed to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_values_reused" for changed) = 1) reporting (changed's statistics)
+
+to [check partial class result] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/entry_class_prefix.dl"
+    set source to the test file contents at (fixtures + "/partial_class_result.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    for each value in [2, 3]:
+        write test file main containing (source with "number, 1)" replaced by (formatted "number, {value})"))
+        set changed to the checked build of main in project expecting success true
+        check cached build changed printed (formatted "{value}\n")
+        check tool result (the build flag "root_execution_reused" for changed) reporting "compatible class prefix prevented entry replay"
+        check tool result ((the build counter "global_type_producers_restored" for changed) = 1) reporting (changed's statistics)
+
+    write test file main containing (source with "record, 1.5" replaced by "record, \"different layout\"")
+    set changed to the checked build of main in project expecting success true
+    check tool result (not (the build flag "root_execution_reused" for changed)) reporting (changed's statistics)
+
+to [check global type producers] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/global_type_producers.dl"
+    set source to the test file contents at (fixtures + "/global_type_producers.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set graph to the payload named "section_dependency_graph" for build initial
+    set producers to the JSON member named "global_type_producers" in graph
+    check tool result (producers' length = 1) reporting "Expected a single global type producer"
+    free graph
+    for each value in [2, 3]:
+        write test file main containing (source with "shared, 1)" replaced by (formatted "shared, {value})"))
+        set changed to the checked build of main in project expecting success true
+        check cached build changed printed (formatted "{value}\n")
+        check tool result (the build flag "root_execution_reused" for changed) reporting (changed's statistics)
+        check tool result ((the build counter "global_type_producers_restored" for changed) = 1) reporting (changed's statistics)
+        check tool result ((the build counter "preinferred_instantiations" for changed) = 1) reporting (changed's statistics)
+
+    # A newly introduced read cannot assume a global exists at an earlier call.
+    set early to the test file contents at (fixtures + "/global_type_producers_2.dl")
+    write test file main containing early
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (early with "\"discard\", 1" replaced by "\"discard\", shared")
+    set verified to the checked build of main in project expecting success false
+
+    # Changing a type provider invalidates its output and the global reader.
+    set provider to the test file contents at (fixtures + "/global_type_producers_3.dl")
+    write test file main containing provider
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (provider with "\"return\", 1" replaced by "\"return\", 2")
+    set verified to the checked build of main in project expecting success true
+    write test file main containing (provider with "\"return\", 1" replaced by "\"return\", 2.5")
+    set verified to the checked build of main in project expecting success true
+
+    # The same unchanged producer proof can feed another producer in the prefix.
+    set chained to ((((source with "function show:" replaced by "@intrinsic(\"store\", second, @intrinsic(\"add\", shared, 5))\nfunction show:") with "globals: shared" replaced by "globals:\n        shared\n        second") with "execute:\n" replaced by "execute:\n        @intrinsic(\"discard\", shared)\n") with "\"add\", shared, 1" replaced by "\"add\", second, 1")
+    write test file main containing chained
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (chained with "second, 1)" replaced by "second, 2)")
+    set changed to the checked build of main in project expecting success true
+    check tool result (the build flag "root_execution_reused" for changed) reporting (changed's statistics)
+    check tool result ((the build counter "global_type_producers_restored" for changed) = 2) reporting (changed's statistics)
+
+    # Globals initialized inside a call must not validate that call's own edit.
+    set setup to the test file contents at (fixtures + "/global_type_producers_4.dl")
+    write test file main containing setup
+    set initial to the cached build of main in project expecting success true
+    set reordered to (setup with "        @intrinsic(\"store\", shared, @intrinsic(\"command line argument count\"))\n        @intrinsic(\"discard\", shared)\n" replaced by "        @intrinsic(\"discard\", shared)\n        @intrinsic(\"store\", shared, @intrinsic(\"command line argument count\"))\n")
+    write test file main containing reordered
+    set verified to the checked build of main in project expecting success false
+
+    set local to the test file contents at (fixtures + "/global_type_producers_5.dl")
+    write test file main containing local
+    set verified to the checked build of main in project expecting success false
+
+    # A later producer waits for a changed earlier reader's verified interface.
+    set interleaved to ((source with "show\n" replaced by "show\n@intrinsic(\"store\", later, @intrinsic(\"command line argument count\"))\nfinish\n") + "function finish:\n    globals: later\n    execute:\n        @intrinsic(\"variadic call\", \"libc\", \"printf\", @intrinsic(\"type\", \"nothing\"), 1, \"%d\\n\", @intrinsic(\"add\", later, 1))\n")
+    write test file main containing interleaved
+    set initial to the cached build of main in project expecting success true
+    write test file main containing ((interleaved with "shared, 1)" replaced by "shared, 2)") with "later, 1)" replaced by "later, 2)")
+    set changed to the checked build of main in project expecting success true
+    check tool result (the build flag "root_execution_reused" for changed) reporting (changed's statistics)
+    check tool result ((the build counter "global_type_producers_restored" for changed) = 2) reporting (changed's statistics)
+    check tool result ((the build counter "preinferred_instantiations" for changed) = 2) reporting (changed's statistics)
+
+    # Restoring a class output requires its current structural field identity.
+    set structured to ("class:\n    patterns:\n        record\n    members:\n        number\n@intrinsic(\"store\", shared, @intrinsic(\"construct\", record, @intrinsic(\"command line argument count\")))\n" + ((the substring of source from (the index of "function show:" in source) spanning (source's length - (the index of "function show:" in source)) bytes) with "\"add\", shared, 1" replaced by "\"add\", shared's number, 1"))
+    write test file main containing structured
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (structured with "shared's number, 1)" replaced by "shared's number, 2)")
+    set changed to the checked build of main in project expecting success true
+    check tool result (the build flag "root_execution_reused" for changed) reporting (changed's statistics)
+    check tool result ((the build counter "global_type_producers_restored" for changed) = 1) reporting (changed's statistics)
+
+to [check storage value demand] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/storage_value_demand.dl"
+    set definitions to the test file contents at (fixtures + "/storage_value_demand.dl")
+    write test file main containing (definitions + "set sample to 7\nconsume sample\n")
+    set verified to the checked build of main in project expecting success true
+    write test file main containing (definitions + "consume sample\nset sample to 7\n")
+    set verified to the checked build of main in project expecting success false
+
+to [check capture type change] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/capture_type_change.dl"
+    set source to the test file contents at (fixtures + "/capture_type_change.dl")
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+    write test file main containing (source with "* 64" replaced by "* 32")
+    set verified to the checked build of main in project expecting success true
+
+to [check source lookup results] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/source_lookup_results.dl"
+    set source to the test file contents at (fixtures + "/source_lookup_results.dl")
+
+    write test file main containing source
+    set initial to the checked build of main in project expecting success true
+    set before to the source products for initial aggregate only false
+
+    # This changes the candidate tree for "a record", but requires an argument
+    # and cannot change that zero-argument class lookup's selected definition.
+    write test file main containing (source + "function a record unused:\n    replacement: @intrinsic(\"discard\", unused)\n")
+    set added to the checked build of main in project expecting success true
+    set after to the source products for added aggregate only false
+    check common inputs in before and after requiring overlap true
+    free after
+
+    write test file main containing source
+    set removed to the checked build of main in project expecting success true
+    set restored to the source products for removed aggregate only false
+    check common inputs in before and restored requiring overlap false
+    free before
+    free restored
+
+set args to the command line arguments
+require condition (args' length = 3) reporting "Expected the project directory, compiler and regression group"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+set group to the argument at 2 in args
+if group = "base":
+    check local function symbols in project with fixtures
+    check static function dependency in project with fixtures
+else if group = "native":
+    check root class reuse in project with fixtures
+else:
+    require condition (group = "dependencies") reporting "Unknown regression group"
+    check number rule result in project with fixtures
+    check partial class result in project with fixtures
+    check source lookup results in project with fixtures
+    check storage value demand in project with fixtures
+    check capture type change in project with fixtures
+    check global type producers in project with fixtures
+    check root execution reuse in project with fixtures
+remove test tree root

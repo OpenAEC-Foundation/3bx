@@ -1,0 +1,46 @@
+import ./lsp_test.dl
+
+to [test editor config] {string:server} [in] {string:project}:
+    set root to the test directory
+    set path to root + "/config.dl"
+    set header to the string form of "dynlex options:\n    shorthand definitions:\n"
+    set source to header + "        action: \"to\"\n        value: \"to get\"\n        replacement: \"means\"\n\n"
+    write test file path containing source
+    set client to the test LSP client for server in project
+    open test LSP document path containing source using client
+    set response to the test LSP result of "textDocument/completion" at line 5 column 8 in path using client
+    check editor label "action: \"to\"" in completions response
+    check editor label "value: \"to get\"" in completions response
+    check editor label "replacement: \"means\"" in completions response
+    free response
+    set report to the published test diagnostics for path using client
+    check tool result ((the number of JSON items in report) = 0) reporting (the compact JSON form of report)
+    check editor config edit (header + "        action: \"means\"\n        replacement: \"means\"\n") at version 2 of path reports "shorthand definition phrases must be distinct" using client
+    check editor config edit "dynlex options:\n    function: \"perform\"\n    shorthand definitions:\n        action: \"perform\"\n" at version 3 of path reports "shorthand definition phrase 'perform' conflicts with structural keyword 'perform'" using client
+    check editor config edit (header + "        replacement: \"replacement\"\n") at version 4 of path reports "shorthand definition phrase 'replacement' conflicts with structural keyword 'replacement'" using client
+    finish LSP test using client
+    remove test tree root
+
+to [test editor associativity] {string:server} [in] {string:project}:
+    set root to the test directory
+    set path to root + "/config.dl"
+    set source to (
+            (the string form of "dynlex options:\n    child sections:\n        associativity: \"grouping\"\n") +
+            "    associativity:\n        left: \"forward\"\n        right: \"backward\"\n\n" +
+            "    messages:\n        invalid associativity: \"A direction is required\"\n" +
+            "        associativity requires binary infix: \"A binary infix is required\"\n" +
+            "        conflicting associativity: \"The directions conflict\"\n" +
+            "        conflicting associativity related: \"The other direction is here\"\n"
+        )
+    write test file path containing source
+    set client to the test LSP client for server in project
+    open test LSP document path containing source using client
+    set response to the test LSP result of "textDocument/completion" at line 6 column 8 in path using client
+    check editor label "left: \"left\"" in completions response
+    check editor label "right: \"right\"" in completions response
+    free response
+    set report to the published test diagnostics for path using client
+    check tool result ((the number of JSON items in report) = 0) reporting (the compact JSON form of report)
+    check editor config edit (source with "\"backward\"" replaced by "\"forward\"") at version 2 of path reports "associativity directions must be distinct" using client
+    finish LSP test using client
+    remove test tree root

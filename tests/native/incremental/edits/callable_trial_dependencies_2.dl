@@ -1,0 +1,5 @@
+to get callback result:
+    @intrinsic("return", 1)
+callback type means: @intrinsic("function return type", @intrinsic("function", "callback result"))
+to accept {callback type:value}: @intrinsic("discard", value)
+accept 1

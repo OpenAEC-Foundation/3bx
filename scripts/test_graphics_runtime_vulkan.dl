@@ -1,0 +1,40 @@
+import ./vulkan_test_environment.dl
+
+to [check Vulkan rejection] {C string:scenario} [reporting] {C string:expected} [with] {process command:command} [using shaders in] {string:root}:
+    add scenario as an argument to command
+    add (root + "/vertex.spv") as an argument to command
+    add (root + "/fragment.spv") as an argument to command
+    set result to the test result from command
+    check tool result ((result's exit code != 0) and (result's standard output contains expected)) reporting (formatted "{scenario}: expected {expected}, got {result's standard output}{result's standard error}")
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+require successful command (the test result from (the test command for compiler in project with "run", (project + "/scripts/generate_builtin_shaders.dl"), "--", "--check", "--project" and project))
+set root to the test directory
+set program to root + "/graphics-runtime.out"
+require successful command (the test result from (the test command for compiler in project with (project + "/tests/runtime/graphics_runtime_vulkan.dl"), "-o" and program))
+for each stage in ["vertex", "fragment"]:
+    set input to formatted "{project}/tests/runtime/graphics_shaders/{stage}.dl"
+    set output to formatted "{root}/{stage}.spv"
+    require successful command (the test result from (the test command for compiler in project with input, "--emit-spirv", (formatted "--shader-stage={stage}"), "-o" and output))
+set manifest to the test Vulkan manifest
+set command to the Vulkan test command for program in project using manifest
+add "success" as an argument to command
+add (root + "/vertex.spv") as an argument to command
+add (root + "/fragment.spv") as an argument to command
+require successful command (the test result from command)
+check Vulkan rejection "invalid-window-width" reporting "Graphics windows require positive dimensions" with (the Vulkan test command for program in project using manifest) using shaders in root
+check Vulkan rejection "invalid-fullscreen" reporting "Graphics windows require positive dimensions" with (the Vulkan test command for program in project using manifest) using shaders in root
+check Vulkan rejection "negative-sleep" reporting "A sleep duration cannot be negative" with (the Vulkan test command for program in project using manifest) using shaders in root
+check Vulkan rejection "negative-clip-offset" reporting "A clipping rectangle requires nonnegative offsets" with (the Vulkan test command for program in project using manifest) using shaders in root
+check Vulkan rejection "overflowing-clip-offset" reporting "A clipping rectangle exceeds the coordinate range" with (the Vulkan test command for program in project using manifest) using shaders in root
+check Vulkan rejection "clip-active-triangles" reporting "Clipping cannot change during a triangle stream" with (the Vulkan test command for program in project using manifest) using shaders in root
+check Vulkan rejection "invalid-mesh-count" reporting "A graphics mesh requires a positive multiple of three vertices" with (the Vulkan test command for program in project using manifest) using shaders in root
+check Vulkan rejection "invalid-mesh-range" reporting "A mesh draw range must contain complete triangles within the uploaded vertex array" with (the Vulkan test command for program in project using manifest) using shaders in root
+check Vulkan rejection "negative-mesh-range" reporting "A mesh draw range must contain complete triangles within the uploaded vertex array" with (the Vulkan test command for program in project using manifest) using shaders in root
+check Vulkan rejection "release-active-mesh" reporting "Releasing a mesh requires an idle graphics frame" with (the Vulkan test command for program in project using manifest) using shaders in root
+check Vulkan rejection "release-active-texture" reporting "A graphics texture cannot be released while its triangle stream is active" with (the Vulkan test command for program in project using manifest) using shaders in root
+check Vulkan rejection "release-active-pipeline" reporting "A graphics pipeline cannot be released during an active frame" with (the Vulkan test command for program in project using manifest) using shaders in root
+remove test tree root

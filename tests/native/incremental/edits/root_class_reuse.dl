@@ -1,0 +1,15 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        record
+    members:
+        number
+to report item:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))
+    @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", @intrinsic("cast", item's number, integer)))
+to first: report @intrinsic("construct", record, 11)
+to second: report @intrinsic("construct", record, 2.5)
+to activate {integer:value}: @intrinsic("discard", value)
+activate 0
+second
+first

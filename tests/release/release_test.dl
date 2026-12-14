@@ -1,0 +1,61 @@
+import ../../scripts/tool_test.dl
+import lib/path.dl
+
+to get [the verified release output of] {process command:command}:
+    set result to the test result from command
+    require successful command result
+    return result's standard output trimmed
+
+function [the release Git output in] {string:root} [with] [{arguments:items}|{an argument pack:items}]:
+    replacement:
+        set {command} to the test command for "git" in root
+        for each {item} in items:
+            add item as an argument to command
+        the verified release output of {command}
+
+to [initialize release repository] {string:root}:
+    ignore the release Git output in root with "init" and "--initial-branch=master"
+    ignore the release Git output in root with "config", "user.name" and "Release test"
+    ignore the release Git output in root with "config", "user.email" and "release-test@example.invalid"
+
+to [commit release fixture in] {string:root}:
+    ignore the release Git output in root with "add" and "."
+    ignore the release Git output in root with "commit", "-m" and "Release test baseline"
+
+to get [a test checkout copied from] {string:snapshot}:
+    set checkout to the test directory
+    require successful command (the test result from (the test command for "cmake" in checkout with "-E", "copy_directory", snapshot and checkout))
+    return checkout
+
+to [copy release test file] {string:name} [from] {string:project} [to] {string:root}:
+    set style to the native path style
+    set target to root + "/" + name
+    set parent to the parent path of target using style's value
+    check tool result (parent succeeded) reporting (parent's error message)
+    create a directory tree at parent's value and set directories to it
+    check tool result (directories succeeded) reporting (directories' error message)
+    copy the filesystem entry at (project + "/" + name) to target and set copied to it
+    check tool result (copied succeeded) reporting (copied's error message)
+
+to [write release test executable] {string:path} [containing] {a value:source}:
+    write test file path containing source
+    if not the build target is Windows:
+        check tool result (@intrinsic("call", "libc", "chmod", an integer, the data of path, 493) = 0) reporting (formatted "Could not make {path} executable")
+
+to get [the release test shell]:
+    set configured to the environment variable named "DYNLEX_TEST_BASH"
+    check tool result (configured succeeded) reporting (configured's error message)
+    if configured was found: return configured's value
+    return the string form of "bash"
+
+to [use release test tools in] {string:bin} [for] {process command:command}:
+    set current to the environment variable named "PATH"
+    check tool result (current succeeded) reporting (current's error message)
+    check tool result (current was found) reporting "Missing PATH"
+    set separator to ";" if the build target is Windows, else ":"
+    set environment variable "PATH" of command to (bin + separator + current's value)
+
+to [check release verifier] {process command:command} [accepts] {boolean:accepted} [reporting] {C string:fragment}:
+    set result to the test result from command
+    set output to result's standard output + result's standard error
+    check tool result (((result's exit code = 0) = accepted) and (output contains fragment)) reporting (formatted "Unexpected verifier result {result's exit code}: {output}")

@@ -1,0 +1,83 @@
+import ./incremental_edit_test.dl
+
+to [check body resolution units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/body_units.dl"
+    set source to the test file contents at (fixtures + "/body_resolution_units.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    set editedSource to (source with "\"puts\", integer, message))\nto beta" replaced by "\"puts\", integer, \"changed\"))\nto beta")
+    write test file main containing editedSource
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_units_reused" for edited) >= 2) reporting (edited's statistics)
+
+    # Reused typed bodies need not reconstruct their earlier matcher results.
+    check tool result ((the build counter "cached_body_resolution_references_skipped" for edited) >= 4) reporting (edited's statistics)
+    check tool result ((the build counter "body_resolution_reference_visits" for edited) < (the build counter "body_resolution_reference_visits" for cold)) reporting (edited's statistics)
+    check cached build edited printed "changed\nbeta\ngamma\n"
+    write test file main containing (editedSource + "to unrelated: @intrinsic(\"discard\", 0)\n")
+    set added to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_units_reused" for added) >= 2) reporting (added's statistics)
+
+    # A newly available single-word pattern changes the old failed lookup of
+    # `local`; its enclosing body must be resolved again and report the error.
+    write test file main containing (editedSource + "local means: \"replacement\"\n")
+    set invalid to the checked build of main in project expecting success false
+    write test file main containing editedSource
+    set verified to the checked build of main in project expecting success true
+
+    # A new definition sharing a common start is irrelevant if another
+    # required literal cannot occur in any of the unchanged bodies.
+    set main to root + "/body_unit_shared_pattern_start.dl"
+    set source to the test file contents at (fixtures + "/body_resolution_units_2.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source + "to report audit {message}: @intrinsic(\"discard\", message)\n")
+    set added to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_units_reused" for added) >= 3) reporting (added's statistics)
+    check cached build added printed "first\nsecond\n"
+
+    # Removing the last parameter use changes a declaration and its callers.
+    set main to root + "/body_unit_classification.dl"
+    set source to (the string form of "to consume value: @intrinsic(\"discard\", value)\nto caller {item}: consume item\ncaller 1\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"discard\", value" replaced by "\"discard\", 0")
+    set verified to the checked build of main in project expecting success false
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+
+    # Parameter classification still runs first; its independent deferred
+    # references can reuse the body-resolution unit once that signature settles.
+    set main to root + "/mixed_body_units.dl"
+    set source to the test file contents at (fixtures + "/body_resolution_units_3.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 0" replaced by "\"discard\", 2")
+    set restored to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_units_reused" for restored) >= 1) reporting (restored's statistics)
+    check tool result ((the build counter "cached_body_resolution_references_skipped" for restored) >= 2) reporting (restored's statistics)
+
+    # Explicit names can span several words and contain a parsed number.
+    # Replaying their variable result must retain the original source range.
+    set names to ["signed octet", "item 5"]
+    loop index from 0 to (the length of names):
+        set name to the string form of (the item at index in names)
+        set main to (root + "/" + (formatted "body_unit_variable_span_{index}.dl"))
+        set source to (((("to get echo {" + name) + "}:\n    @intrinsic(\"return\", ") + name) + ")\nto unused: @intrinsic(\"discard\", 0)\n@intrinsic(\"variadic call\", \"libc\", \"printf\", @intrinsic(\"type\", \"nothing\"), 1, \"%d\\n\", echo 7)\n")
+        write test file main containing source
+        set initial to the cached build of main in project expecting success true
+        write test file main containing (source with "\"discard\", 0" replaced by "\"discard\", 2")
+        set restored to the checked build of main in project expecting success true
+        check tool result ((the build counter "body_resolution_units_reused" for restored) >= 1) reporting (restored's statistics)
+        check tool result ((the build counter "cached_body_resolution_references_skipped" for restored) >= 1) reporting (restored's statistics)
+        check cached build restored printed "7\n"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check body resolution units in project with fixtures
+remove test tree root

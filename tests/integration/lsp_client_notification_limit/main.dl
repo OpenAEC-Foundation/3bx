@@ -1,13 +1,27 @@
 import lib/lsp.dl
+import ../../support/json_rpc_peer.dl
 
-to get the LSP notification limit test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+to serve the flooding fixture client:
+    set init to the next fixture message
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in init)) + ",\"result\":{\"capabilities\":{}}}")
+    expect fixture method "initialized"
+    loop index from 0 to 1025:
+        send fixture JSON ("{\"jsonrpc\":\"2.0\",\"method\":\"custom/queued\",\"params\":{\"index\":" + (the string form of index) + "}}")
+    set shutdown to the next fixture message
+    expect fixture JSON (the JSON member named "method" in shutdown) matching "\"shutdown\""
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in shutdown)) + ",\"result\":null}")
+    expect fixture method "exit"
+    free init
+    free shutdown
 
-set flooding to "import json,sys\ndef read():\n h={}\n while True:\n  line=sys.stdin.buffer.readline()\n  if line==b'\\r\\n': break\n  n,v=line.decode('ascii').split(':',1);h[n.lower()]=v.strip()\n return json.loads(sys.stdin.buffer.read(int(h['content-length'])))\ndef send(m):\n p=json.dumps(m,separators=(',',':')).encode();sys.stdout.buffer.write(b'Content-Length: '+str(len(p)).encode()+b'\\r\\n\\r\\n'+p)\ninit=read();send({'jsonrpc':'2.0','id':init['id'],'result':{'capabilities':{}}});sys.stdout.buffer.flush();assert read()['method']=='initialized'\nfor i in range(1025): send({'jsonrpc':'2.0','method':'custom/queued','params':{'index':i}})\nsys.stdout.buffer.flush();shutdown=read();assert shutdown['method']=='shutdown';send({'jsonrpc':'2.0','id':shutdown['id'],'result':None});sys.stdout.buffer.flush();assert read()['method']=='exit'"
-set flooder to a process command for the LSP notification limit test interpreter
-add "-u" as an argument to flooder
-add "-c" as an argument to flooder
-add flooding as an argument to flooder
+set arguments to the command line arguments
+if arguments' length > 0:
+    set mode to the argument at 0 in arguments
+    require condition (mode = "flooding") reporting "Unknown child mode"
+    serve the flooding fixture client
+    exit the program with status 0
+
+set flooder to the fixture child command for "flooding"
 set inundated to the result of starting an LSP client using flooder waiting up to 2000 milliseconds
 print line inundated succeeded
 set receiver to inundated's client

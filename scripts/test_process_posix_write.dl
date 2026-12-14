@@ -1,0 +1,27 @@
+import ./runtime_test.dl
+
+if the build target is Windows:
+    exit the program with status 0
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set root to the test directory
+set binary to root + "/test"
+set build to the Clang command for runtime tests in project
+add "tests/runtime/process_runtime_posix_write.c" as an argument to build
+add "src/runtime/processRuntimePosixWrite.c" as an argument to build
+add "-pthread" as an argument to build
+build runtime test build to binary
+set command to the test command for binary in project
+launch command and set child to it
+check tool result (child was launched) reporting (the starting error of child)
+wait up to 5000 milliseconds for child and set status to it
+check tool result (status succeeded) reporting (status's error message)
+if not (status reports completion):
+    kill child and set stopped to it
+    check tool result (stopped succeeded) reporting (stopped's error message)
+    wait for child
+    remove test tree root
+    require condition false reporting "POSIX process write test exceeded five seconds"
+require condition (status's exit code = (0 as a 64 bit integer)) reporting "POSIX process write test failed"
+remove test tree root

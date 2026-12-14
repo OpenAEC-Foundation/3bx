@@ -41,8 +41,8 @@ bool isInstalledPackageSource(std::string_view canonicalPath) {
 }
 
 bool resolvePackageImport(
-	const std::string &requested, const std::string &importer, ParseContext &context, std::optional<PackageImport> &resolved,
-	bool &handled, Range site
+	const std::string &requested, const std::string &importer, ParseContext &context, lsp::FileSystem &files,
+	std::optional<PackageImport> &resolved, bool &handled, Range site
 ) {
 	handled = false;
 	if (requested.starts_with("./") || requested.starts_with("../") || fs::path(requested).is_absolute())
@@ -61,7 +61,7 @@ bool resolvePackageImport(
 	}
 	lsp::SourceFile *manifestFile = nullptr;
 	while (!directory.empty()) {
-		manifestFile = context.fileSystem->getFile((directory / "dynlex.json").string());
+		manifestFile = files.getFile((directory / "dynlex.json").string());
 		if (manifestFile)
 			break;
 		auto parent = directory.parent_path();
@@ -75,7 +75,7 @@ bool resolvePackageImport(
 		auto manifest = Json::parse(manifestFile->content);
 		if (manifest.at("schema") != 1 || !manifest.at("dependencies").is_object())
 			throw std::runtime_error("Unsupported DynLex project manifest");
-		auto *lockFile = context.fileSystem->getFile((directory / "dynlex.lock").string());
+		auto *lockFile = files.getFile((directory / "dynlex.lock").string());
 		if (!lockFile && manifest.at("dependencies").empty())
 			return true;
 		if (!lockFile)

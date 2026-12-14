@@ -1,12 +1,14 @@
-import lib/process.dl
+import ../../support/process_peer_io.dl
 
-to get the nonblocking process test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "peer") reporting "Unknown child mode"
+    set data to a fixture buffer of 4096 copies of byte 88
+    loop while true:
+        write fixture bytes data to descriptor 1
+        write fixture bytes data to descriptor 2
 
-set command to a process command for the nonblocking process test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add "import os\nchunk=b'X'*4096\nwhile True:\n os.write(1,chunk)\n os.write(2,chunk)" as an argument to command
+set command to the fixture child command for "peer"
 launch command and set child to it
 
 read the standard output of child and set output to it

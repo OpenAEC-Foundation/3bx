@@ -1,0 +1,56 @@
+import ./tool_test.dl
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the compiler"
+set compiler to the absolute test executable for (the argument at 0 in args)
+set root to the test directory
+set source to root + "/case.dl"
+set output to root + "/result"
+set operations to "negate sin cos sqrt abs floor ceil round exp log" split at " "
+set integerType to the string form of "@intrinsic(\"type\", \"int\", 32)"
+set floatType to the string form of "@intrinsic(\"type\", \"float\", 32)"
+set vectorType to formatted "@intrinsic(\"vector\", 2, {floatType})"
+set lanes to formatted "@intrinsic(\"construct\", {vectorType}, @intrinsic(\"cast\", 1, {floatType}), @intrinsic(\"cast\", 2, {floatType}))"
+set invalid to an empty list of string
+append (the string form of "@intrinsic(\"construct\", box, 3)") to invalid
+append (the string form of "\"text\"") to invalid
+append (the string form of "@intrinsic(\"cast\", 1, @intrinsic(\"type\", \"bool\"))") to invalid
+append integerType to invalid
+append (formatted "@intrinsic(\"construct\", @intrinsic(\"array\", 2, {integerType}), 1, 2)") to invalid
+append (the string form of "@intrinsic(\"construct\", @intrinsic(\"matrix\", 2, 2))") to invalid
+append (the string form of "@intrinsic(\"address of\", lanes)") to invalid
+set prefix to formatted "class:\n    patterns: box\n    members: item\n\n@intrinsic(\"store\", lanes, {lanes})\n"
+set modes to "--emit-llvm --emit-wasm --emit-spirv" split at " "
+loop target from 0 to (the length of modes):
+    set mode to the item at target in modes
+    loop opcode from 0 to (the length of operations):
+        set operation to the item at opcode in operations
+        loop index from 0 to (the length of invalid):
+            set operand to the item at index in invalid
+            write test file source containing (prefix + (formatted "@intrinsic(\"discard\", @intrinsic(\"{operation}\", {operand}))\n"))
+            set command to the test command for compiler in root with source, mode, "--no-incremental", "-o" and output
+            set result to the test result from command
+            check result exited with 1
+            set diagnostics to (result's standard output) + (result's standard error)
+            check tool result (diagnostics contains (formatted "Arithmetic operator '{operation}' requires a numeric scalar or vector operand")) reporting diagnostics
+free modes
+free invalid
+set types to an empty list of string
+append integerType to types
+append floatType to types
+append (the string form of "@intrinsic(\"type\", \"float\", 64)") to types
+append vectorType to types
+loop index from 0 to (the length of types):
+    set kind to the item at index in types
+    set operand to lanes if kind = vectorType, else (formatted "@intrinsic(\"cast\", 2, {kind})")
+    loop opcode from 0 to (the length of operations):
+        set operation to the item at opcode in operations
+        write test file source containing (formatted "@intrinsic(\"store\", value, {operand})\n@intrinsic(\"discard\", @intrinsic(\"{operation}\", value))\n")
+        set command to the test command for compiler in root with source, "--emit-llvm", "--no-incremental", "-O0", "-o" and output
+        require successful command (the test result from command)
+        if kind = vectorType and operation = "negate":
+            set ir to the test file contents at output
+            check tool result (ir contains "fneg <2 x float>") reporting ir
+free types
+free operations
+remove test tree root

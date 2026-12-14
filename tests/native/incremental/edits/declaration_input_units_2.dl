@@ -1,0 +1,5 @@
+to outer value:
+    to inner item: @intrinsic("discard", item)
+    @intrinsic("discard", value)
+to idle: @intrinsic("discard", 0)
+@intrinsic("discard", 0)

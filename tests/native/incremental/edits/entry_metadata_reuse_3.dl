@@ -1,0 +1,7 @@
+integer means: @intrinsic("type", "int")
+exposed function alter {integer:value}:
+    globals:
+        count
+    execute:
+        @intrinsic("store", count, value)
+@intrinsic("store", count, 1)

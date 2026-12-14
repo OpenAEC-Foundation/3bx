@@ -1,0 +1,3 @@
+import lib/std.dl
+set value to 1.0 as a 32 bit floating-point number
+@intrinsic("atomic fetch add", the address of value, 1.0 as a 32 bit floating-point number, "relaxed")

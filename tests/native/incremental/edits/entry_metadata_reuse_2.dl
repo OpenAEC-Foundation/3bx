@@ -1,0 +1,10 @@
+integer means: @intrinsic("type", "int")
+exposed function augment {integer:value}:
+    globals:
+        count
+    execute:
+        @intrinsic("return", @intrinsic("add", value, count))
+to report: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))
+@intrinsic("store", count, @intrinsic("command line argument count"))
+report
+@intrinsic("return", @intrinsic("subtract", augment 1, 1))

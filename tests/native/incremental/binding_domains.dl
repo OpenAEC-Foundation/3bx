@@ -1,0 +1,11 @@
+to get alpha {seed}:
+    @intrinsic("store", local, @intrinsic("add", seed, 0))
+    @intrinsic("return", local)
+to get beta {seed}:
+    @intrinsic("store", local, @intrinsic("add", seed, 1))
+    @intrinsic("return", local)
+to get gamma {seed}:
+    @intrinsic("store", local, @intrinsic("add", seed, 2))
+    @intrinsic("return", local)
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d %d %d\n", alpha @intrinsic("command line argument count"), beta @intrinsic("command line argument count"), gamma @intrinsic("command line argument count"))
+@intrinsic("discard", 0)

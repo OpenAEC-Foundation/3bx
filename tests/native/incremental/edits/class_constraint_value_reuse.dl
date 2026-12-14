@@ -1,0 +1,9 @@
+class:
+    patterns:
+        a point
+    members:
+        x
+to consume {a point:value}: @intrinsic("discard", value)
+to touch: @intrinsic("discard", 1)
+touch
+consume (@intrinsic("construct", a point, 1))

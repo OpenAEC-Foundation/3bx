@@ -1,0 +1,10 @@
+@intrinsic("store", kept, 7)
+@intrinsic("store", unrelated, 2)
+function report:
+    globals: kept
+    execute:
+        @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%lld\n", @intrinsic("cast", kept, @intrinsic("type", "int", 64)))
+function other:
+    globals: unrelated
+    execute: @intrinsic("discard", unrelated)
+report

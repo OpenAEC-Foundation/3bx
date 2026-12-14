@@ -1,0 +1,64 @@
+import ./cache_graph.dl
+
+to [check retained inferred stages in] {a pointer to a JSON value:current} [from] {a pointer to a JSON value:prior}:
+    for each field in ["constraint_probe_schedule", "class_instantiations"]:
+        check tool result (same cache field field in current and prior) reporting (formatted "Rebuilt frontend discarded {field}")
+
+to [check comment inactive active sequence] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/projection_stages.dl"
+    set source to the test file contents at (fixtures + "/comment_inactive_active_sequence.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    check cached build initial printed "12\n"
+    set prior to the payload named "all_function_projection" for build initial
+    set commented to (source with "to idle:" replaced by "\n# A comment between definitions.\nto idle:")
+    write test file main containing commented
+    check tool result (the build flag "frontend_reused" for (the cached build of main in project expecting success true)) reporting "Comment inactive active sequence failed"
+    write test file main containing (commented with "\"discard\", 1)" replaced by "\"discard\", 2)")
+    set inactive to the cached build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for inactive) reporting (inactive's statistics)
+    check tool result ((the build counter "projection_fields_copy_skipped" for inactive) > 0) reporting "a frontend refresh copied payloads which it immediately replaced"
+    set projection to the payload named "all_function_projection" for build inactive
+    for each key in ["matcher_projection", "binding_units", "initial_parameter_counts"]:
+        check tool result (not (projection lacks JSON member named key)) reporting (formatted "Missing frontend product {key}")
+    check retained inferred stages in projection from prior
+    set compute to the cached declaration starting with "function compute {integer:item}:" for inactive
+    set oldBodies to the JSON member named "bodies" in prior
+    set newBodies to the JSON member named "bodies" in projection
+    check tool result (same cache field compute in oldBodies and newBodies) reporting "A comment changed an executable function's body fingerprint"
+    free projection
+    free prior
+    write test file main containing ((the test file contents at main) with "\"add\", item, 10" replaced by "\"add\", item, 20")
+    set active to the checked build of main in project expecting success true
+    check cached build active printed "22\n"
+    check equivalent test builds (the cached build of main in project expecting success true) and active
+
+to [check nested inactive stage retention] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/nested_projection_stages.dl"
+    set source to the test file contents at (fixtures + "/nested_inactive_stage_retention.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    check cached build initial printed "12\n"
+    set prior to the payload named "all_function_projection" for build initial
+    write test file main containing (source with "\"discard\", 1)" replaced by "\"discard\", 2)")
+    set inactive to the cached build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for inactive) reporting (inactive's statistics)
+    set projection to the payload named "all_function_projection" for build inactive
+    check retained inferred stages in projection from prior
+    free projection
+    free prior
+    write test file main containing ((the test file contents at main) with "\"add\", item, 10" replaced by "\"add\", item, 20")
+    set active to the checked build of main in project expecting success true
+    check cached build active printed "22\n"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check comment inactive active sequence in project with fixtures
+check nested inactive stage retention in project with fixtures
+remove test tree root

@@ -1,0 +1,4 @@
+function [keep] value:
+    execute: @intrinsic("return", value)
+@intrinsic("discard", keep @intrinsic("function", "callback A"))
+@intrinsic("discard", keep @intrinsic("function", "callback B"))

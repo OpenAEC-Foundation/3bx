@@ -1,13 +1,31 @@
 import lib/json_rpc_session.dl
+import ../../support/json_rpc_peer.dl
 
-to get [the|] JSON-RPC session test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+to serve the fixture client:
+    set first to the next fixture message
+    expect fixture JSON (the JSON member named "id" in first) matching "\"1\""
+    expect fixture JSON (the JSON member named "method" in first) matching "\"first\""
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"method\":\"note\",\"params\":{\"value\":3}}"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"workspace/configuration\",\"params\":{\"items\":[]}}"
+    set reply to the next fixture message
+    expect fixture JSON reply matching "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":[\"configured\"]}"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"ok\":true}}"
+    set second to the next fixture message
+    expect fixture JSON (the JSON member named "id" in second) matching "\"2\""
+    expect fixture JSON (the JSON member named "method" in second) matching "\"second\""
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"error\":{\"code\":-32001,\"message\":\"rejected\",\"data\":{\"why\":\"test\"}}}"
+    free first
+    free reply
+    free second
 
-set script to "import json,sys\ndef read():\n headers={}\n while True:\n  line=sys.stdin.buffer.readline()\n  if line==b'\\r\\n': break\n  name,value=line.decode('ascii').split(':',1);headers[name.lower()]=value.strip()\n return json.loads(sys.stdin.buffer.read(int(headers['content-length'])))\ndef send(message):\n payload=json.dumps(message,separators=(',',':')).encode();sys.stdout.buffer.write(b'Content-Length: '+str(len(payload)).encode()+b'\\r\\n\\r\\n'+payload);sys.stdout.buffer.flush()\nfirst=read();assert first['id']=='1' and first['method']=='first'\nsend({'jsonrpc':'2.0','method':'note','params':{'value':3}})\nsend({'jsonrpc':'2.0','id':7,'method':'workspace/configuration','params':{'items':[]}})\nreply=read();assert reply=={'jsonrpc':'2.0','id':7,'result':['configured']}\nsend({'jsonrpc':'2.0','id':'1','result':{'ok':True}})\nsecond=read();assert second['id']=='2' and second['method']=='second'\nsend({'jsonrpc':'2.0','id':'2','error':{'code':-32001,'message':'rejected','data':{'why':'test'}}})"
-set command to a process command for the JSON-RPC session test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add script as an argument to command
+set arguments to the command line arguments
+if arguments' length > 0:
+    set mode to the argument at 0 in arguments
+    require condition (mode = "script") reporting "Unknown child mode"
+    serve the fixture client
+    exit the program with status 0
+
+set command to the fixture child command for "script"
 launch command and set child to it
 set opened to the result of connecting JSON-RPC to child
 set session to a JSON-RPC session for opened's connection

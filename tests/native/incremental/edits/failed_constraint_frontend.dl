@@ -1,0 +1,5 @@
+integer means: @intrinsic("type", "int", 32)
+to stable value: @intrinsic("discard", value)
+to broken {0:value}: @intrinsic("discard", value)
+to edited: @intrinsic("discard", 0)
+stable 1

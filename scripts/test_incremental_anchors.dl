@@ -1,0 +1,81 @@
+import ./incremental_artifact_test.dl
+
+to [check debug global order in] {an incremental test project:project} [from] {string:source}:
+    set root to project's directory
+    set irProject to project
+    set irProject's flags to project's flags + " --emit-llvm"
+    set path to root + "/entry_debug.ll"
+    set cache to project's entry + "-ir"
+    write test file (project's entry) containing source
+    set initial to the test build of project cached true expecting success true
+    set initialIR to the artifact build of irProject writing path cached in cache expecting success true
+    loop number from 2 through 3:
+        write test file (project's entry) containing (source with ", 1))" replaced by (formatted ", {number}))"))
+        set edited to the test build of project cached true expecting success true
+        set generated to the artifact build of irProject writing path cached in cache expecting success true
+        set fresh to formatted "{cache}-fresh-{number}"
+        set entry to the file system entry at fresh
+        check tool result ((entry lookup succeeded) and (entry was absent)) reporting fresh
+        set clean to the test build of project using cache fresh expecting success true
+        check equivalent test builds edited and clean
+        # Compare declaration order before platform linkers embed object paths and timestamps.
+        set reference to the artifact build of irProject writing path cached in fresh expecting success true
+        compare emitted artifacts generated and reference for LLVM true
+        set warm to the statistics for test build edited
+        set cold to the statistics for test build clean
+        check tool result (the JSON boolean named "root_execution_reused" in warm) reporting (edited's statistics)
+        check tool result (not (the JSON boolean named "root_execution_reused" in cold)) reporting (clean's statistics)
+        check tool result ((the counter "functions_ir_reused" in test statistics cold) = 0) reporting (clean's statistics)
+        free warm
+        free cold
+
+to [check source anchors in] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    set cold to the test build of project cached true expecting success true
+    write test file (project's entry) containing (source with "\"first\"" replaced by "\"second\"")
+    set edited to the checked test build of project expecting success true
+    check cached build edited printed "second\n"
+    set stats to the statistics for test build edited
+    set work to the counter "body_source_anchor_lines_indexed" in test statistics stats
+    check tool result (work > 0) reporting (edited's statistics)
+    free stats
+    set expanded to (source with "\"first\"" replaced by "\"third\"") with "    @intrinsic(\"discard\", 1)\n" replaced by "    @intrinsic(\"discard\", 1)\n    @intrinsic(\"discard\", 2)\n"
+    write test file (project's entry) containing expanded
+    set changed to the checked test build of project expecting success true
+    check cached build changed printed "third\n"
+    set stats to the statistics for test build changed
+    check tool result ((the counter "body_source_anchor_lines_indexed" in test statistics stats) = work) reporting (changed's statistics)
+    check tool result ((the counter "body_source_anchor_owners_indexed" in test statistics stats) > 0) reporting (changed's statistics)
+    free stats
+    set moved to expanded with "to report:" replaced by "# moved duplicate lines\n\nto report:"
+    write test file (project's entry) containing (moved with "\"third\"" replaced by "\"μ fourth\"")
+    check cached build (the checked test build of project expecting success true) printed "μ fourth\n"
+
+to [check diagnostic anchors in] {an incremental test project:project} [from] {string:source}:
+    set call to the string form of "@intrinsic(\"discard\", the tested form of @intrinsic(\"command line argument count\"))\n"
+    set messages to ["first", "second", "third", "fourth", "fifth"]
+    set prefixes to ["", "", "# moved\n\n", "", "# restored\n"]
+    set calls to [call, call, (call + call), (the string form of ""), call]
+    loop index from 0 to (the length of messages):
+        set text to source with "\"first\"" replaced by (formatted "\"{the item at index in messages}\"")
+        set body to (the string form of (the item at index in prefixes)) + text + (the item at index in calls) + "report\n"
+        write test file (project's entry) containing body
+        set edited to the checked test build of project expecting success true
+        set parts to edited's diagnostics split at "Warning:"
+        check tool result ((the length of parts) = (1 if index = 3, else 2)) reporting (edited's diagnostics)
+        free parts
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+for each name in ["debug_entry_scalar", "debug_entry_class"]:
+    set project to the incremental test project in root for compiler named name at "-O0 -g"
+    check debug global order in project from (the test file contents at (formatted "{fixtures}/{name}.dl"))
+for each flags in ["-O0", "-O0 -g"]:
+    set project to the incremental test project in root for compiler named (formatted "anchors{flags}") at flags
+    check source anchors in project from (the test file contents at (fixtures + "/owner_source.dl"))
+set project to the incremental test project in root for compiler named "diagnostics" at "-O0"
+check diagnostic anchors in project from (the test file contents at (fixtures + "/owner_diagnostics.dl"))
+remove test tree root

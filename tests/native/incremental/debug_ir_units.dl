@@ -1,0 +1,6 @@
+to get first {value}:
+    @intrinsic("return", @intrinsic("add", value, 1))
+to get second {value}:
+    @intrinsic("return", @intrinsic("add", value, 2))
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d %d\n", first @intrinsic("command line argument count"), second @intrinsic("command line argument count"))
+@intrinsic("discard", 0)

@@ -1,0 +1,17 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        record
+    members:
+        value as integer
+# spare location
+to get independent {value}:
+    @intrinsic("return", @intrinsic("add", value, 1))
+function [read global]:
+    globals:
+        shared
+    execute:
+        @intrinsic("return", shared's value)
+@intrinsic("store", shared, @intrinsic("construct", record, @intrinsic("command line argument count")))
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", @intrinsic("add", read global, independent @intrinsic("command line argument count")))
+@intrinsic("discard", 0)

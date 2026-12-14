@@ -1,0 +1,6 @@
+integer means: @intrinsic("type", "int")
+to spare:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "spare"))
+to runner:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))
+runner

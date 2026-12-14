@@ -1,0 +1,28 @@
+import ./tool_test.dl
+
+set args to the command line arguments
+if args' length != 2:
+    write "Expected the project directory and compiler.\n" to standard error
+    exit the program with status 2
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set host to the host platform name
+check tool result (host succeeded) reporting (host's error message)
+set expected to the lowercase form of host's value
+set root to the test directory
+set source to root + "/native.dl"
+set output to root + ("/native.exe" if the build target is Windows, else "/native.out")
+write test file source containing "import lib/platform.dl\nif the build target is Windows:\n    print line \"windows\"\nif the build target is macOS:\n    print line \"macos\"\nif the build target is Linux:\n    print line \"linux\"\n"
+set command to the test command for compiler in project with source, "-o" and output
+require successful command (the test result from command)
+set result to the test result from (the test command for output in project)
+check result exited with 0
+check result printed (expected + "\n")
+
+write test file source containing "import lib/platform.dl\nif ((the build target is Windows) or (the build target is macOS)) or (the build target is Linux):\n    @intrinsic(\"call pointer\", 0 as a pointer, nothing)\n"
+loop index from 0 to 2:
+    set mode to "--emit-wasm" if index = 0, else "--emit-spirv"
+    set output to root + ("/non-native.wasm" if index = 0, else "/non-native.spv")
+    set command to the test command for compiler in project with source, mode, "-o" and output
+    require successful command (the test result from command)
+remove test tree root

@@ -1,0 +1,70 @@
+import ./lsp_test.dl
+
+to [check completion] {C string:word} [in] {a pointer to a JSON value:items} [changes prefix] {string:prefix} [to] {string:expected} [by insertion only] {boolean:insertion}:
+    loop index from 0 to (the number of JSON items in items):
+        set item to the JSON value at index index in items
+        if (the JSON text named "label" in item) = word:
+            set command to the JSON member named "command" in item
+            check tool result ((the JSON text named "command" in command) = "editor.action.triggerSuggest") reporting expected
+            set edit to the JSON member named "textEdit" in item
+            set span to the JSON member named "range" in edit
+            set first to the JSON member named "start" in span
+            set last to the JSON member named "end" in span
+            check tool result ((the JSON number named "line" in first) = 4) reporting expected
+            check tool result ((the JSON number named "line" in last) = 4) reporting expected
+            set start to (the JSON number named "character" in first) as an integer
+            set end to (the JSON number named "character" in last) as an integer
+            if insertion:
+                check tool result ((start = prefix's length) and (end = start)) reporting expected
+            set left to the substring of prefix from 0 spanning start bytes
+            set right to the substring of prefix from end spanning (prefix's length - end) bytes
+            set completed to (left + (the JSON text named "newText" in edit)) + right
+            check tool result (completed = expected) reporting completed
+            return nothing
+    check tool result false reporting (formatted "Missing completion {word} for {prefix}")
+
+to [test editor nested completions] {string:server} [in] {string:project}:
+    set path to project + "/tests/lsp/nested-completion.dl"
+    set prelude to (
+            (the string form of "to show {value}: @intrinsic(\"discard\", value)\n") +
+            "red apple means: 1\nred apricot means: 2\n" +
+            "{value} is ripe means: @intrinsic(\"equal\", value, value)\n"
+        )
+    set client to the test LSP client for server in project
+    open test LSP document path containing (prelude + "show red apple\n") using client
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for path)) to params
+    set tokens to the test LSP result of "textDocument/semanticTokens/full" with params using client
+    free tokens
+    loop index from 0 to 3:
+        set prefix to the string form of "show red ap"
+        if index = 1:
+            set prefix to the string form of "show red "
+        else if index = 2:
+            set prefix to the string form of "show red apple is r"
+        send full test edit to path at version (index + 2) with (prelude + prefix) using client
+        set response to the test LSP result of "textDocument/completion" at line 4 column (prefix's length) in path using client
+        set items to the JSON member named "items" in response
+        if index = 2:
+            check completion "ripe" in items changes prefix prefix to (the string form of "show red apple is ripe") by insertion only false
+        else:
+            check completion "apple" in items changes prefix prefix to (the string form of "show red apple") by insertion only false
+            check completion "apricot" in items changes prefix prefix to (the string form of "show red apricot") by insertion only false
+        free response
+
+    set declarations to (
+            (the string form of "fertilizer means: 1\nheap means: 2\n") +
+            "to [grab|take|collect|pick up] {items}: @intrinsic(\"discard\", items)\n" +
+            "to [grab|take|collect|pick up] {items} from {place}: @intrinsic(\"discard\", @intrinsic(\"add\", items, place))\n"
+        )
+    set verbs to (the string form of "grab,take,collect,pick up") split at ","
+    loop index from 0 to (the length of verbs):
+        set verb to the item at index in verbs
+        set prefix to verb + " fertilizer"
+        send full test edit to path at version (index + 5) with (declarations + prefix) using client
+        set response to the test LSP result of "textDocument/completion" at line 4 column (prefix's length) in path using client
+        set items to the JSON member named "items" in response
+        check completion " from " in items changes prefix prefix to (prefix + " from ") by insertion only true
+        free response
+    free verbs
+    finish LSP test using client

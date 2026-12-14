@@ -1,0 +1,100 @@
+import ./release_test.dl
+
+to [run release command] {process command:command} [within] {integer:milliseconds} [milliseconds]:
+    launch command and set child to it
+    check tool result (child was launched) reporting (the starting error of child)
+    close the standard input of child and set closed to it
+    check tool result (closed succeeded) reporting (closed's error message)
+    wait up to milliseconds milliseconds for child and set status to it
+    check tool result (status succeeded) reporting (status's error message)
+    if not status's completion:
+        kill child and set stopped to it
+        check tool result (stopped succeeded) reporting (stopped's error message)
+        check tool result false reporting "The fixture release exceeded its deadline"
+    if status's exit code != 0:
+        set reading to true
+        loop while reading:
+            read the standard output of child and set chunk to it
+            check tool result (chunk succeeded) reporting (chunk's error message)
+            write chunk's contents to standard error
+            set reading to chunk has not reached the end of stream
+        set reading to true
+        loop while reading:
+            read the standard error of child and set chunk to it
+            check tool result (chunk succeeded) reporting (chunk's error message)
+            write chunk's contents to standard error
+            set reading to chunk has not reached the end of stream
+        check tool result false reporting (formatted "Release script exited with status {status's exit code}")
+
+to [test calendar release from] {string:project} [with poll interval] {string:interval}:
+    set root to the test directory
+    set checkout to root + "/checkout"
+    set remote to root + "/remote.git"
+    make test directory checkout
+    initialize release repository checkout
+    ignore the release Git output in checkout with "init", "--bare" and remote
+    ignore the release Git output in checkout with "remote", "add", "origin" and remote
+    copy release test file (the string form of "scripts/release.sh") from project to checkout
+    copy release test file (the string form of "scripts/update-version.mjs") from project to checkout
+    write release test executable (checkout + "/scripts/test.sh") containing "#!/usr/bin/env bash\nexit 0\n"
+    make test directory (checkout + "/metadata")
+    write test file (checkout + "/metadata/VERSION") containing "2026.45.0\n"
+    make test directory (checkout + "/vscode-extension")
+    write test file (checkout + "/vscode-extension/package.json") containing "{\"version\":\"2026.45.0\"}"
+    write test file (checkout + "/vscode-extension/package-lock.json") containing "{\"version\":\"2026.45.0\",\"packages\":{\"\":{\"version\":\"2026.45.0\"}}}"
+    make test directory (checkout + "/tools")
+    set translator to checkout + "/tools/wgsl-translator"
+    make test directory translator
+    set package to the string form of "name = \"dynlex-wgsl-translator\"\nversion = \"2026.45.0\"\n"
+    write test file (translator + "/Cargo.toml") containing ("[package]\n" + package)
+    write test file (translator + "/Cargo.lock") containing ("version = 4\n\n[[package]]\n" + package)
+    commit release fixture in checkout
+    ignore the release Git output in checkout with "push", "--set-upstream", "origin" and "master"
+
+    set bin to root + "/bin"
+    make test directory bin
+    write release test executable (bin + "/gh") containing (the test file contents at (project + "/tests/release/fixtures/release-gh.sh"))
+    set log to root + "/github.log"
+    set watches to root + "/watches.log"
+    set command to the test command for (the release test shell) in checkout with (checkout + "/scripts/release.sh") and "2026.45.1"
+    use release test tools in bin for command
+    set environment variable "DYNLEX_RELEASE_TEST_LOG" of command to log
+    set environment variable "DYNLEX_RELEASE_TEST_WATCH_LOG" of command to watches
+    set environment variable "RELEASE_WORKFLOW_TIMEOUT_SECONDS" of command to "2"
+    unset environment variable "RELEASE_CI_WORKFLOW_FILE" of command
+    unset environment variable "RELEASE_WORKFLOW_FILE" of command
+    set expected to interval
+    if interval is empty:
+        unset environment variable "RELEASE_WORKFLOW_POLL_SECONDS" of command
+        set expected to the string form of "30"
+    else:
+        set environment variable "RELEASE_WORKFLOW_POLL_SECONDS" of command to interval
+    run release command command within 20000 milliseconds
+
+    set workflows to the test file contents at log
+    check tool result ((workflows with "\r\n" replaced by "\n") = "pipeline.yml\npipeline.yml\nrelease.yml\n") reporting workflows
+    set recorded to the test file contents at watches
+    set lines to recorded trimmed split at "\n"
+    check tool result ((the length of lines) = 3) reporting recorded
+    loop index from 0 to (the length of lines):
+        set line to " " + ((the item at index in lines) trimmed) + " "
+        check tool result ((line contains (formatted " --interval {expected} ")) and (line contains " --exit-status ")) reporting line
+    free lines
+    set tags to the release Git output in checkout with "tag" and "--list"
+    check tool result (tags = "v2026.45.1") reporting tags
+    set state to the release Git output in checkout with "status" and "--porcelain"
+    check tool result (state is empty) reporting state
+    set subject to the release Git output in checkout with "log", "-1" and "--format=%s"
+    check tool result (subject = "Release 2026.45.1") reporting subject
+    set refs to the release Git output in checkout with "ls-remote", "--tags" and "origin"
+    check tool result (refs contains "refs/tags/v2026.45.1") reporting refs
+    set manifest to the test file contents at (translator + "/Cargo.toml")
+    check tool result (manifest contains "version = \"2026.45.1\"") reporting manifest
+    remove test tree root
+
+set args to the command line arguments
+check tool result (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+test calendar release from project with poll interval (the string form of "")
+test calendar release from project with poll interval (the string form of "7")
+print line "Calendar releases use local tags, push pipelines and the selected polling interval."

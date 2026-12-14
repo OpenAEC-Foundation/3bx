@@ -31,6 +31,23 @@ function writeMessage(memory, pointerValue, capacityValue, message) {
   return encoder.encode(message).length;
 }
 
+class ProgramExit extends WebAssembly.RuntimeError {
+  constructor(status) {
+    super(`Program exited with status ${status}`);
+    this.status = status;
+  }
+}
+
+// A program can return from main or explicitly terminate inside an embedded child.
+export function runProgramEntry(main) {
+  try {
+    return main();
+  } catch (error) {
+    if (error instanceof ProgramExit) return error.status;
+    throw error;
+  }
+}
+
 export function createHostImports(memory) {
   let lastError = "";
 
@@ -115,7 +132,7 @@ export function createHostImports(memory) {
       return 0;
     },
     dynlex_host_exit(status) {
-      throw new WebAssembly.RuntimeError(`Program exited with status ${status}`);
+      throw new ProgramExit(status);
     },
     dynlex_host_user_cache_directory(output, capacity, outputLength, supported) {
       void output;

@@ -1,0 +1,7 @@
+integer means: @intrinsic("type", "int")
+fixed integer means: @intrinsic("fix", integer)
+function [width for] {fixed integer:bits}:
+    execute:
+        @intrinsic("return", @intrinsic("cast", @intrinsic("size of", @intrinsic("type", "int", bits)), integer))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d %d\n", width for 32, width for 64))
+@intrinsic("discard", 0)

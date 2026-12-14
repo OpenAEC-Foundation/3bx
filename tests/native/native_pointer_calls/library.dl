@@ -1,0 +1,49 @@
+import lib/std.dl
+
+exposed function call zero arguments {a pointer:callee}:
+    execute:
+        return @intrinsic("call pointer", callee, a 64 bit unsigned integer)
+
+exposed function call addition {a pointer:callee} with {a 32 bit integer:left} and {a 32 bit integer:right}:
+    execute:
+        return @intrinsic("call pointer", callee, a 32 bit integer, left, right)
+
+exposed function call increment {a pointer:callee} with {a pointer to a 32 bit integer:value}:
+    execute:
+        @intrinsic("call pointer", callee, nothing, value)
+
+exposed function call float32 {a pointer:callee} with {a 32 bit floating-point number:value}:
+    execute:
+        return @intrinsic("call pointer", callee, a 32 bit floating-point number, value)
+
+exposed function call float64 {a pointer:callee} with {a 64 bit floating-point number:value}:
+    execute:
+        return @intrinsic("call pointer", callee, a 64 bit floating-point number, value)
+
+exposed function call pointer result {a pointer:callee} with {a pointer to a byte:value}:
+    execute:
+        return @intrinsic("call pointer", callee, a pointer to a byte, value)
+
+exposed function call predicate {a pointer:callee} with {boolean:value}:
+    execute:
+        return @intrinsic("call pointer", callee, a boolean, value)
+
+exposed function call signed octet result {a pointer:callee}:
+    execute:
+        return @intrinsic("call pointer", callee, a 8 bit integer)
+
+exposed function call unsigned octet result {a pointer:callee}:
+    execute:
+        return @intrinsic("call pointer", callee, a 8 bit unsigned integer)
+
+exposed function call signed halfword result {a pointer:callee}:
+    execute:
+        return @intrinsic("call pointer", callee, a 16 bit integer)
+
+exposed function call unsigned halfword result {a pointer:callee}:
+    execute:
+        return @intrinsic("call pointer", callee, a 16 bit unsigned integer)
+
+exposed function call scalar {a pointer:callee} with {boolean:flag}, {8 bit integer:signed octet}, {8 bit unsigned integer:unsigned octet}, {16 bit integer:signed halfword}, {16 bit unsigned integer:unsigned halfword} and {64 bit unsigned integer:wide}:
+    execute:
+        return @intrinsic("call pointer", callee, a 64 bit unsigned integer, flag, signed octet, unsigned octet, signed halfword, unsigned halfword, wide)

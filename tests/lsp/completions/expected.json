@@ -1,0 +1,15 @@
+[
+  {"line":"g","include":["get "],"exclude":["get"]},
+  {"line":"r","include":["row "],"exclude":["row"]},
+  {"line":"row ","include":["across the ","back","to the other "],"exclude":["*","+","-","/","= ","<value>","<expression>"],
+   "frontier":{"include":[["literal","across"],["literal","back"],["literal","to"]],"canComplete":false}},
+  {"line":"row a","frontier":{"include":[["literal","cross"]],"exclude":[["literal","across"],["literal",""]]}},
+  {"line":"row","continuations":[" across"," back"," sideways"," acrossx\n"],"accepted":[0,1,2]},
+  {"line":"x ","include":["*","= "]},
+  {"line":"set x t","include":["to "]},
+  {"line":"set x to ","include":["x"],"excludePlaceholders":true,"frontier":{"include":[["argument",""]]}},
+  {"line":"set ","include":["existing"],"exclude":["previous"],"excludePlaceholders":true,"repeat":true},
+  {"line":"exi","include":["existing"]},
+  {"line":"print player 2 s","include":["player 2 score"]},
+  {"line":"get ","include":["hay","sheep","wolf"]}
+]

@@ -1,0 +1,61 @@
+import ./lsp_test.dl
+
+to [check editor alias hover for] {string:path} [at column] {integer:column} [includes] {string:value} [using] {a pointer to an LSP client:client}:
+    set hover to the test LSP result of "textDocument/hover" at line 1 column column in path using client
+    set rendered to the compact JSON form of hover
+    check tool result (rendered contains value) reporting rendered
+    free hover
+
+to [test editor file identity] {string:server} [in] {string:project}:
+    set root to the test directory
+    set physical to root + "/physical"
+    make test directory physical
+    set alias to root + "/linked"
+    if the build target is Windows:
+        set shell to the environment variable named "COMSPEC"
+        check tool result (shell was found) reporting "The Windows command processor is required for junctions"
+        set command to the test command for (shell's value) in root with "/d", "/c", "mklink", "/J", "linked" and "physical"
+        require successful command (the test result from command)
+    else:
+        check tool result (@intrinsic("call", "libc", "symlink", an integer, the data of physical, the data of alias) = 0) reporting (formatted "Could not link {alias} to {physical}")
+    set helper to physical + "/helper.dl"
+    set linked to alias + "/helper.dl"
+    set original to the string form of "answer means: 42\r\n"
+    write test file helper containing original
+    set path to alias + "/main.dl"
+    set statement to the string form of "@intrinsic(\"discard\", answer)"
+    set column to 1 + (the index of "answer" in statement)
+    set source to ("import ./helper.dl\n" + statement) + "\n"
+    write test file (physical + "/main.dl") containing source
+    set client to the test LSP client for server in root
+    open test LSP document path containing source using client
+    check editor reads (physical + "/main.dl") as source using client
+    check editor reads linked as original using client
+    check editor reads helper as original using client
+    open test LSP document helper containing original using client
+    open test LSP document linked containing original using client
+    close test editor document linked using client
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for helper)) to params
+    set response to the test LSP result of "textDocument/semanticTokens/full" with params using client
+    check tool result ((the number of JSON items in (the JSON member named "data" in response)) > 0) reporting "Missing tokens for the physical file"
+    free response
+    set symbols to the test symbols for helper using client
+    check tool result ((the number of JSON items in symbols) > 0) reporting "Missing symbols for the physical file"
+    free symbols
+    set completion to the test LSP result of "textDocument/completion" at line 0 column 3 in helper using client
+    free completion
+    loop index from 0 to 2:
+        set opened to helper if index = 0, else linked
+        set value to formatted "{43 + index}"
+        if index = 1: open test LSP document linked containing original using client
+        set changed to original with "42" replaced by value
+        send full test edit to opened at version 2 with changed using client
+        check editor reads helper as changed using client
+        check editor reads linked as changed using client
+        check editor alias hover for path at column column includes value using client
+        close test editor document opened using client
+        check editor reads helper as original using client
+        check editor alias hover for path at column column includes (the string form of "42") using client
+    finish LSP test using client
+    remove test tree root

@@ -1,0 +1,5 @@
+@intrinsic("store", {shared label}, "captured")
+[read label] means: shared label
+to display:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), read label))
+display

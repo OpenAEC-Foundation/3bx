@@ -1,0 +1,7 @@
+integer means: @intrinsic("type", "int")
+[twice] {integer:value} means: @intrinsic("add", value, value)
+function [discard] [twice] {integer:input}:
+    execute:
+        @intrinsic("discard", twice input)
+discard twice 7
+@intrinsic("discard", 1)

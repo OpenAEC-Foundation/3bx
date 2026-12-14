@@ -1,0 +1,81 @@
+import ./incremental_edit_test.dl
+import lib/utf8.dl
+
+to [check source checkpoints] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/source-checkpoints")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set helper to folder + "/helper.dl"
+    set missing to folder + "/missing.dl"
+    set source to (the string form of "import helper.dl\nimport missing.dl\n")
+    write test file main containing source
+    write test file helper containing "@intrinsic(\"discard\", 0)\n"
+
+    set failed to the checked build of main in project expecting success false
+    check tool result ((the build counter "source_preparation_files_processed" for failed) = 2) reporting (failed's statistics)
+    set repeated to the cached build of main in project expecting success false
+    check equivalent test builds repeated and failed
+    check source diagnostic replay of repeated
+
+    # Message changes must not evaluate already completed source or code units.
+    set config to folder + "/config.dl"
+    for each label in ["checkpoint alpha", "checkpoint beta"]:
+        write test file config containing ("dynlex options:\n    messages:\n        failed to import source file: \"" + (the string form of label) + ": {path}\"\n")
+        set wording to the checked build of main in project expecting success false
+        check tool result ((wording's diagnostics) contains label) reporting "Source checkpoints failed"
+        check source diagnostic replay of wording
+    remove test file config
+
+    write test file missing containing "@intrinsic(\"discard\", 0)\n"
+    set repaired to the checked build of main in project expecting success true
+    check tool result ((the build counter "source_preparation_files_reused" for repaired) = 2) reporting (repaired's statistics)
+    check tool result ((the build counter "source_preparation_files_processed" for repaired) = 1) reporting (repaired's statistics)
+
+    # An earlier failure must retain previously completed, now-unvisited units.
+    write test file main containing ("import missing-first.dl\n" + source)
+    set earlier to the checked build of main in project expecting success false
+    write test file main containing source
+    write test file missing containing "@intrinsic(\"discard\", 1)\n"
+    set recovered to the checked build of main in project expecting success true
+    check tool result ((the build counter "source_preparation_files_reused" for recovered) = 2) reporting (recovered's statistics)
+    check tool result ((the build counter "source_preparation_files_processed" for recovered) = 1) reporting (recovered's statistics)
+
+    # A preprocessing error is also before ImportedFiles, after healthy imports.
+    write test file main containing (source + "@intrinsic(\"discard\", formatted \"{unterminated\")\n")
+    set malformed to the checked build of main in project expecting success false
+    check tool result ((malformed's diagnostics) contains "Invalid formatted string") reporting "Source checkpoints failed"
+    write test file main containing source
+    write test file missing containing "@intrinsic(\"discard\", 2)\n"
+    set recovered to the checked build of main in project expecting success true
+    check tool result ((the build counter "source_preparation_files_reused" for recovered) = 2) reporting (recovered's statistics)
+
+    # Complete snapshots still drop products for removed imports.
+    write test file main containing "import helper.dl\n"
+    set initial to the cached build of main in project expecting success true
+    write test file main containing source
+    set restoredImport to the checked build of main in project expecting success true
+    check tool result ((the build counter "source_preparation_files_reused" for restoredImport) = 1) reporting (restoredImport's statistics)
+    check tool result ((the build counter "source_preparation_files_processed" for restoredImport) = 2) reporting (restoredImport's statistics)
+
+    set lexical to folder + "/lexical.dl"
+    write test file lexical containing ("# Invalid" + (UTF8 text for code point 7) + "\r@intrinsic(\"discard\", 0)\r")
+    set rejected to the cached build of lexical in project expecting success false
+    check tool result ((rejected's diagnostics) contains "U+0007") reporting "Source checkpoints failed"
+    check source diagnostic replay of (the cached build of lexical in project expecting success false)
+    write test file config containing "dynlex options:\n    messages:\n        disallowed character: \"Invalid source byte {character}\"\n"
+    set renamed to the cached build of lexical in project expecting success false
+    check source diagnostic replay of renamed
+    check equivalent test builds renamed and (the clean build of lexical in project expecting success false)
+    check tool result ((renamed's diagnostics) contains "Invalid source byte U+0007") reporting "Source checkpoints failed"
+    write test file lexical containing ((the test file contents at lexical) with (UTF8 text for code point 7) replaced by (the string form of ""))
+    set verified to the checked build of lexical in project expecting success true
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check source checkpoints in project with fixtures
+remove test tree root

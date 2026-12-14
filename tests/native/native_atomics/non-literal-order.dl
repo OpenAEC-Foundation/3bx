@@ -1,0 +1,3 @@
+import lib/std.dl
+set order to "relaxed"
+@intrinsic("atomic load", 0 as a pointer, order)

@@ -1,0 +1,169 @@
+import ./bounded_test.dl
+import ./fixture_metadata.dl
+import lib/time.dl
+
+class:
+    patterns: [a|] process relationship
+    members:
+        pid as an integer
+        parent as an integer
+        group as an integer
+
+to get [the process relationships in] {string:text}:
+    set rows to an empty list of process relationship
+    set cursor to 0
+    loop while cursor < text's length:
+        set row to @intrinsic("construct", a process relationship, 0, 0, 0)
+        loop field from 0 to 3:
+            loop while (cursor < text's length) and ((the character at cursor in text) is an ASCII whitespace character):
+                increment cursor
+            set end to the end of digits in text at cursor
+            check tool result (end > cursor) reporting "Invalid process snapshot"
+            set number to the decimal integer in (the substring of text from cursor spanning (end - cursor) bytes)
+            if field = 0: set row's pid to number
+            if field = 1: set row's parent to number
+            if field = 2: set row's group to number
+            set cursor to end
+        append row to rows
+        loop while (cursor < text's length) and ((the character at cursor in text) is an ASCII whitespace character):
+            increment cursor
+    return rows
+
+to get [process] {integer:pid} [is tracked by] {a pointer to a list:tracked}:
+    for each candidate in tracked:
+        if candidate = pid: return true
+    return false
+
+to [track descendants of] {integer:pid} [in] {string:snapshot} [using] {a pointer to a list:tracked}:
+    set rows to the process relationships in snapshot
+    if not (process pid is tracked by tracked): append pid to tracked
+    set previous to 0
+    loop while previous != (the length of tracked):
+        set previous to the length of tracked
+        for each row in rows:
+            if ((row's group = pid) or (process (row's parent) is tracked by tracked)) and (not (process (row's pid) is tracked by tracked)):
+                append (row's pid) to tracked
+    free rows
+
+to [send watchdog signal] {integer:action} [to] {integer:pid}:
+    if @intrinsic("call", "libc", "kill", an integer, pid, action) != 0:
+        set code to the native C error number
+        check tool result (code = 3) reporting (formatted "Could not signal process {pid}: errno {code}")
+
+to [stop timed out tree for] {process:child}:
+    if the build target is Windows:
+        kill child and set killed to it
+        check tool result (killed succeeded) reporting (killed's error message)
+    else:
+        set pid to (the process identifier of child) as an integer
+        set stop to 17 if the build target is macOS, else 19
+        send watchdog signal stop to (the negative of pid)
+        set tracked to an empty list of integer
+        set changed to true
+        loop while changed:
+            set previous to the length of tracked
+            set command to a process command for "ps"
+            add "-axo" as an argument to command
+            add "pid=,ppid=,pgid=" as an argument to command
+            run command and set result to it
+            if (result failed) or (result's exit code != 0):
+                send watchdog signal 9 to (the negative of pid)
+                require successful command result
+            track descendants of pid in (result's standard output) using tracked
+            set changed to previous != (the length of tracked)
+            loop index from previous to (the length of tracked):
+                send watchdog signal stop to (the item at index in tracked)
+        # Darwin may reject a second group signal if only zombies remain.
+        for each target in tracked:
+            send watchdog signal 9 to target
+        free tracked
+
+to get [the unattended launch of] {process command:command}:
+    set original to 0
+    if the build target is Windows:
+        set original to @intrinsic("call", "kernel32", "GetErrorMode", an integer)
+        ignore @intrinsic("call", "kernel32", "SetErrorMode", an integer, original bitwise or 3)
+    launch command and set child to it
+    if the build target is Windows:
+        ignore @intrinsic("call", "kernel32", "SetErrorMode", an integer, original)
+    return child
+
+class:
+    patterns: [a|] watched result
+    members:
+        status as an integer
+        output as a string
+
+to get [a runner error] {string:description}:
+    return @intrinsic("construct", a watched result, 125, description + "\n")
+
+to get [the Windows status text for] {a 64 bit integer:status}:
+    set text to the string form of ""
+    set rest to status
+    loop 8 times:
+        set digit to (rest mod 16) as an integer
+        set text to (the substring of "0123456789ABCDEF" from digit spanning 1 byte) + text
+        set rest to rest / 16
+    return text
+
+to get [the watched execution of] {process command:command} [for] {integer:duration} [milliseconds]:
+    set child to the unattended launch of command
+    if child failed to launch: return a runner error (the starting error of child)
+    close the standard input of child and set closed to it
+    check tool result (closed succeeded) reporting (closed's error message)
+    wait up to duration milliseconds for child and set status to it
+    check tool result (status succeeded) reporting (status's error message)
+    set timeout to status does not report completion
+    if timeout:
+        stop timed out tree for child
+        wait up to 5000 milliseconds for child and set stopped to it
+        check tool result ((stopped succeeded) and (stopped reports completion)) reporting "Timed-out process tree did not release its output pipes"
+    set output to the raw test output from child reading errors false
+    clean up child and set cleaned to it
+    check tool result (cleaned succeeded) reporting (cleaned's error message)
+    set code to status's exit code as an integer
+    if timeout:
+        set code to 124
+    else if status reports termination:
+        set code to 128 + (status's termination signal)
+        if code > 255: return a runner error (formatted "{output}Process terminated by signal {status's termination signal}")
+    else if status's exit code > 255:
+        if status's exit code = 3221226505:
+            set code to 134
+        else:
+            set hex to the Windows status text for (status's exit code)
+            return a runner error (formatted "{output}Process terminated with Windows status 0x{hex}")
+    return @intrinsic("construct", a watched result, code, output)
+
+to get [the watched result for] {process command:command} [in] {string:project} [with] {fixture metadata:files} [within] {integer:duration} [milliseconds isolating] {boolean:isolate} [streaming] {boolean:stream}:
+    set error to the error preparing command in project using files
+    if error is not empty: return a runner error error
+    configure command merging errors true inheriting output stream isolating children true
+    set scratch and temporary to the string form of ""
+    if files' input is not empty: use (files' input) as the standard input file of command
+    if files' bytes is not empty:
+        set decoded to the decoded fixture input at (files' bytes)
+        if decoded failed: return a runner error (decoded's error message)
+        set scratch to the test directory
+        set path to scratch + "/input"
+        write test file path containing (decoded's value)
+        use path as the standard input file of command
+    if isolate:
+        set temporary to the test directory
+        for each name in ["TMP", "TEMP", "TMPDIR"]:
+            set environment variable name of command to temporary
+    set result to the watched execution of command for duration milliseconds
+    if isolate: remove test tree temporary
+    if scratch is not empty: remove test tree scratch
+    return result
+
+to get [the command for] {string:program} [with stack limit] {integer:limit}:
+    if limit = 0: return a process command for program
+    set shell to the environment variable named "DYNLEX_TEST_BASH"
+    set command to a process command for shell's value
+    add "-c" as an argument to command
+    add "ulimit -s \"$1\" || exit 125; shift; exec \"$@\"" as an argument to command
+    add "stack-limit" as an argument to command
+    add (the string form of limit) as an argument to command
+    add program as an argument to command
+    return command

@@ -3,45 +3,17 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-node "$SCRIPT_DIR/generate_call_colors.mjs" --check
-python3 "$SCRIPT_DIR/test_lsp_call_colors.py"
-python3 "$SCRIPT_DIR/test_lsp_constant_modifiers.py"
-python3 "$SCRIPT_DIR/test_lsp_unicode.py"
-python3 "$SCRIPT_DIR/test_lsp_import_definitions.py"
-python3 "$SCRIPT_DIR/test_lsp_symbols.py"
+project="$(cd "$SCRIPT_DIR/.." && pwd)"
+compiler="$project/build/dynlex"
+if [[ ! -f "$compiler" && -f "$compiler.exe" ]]; then compiler+=.exe; fi
+server="${DYNLEX_LSP_SERVER:-$compiler}"
+case "$server" in
+    /* | ?:/* | ?:\\*) ;;
+    *) server="$project/$server" ;;
+esac
 
-echo "Running TCP startup failure test..."
-python3 "$SCRIPT_DIR/test_lsp_tcp_startup.py"
-echo "Running concurrent stdio test..."
-python3 "$SCRIPT_DIR/test_lsp_concurrent_stdio.py"
-echo "Running config document test..."
-python3 "$SCRIPT_DIR/test_lsp_config.py"
-python3 "$SCRIPT_DIR/test_lsp_message_config.py"
-python3 "$SCRIPT_DIR/test_lsp_import_snapshots.py"
-python3 "$SCRIPT_DIR/test_lsp_file_identity.py"
-python3 "$SCRIPT_DIR/test_lsp_source_reads.py"
-python3 "$SCRIPT_DIR/test_lsp_incremental_config.py"
-python3 "$SCRIPT_DIR/test_lsp_incremental_matching.py"
-python3 "$SCRIPT_DIR/test_lsp_incremental_comments.py"
-python3 "$SCRIPT_DIR/test_lsp_matcher_source_identity.py"
-python3 "$SCRIPT_DIR/test_lsp_parsed_products.py"
-python3 "$SCRIPT_DIR/test_lsp_unique_grouping.py"
-echo "Running associativity config document test..."
-python3 "$SCRIPT_DIR/test_lsp_associativity.py"
-echo "Running declaration shorthand token test..."
-python3 "$SCRIPT_DIR/test_lsp_declaration_shorthands.py"
-echo "Running cursor commit test..."
-python3 "$SCRIPT_DIR/test_lsp_cursor_commit.py"
-echo "Running instantiation label test..."
-python3 "$SCRIPT_DIR/test_lsp_instantiation_labels.py"
-python3 "$SCRIPT_DIR/test_lsp_hover_instances.py"
-python3 "$SCRIPT_DIR/test_lsp_hover_markup.py"
-echo "Running call-expression range test..."
-python3 "$SCRIPT_DIR/test_lsp_call_expressions.py"
-echo "Running completion frontier test..."
-python3 "$SCRIPT_DIR/test_lsp_completions.py"
-python3 "$SCRIPT_DIR/test_lsp_nested_completions.py"
-echo "Running return type quick-fix test..."
-python3 "$SCRIPT_DIR/test_lsp_return_type_quick_fix.py"
-echo "Running function pattern semantic-stage test..."
-python3 "$SCRIPT_DIR/test_lsp_function_pattern_stage.py"
+node "$SCRIPT_DIR/generate_call_colors.mjs" --check
+if [[ $# -eq 1 ]]; then
+    exec "$1" "$project" "$server"
+fi
+exec "$compiler" run "$SCRIPT_DIR/test_lsp.dl" -- "$project" "$server"

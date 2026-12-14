@@ -1,0 +1,25 @@
+import ./bounded_test.dl
+import lib/json.dl
+
+to [create import directory] {string:directory}:
+    create a directory tree at directory and set created to it
+    check tool result (created succeeded) reporting (created's error message)
+
+to get [the dependency report from] {process result:result} [expecting completion] {boolean:complete}:
+    check tool result ((result's exit code = 0) = complete) reporting (result's standard error + result's standard output)
+    parse result's standard output as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting (result's standard output)
+    set report to the value of parsed
+    check tool result ((the JSON boolean named "complete" in report) = complete) reporting (result's standard output)
+    return report
+
+to [check dependency report] {a pointer to a JSON value:report} [includes] {string:path} [in] {C string:group}:
+    set wanted to the file system entry at path
+    check tool result (wanted lookup succeeded) reporting (wanted's error message)
+    check tool result (wanted was found) reporting path
+    set entries to the JSON member named group in report
+    loop index from 0 to (the number of JSON items in entries):
+        set file to the file system entry at (the JSON text at index index in entries)
+        check tool result (file lookup succeeded) reporting (file's error message)
+        if file's identity identifies the same file as wanted's identity: return nothing
+    check tool result false reporting (formatted "Missing {group} entry for {path}")

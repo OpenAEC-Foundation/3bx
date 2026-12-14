@@ -1,23 +1,76 @@
 import lib/lsp.dl
+import ../../support/json_rpc_peer.dl
 
-to get the LSP validation test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+to serve the incompatible fixture client:
+    set init to the next fixture message
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in init)) + ",\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-8\"}}}")
+    free init
 
-set incompatible to "import json,sys\ndef read():\n h={}\n while True:\n  line=sys.stdin.buffer.readline()\n  if line==b'\\r\\n': break\n  n,v=line.decode('ascii').split(':',1);h[n.lower()]=v.strip()\n return json.loads(sys.stdin.buffer.read(int(h['content-length'])))\ndef send(m):\n p=json.dumps(m,separators=(',',':')).encode();sys.stdout.buffer.write(b'Content-Length: '+str(len(p)).encode()+b'\\r\\n\\r\\n'+p);sys.stdout.buffer.flush()\ninit=read();send({'jsonrpc':'2.0','id':init['id'],'result':{'capabilities':{'positionEncoding':'utf-8'}}})"
-set decoder to a process command for the LSP validation test interpreter
-add "-u" as an argument to decoder
-add "-c" as an argument to decoder
-add incompatible as an argument to decoder
+to serve the complete fixture client:
+    set init to the next fixture message
+    expect fixture JSON (the JSON member named "rootUri" in (the JSON member named "params" in init)) matching "null"
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in init)) + ",\"result\":{\"capabilities\":{\"textDocumentSync\":1}}}")
+    expect fixture method "initialized"
+    set opened to the next fixture message
+    expect fixture JSON (the JSON member named "method" in opened) matching "\"textDocument/didOpen\""
+    expect fixture JSON (the JSON member named "text" in (the JSON member named "textDocument" in (the JSON member named "params" in opened))) matching "\"a😀b\\nline2\""
+    set first to the next fixture message
+    expect fixture JSON (the JSON member named "method" in first) matching "\"textDocument/didChange\""
+    expect fixture JSON (the JSON member named "version" in (the JSON member named "textDocument" in (the JSON member named "params" in first))) matching "2"
+    expect fixture JSON (the JSON member named "contentChanges" in (the JSON member named "params" in first)) matching "[{\"text\":\"aXb\\nline2\"}]"
+    set second to the next fixture message
+    expect fixture JSON (the JSON member named "method" in second) matching "\"textDocument/didChange\""
+    expect fixture JSON (the JSON member named "version" in (the JSON member named "textDocument" in (the JSON member named "params" in second))) matching "3"
+    expect fixture JSON (the JSON member named "contentChanges" in (the JSON member named "params" in second)) matching "[{\"text\":\"final\"}]"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///full-sync.dl\",\"diagnostics\":[{\"message\":\"missing range\"}]}}"
+    set closed to the next fixture message
+    expect fixture JSON (the JSON member named "method" in closed) matching "\"textDocument/didClose\""
+    expect fixture JSON (the JSON member named "uri" in (the JSON member named "textDocument" in (the JSON member named "params" in closed))) matching "\"file:///full-sync.dl\""
+    set shutdown to the next fixture message
+    expect fixture JSON (the JSON member named "method" in shutdown) matching "\"shutdown\""
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in shutdown)) + ",\"result\":null}")
+    expect fixture method "exit"
+    free closed
+    free first
+    free init
+    free opened
+    free second
+    free shutdown
+
+to serve the stalling fixture client:
+    set init to the next fixture message
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in init)) + ",\"result\":{\"capabilities\":{}}}")
+    expect fixture method "initialized"
+    expect fixture method "shutdown"
+    ignore the size of the fixture input
+    free init
+
+to serve the waiting fixture client:
+    free the next fixture message
+    ignore the size of the fixture input
+
+set arguments to the command line arguments
+if arguments' length > 0:
+    set mode to the argument at 0 in arguments
+    if mode = "incompatible":
+        serve the incompatible fixture client
+    else if mode = "complete":
+        serve the complete fixture client
+    else if mode = "stalling":
+        serve the stalling fixture client
+    else if mode = "waiting":
+        serve the waiting fixture client
+    else:
+        require condition false reporting "Unknown child mode"
+    exit the program with status 0
+
+set decoder to the fixture child command for "incompatible"
 
 set encoding to the result of starting an LSP client using decoder waiting up to 2000 milliseconds
 print lines (encoding failed) and (encoding's status = the LSP invalid response status)
 print line (encoding's error message = "The LSP client supports only UTF-16 positions")
 
-set complete to "import json,sys\ndef read():\n h={}\n while True:\n  line=sys.stdin.buffer.readline()\n  if line==b'\\r\\n': break\n  n,v=line.decode('ascii').split(':',1);h[n.lower()]=v.strip()\n return json.loads(sys.stdin.buffer.read(int(h['content-length'])))\ndef send(m):\n p=json.dumps(m,separators=(',',':'),ensure_ascii=False).encode();sys.stdout.buffer.write(b'Content-Length: '+str(len(p)).encode()+b'\\r\\n\\r\\n'+p);sys.stdout.buffer.flush()\ninit=read();assert init['params']['rootUri'] is None;send({'jsonrpc':'2.0','id':init['id'],'result':{'capabilities':{'textDocumentSync':1}}});assert read()['method']=='initialized'\nopened=read();assert opened['method']=='textDocument/didOpen';assert opened['params']['textDocument']['text']=='a😀b\\nline2'\nfirst=read();assert first['method']=='textDocument/didChange' and first['params']['textDocument']['version']==2;assert first['params']['contentChanges']==[{'text':'aXb\\nline2'}]\nsecond=read();assert second['method']=='textDocument/didChange' and second['params']['textDocument']['version']==3;assert second['params']['contentChanges']==[{'text':'final'}]\nsend({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':'file:///full-sync.dl','diagnostics':[{'message':'missing range'}]}})\nclosed=read();assert closed['method']=='textDocument/didClose' and closed['params']['textDocument']['uri']=='file:///full-sync.dl'\nshutdown=read();assert shutdown['method']=='shutdown';send({'jsonrpc':'2.0','id':shutdown['id'],'result':None});assert read()['method']=='exit'"
-set server to a process command for the LSP validation test interpreter
-add "-u" as an argument to server
-add "-c" as an argument to server
-add complete as an argument to server
+set server to the fixture child command for "complete"
 
 set started to the result of starting an LSP client using server waiting up to 2000 milliseconds
 print line started succeeded
@@ -81,11 +134,7 @@ set again to the result of shutting down client waiting up to 2000 milliseconds
 print line again failed
 free client
 
-set stalling to "import json,sys\ndef read():\n h={}\n while True:\n  line=sys.stdin.buffer.readline()\n  if line==b'\\r\\n': break\n  n,v=line.decode('ascii').split(':',1);h[n.lower()]=v.strip()\n return json.loads(sys.stdin.buffer.read(int(h['content-length'])))\ndef send(m):\n p=json.dumps(m,separators=(',',':')).encode();sys.stdout.buffer.write(b'Content-Length: '+str(len(p)).encode()+b'\\r\\n\\r\\n'+p);sys.stdout.buffer.flush()\ninit=read();send({'jsonrpc':'2.0','id':init['id'],'result':{'capabilities':{}}});assert read()['method']=='initialized';assert read()['method']=='shutdown';sys.stdin.buffer.read()"
-set staller to a process command for the LSP validation test interpreter
-add "-u" as an argument to staller
-add "-c" as an argument to staller
-add stalling as an argument to staller
+set staller to the fixture child command for "stalling"
 
 set stall to the result of starting an LSP client using staller waiting up to 2000 milliseconds
 print line stall succeeded
@@ -112,7 +161,7 @@ set again to the result of shutting down blocked waiting up to 20 milliseconds
 print line again failed
 free blocked
 
-set unused to a process command for the LSP validation test interpreter
+set unused to the fixture child command for "waiting"
 set invalid to the result of starting an LSP client using unused waiting up to (0 - 1) milliseconds
 print lines (invalid failed) and (invalid's status = the JSON-RPC timeout status)
 
@@ -121,10 +170,6 @@ set unsupported to the result of starting an LSP client using unused with node w
 free node
 print lines (unsupported failed) and (unsupported's status = the JSON-RPC invalid message status)
 
-set waiting to "import json,sys\ndef read():\n h={}\n while True:\n  line=sys.stdin.buffer.readline()\n  if line==b'\\r\\n': break\n  n,v=line.decode('ascii').split(':',1);h[n.lower()]=v.strip()\n return json.loads(sys.stdin.buffer.read(int(h['content-length'])))\nread();sys.stdin.buffer.read()"
-set waiter to a process command for the LSP validation test interpreter
-add "-u" as an argument to waiter
-add "-c" as an argument to waiter
-add waiting as an argument to waiter
+set waiter to the fixture child command for "waiting"
 set startup to the result of starting an LSP client using waiter waiting up to 20 milliseconds
 print lines (startup failed) and (startup's status = the JSON-RPC timeout status)

@@ -1,0 +1,52 @@
+import ./grouping_test.dl
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set test to @intrinsic("construct", a grouping test, compiler, root, project, the string form of "has multiple valid operand groupings")
+set prelude to (
+        (the string form of "to get left - right:\n") +
+        "    @intrinsic(\"return\", @intrinsic(\"subtract\", left, right))\n" +
+        "\n" +
+        "to get [take] value [done]:\n" +
+        "    @intrinsic(\"return\", value)\n" +
+        "\n" +
+        "to get [pair] first [with] second [done]:\n" +
+        "    @intrinsic(\"return\", @intrinsic(\"add\", @intrinsic(\"multiply\", first, 10), second))\n" +
+        "\n" +
+        "to [show] value:\n" +
+        "    @intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", @intrinsic(\"type\", \"int\"), 1, \"%d\\n\", value))\n" +
+        "\n"
+    )
+
+set body to the string form of "show take 3 - 0 - 2 done\n"
+check grouping with test named "delimited" using (prelude + body) expecting status 0 output "1\n" and warnings 1
+set body to the string form of "show take (3 - 0 - 2) done\n"
+check grouping with test named "parenthesized" using (prelude + body) expecting status 0 output "1\n" and warnings 1
+set body to the string form of "show pair (3 - 0 - 2) with (3 - 0 - 2) done\n"
+check grouping with test named "independent" using (prelude + body) expecting status 0 output "11\n" and warnings 1
+set body to (
+        (the string form of "show take ((3 - 0) - 2) done\n") +
+        "show take (3 - (0 - 2)) done\n"
+    )
+check grouping with test named "explicit" using (prelude + body) expecting status 0 output "1\n5\n" and warnings 0
+set body to (
+        (the string form of "class:\n") +
+        "    patterns: box\n" +
+        "    members: item\n" +
+        "\n" +
+        "to get [boxed] value:\n" +
+        "    @intrinsic(\"return\", @intrinsic(\"construct\", box, value))\n" +
+        "\n" +
+        "to get value [negated]:\n" +
+        "    @intrinsic(\"return\", @intrinsic(\"negate\", value))\n" +
+        "\n" +
+        "to get [the content of] value [box]:\n" +
+        "    @intrinsic(\"return\", value's item)\n" +
+        "\n" +
+        "show the content of (boxed 3 negated) box\n"
+    )
+check grouping with test named "type_filtered" using (prelude + body) expecting status 0 output "-3\n" and warnings 0
+remove test tree root

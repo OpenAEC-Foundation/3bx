@@ -1,0 +1,12 @@
+integer means: @intrinsic("type", "int", 32)
+real means: @intrinsic("type", "float", 64)
+to get wrapped {integer:value}:
+    @intrinsic("return", @intrinsic("add", value, 10))
+to get wrapped {real:value}:
+    @intrinsic("return", @intrinsic("less than", value, 0.0))
+to get {integer:value} flipped:
+    @intrinsic("return", @intrinsic("multiply", value, 2))
+to get {real:value} flipped:
+    @intrinsic("return", @intrinsic("cast", value, integer))
+to get computed {value}:
+    @intrinsic("return", wrapped value flipped)

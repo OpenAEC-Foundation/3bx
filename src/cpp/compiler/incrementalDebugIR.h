@@ -24,6 +24,7 @@ class IncrementalDebugIR {
   private:
 	std::map<std::pair<std::string, unsigned>, nlohmann::json> authored;
 	std::map<std::string, nlohmann::json> locations;
+	std::map<std::string, std::string> embeddedSources;
 	mutable size_t checked = 0, reused = 0;
 };
 

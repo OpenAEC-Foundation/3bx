@@ -68,7 +68,7 @@ jobs:
             echo "Expected ${{ matrix.machine_architecture }} runner, found $(uname -m)." >&2
             exit 1
           fi
-          python3 ./scripts/verify-executable-architecture.py \
+          ./build/dynlex run ./scripts/verify-executable-architecture.dl -- \
             build/dynlex "${{ matrix.architecture }}"
           DEB_NAME="$(./scripts/release-asset.sh name '${{ matrix.deb_asset_id }}')"
           TAR_NAME="$(./scripts/release-asset.sh name '${{ matrix.tar_asset_id }}')"
@@ -135,7 +135,7 @@ jobs:
           ./scripts/test.sh --integration --release
 
       - name: Verify Windows executable architecture
-        run: python ./scripts/verify-executable-architecture.py build/dynlex.exe ${{ matrix.architecture }}
+        run: ./build/dynlex.exe run ./scripts/verify-executable-architecture.dl -- build/dynlex.exe ${{ matrix.architecture }}
 
       - name: Stage Windows installation
         shell: pwsh
@@ -162,6 +162,7 @@ jobs:
           )
           ./scripts/verify-windows-pe-files.ps1 `
             -Files $payloadFiles.FullName `
+            -DynlexCommand (Resolve-Path "build/dynlex.exe").Path `
             -Architecture "${{ matrix.architecture }}"
 
       - name: Upload unsigned Windows installation
@@ -660,7 +661,7 @@ jobs:
               "release-artifacts/linux/$PACKAGE_NAME"
             DYNLEX_BIN="$INSTALL_PREFIX/bin/dynlex"
           fi
-          python3 ./scripts/verify-executable-architecture.py \
+          "$DYNLEX_BIN" run ./scripts/verify-executable-architecture.dl -- \
             "$DYNLEX_BIN" "${{ matrix.architecture }}"
           SMOKE_ROOT="$RUNNER_TEMP/dynlex-package-smoke-${{ matrix.format }}"
           rm -rf "$SMOKE_ROOT"
@@ -676,8 +677,8 @@ jobs:
           "$SMOKE_ROOT/font-link"
           sudo apt-get update
           sudo apt-get install --yes xvfb mesa-vulkan-drivers
-          python3 -B tests/release/test_installed_fixtures.py
-          python3 -B scripts/test_release_fixtures.py "$DYNLEX_BIN" --run
+          "$DYNLEX_BIN" run tests/release/test_installed_fixtures.dl -- "$PWD" "$DYNLEX_BIN"
+          "$DYNLEX_BIN" run scripts/test_release_fixtures.dl -- "$PWD" "$DYNLEX_BIN" --run
 
   smoke-windows:
     needs: [package-windows]

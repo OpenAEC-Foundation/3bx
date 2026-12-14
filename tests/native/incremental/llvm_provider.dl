@@ -1,0 +1,2 @@
+to get base item:
+    @intrinsic("return", @intrinsic("add", item, 1))

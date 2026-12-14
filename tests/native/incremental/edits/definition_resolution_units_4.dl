@@ -1,0 +1,8 @@
+class [managed]:
+    retain:
+        @intrinsic("discard", 0)
+    release:
+        @intrinsic("store", message, "cleanup")
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), message))
+@intrinsic("store", instance, @intrinsic("construct", managed))
+@intrinsic("discard", 1)

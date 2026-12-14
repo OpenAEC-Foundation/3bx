@@ -1,0 +1,7 @@
+function dormant value:
+    execute:
+        @intrinsic("discard", value)
+
+function sleeping value:
+    execute:
+        @intrinsic("discard", (value))

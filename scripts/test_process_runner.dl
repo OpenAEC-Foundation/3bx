@@ -1,0 +1,27 @@
+import ./process_watchdog.dl
+
+set args to the command line arguments
+require condition (args' length >= 10) reporting "Expected timeout, metadata, project, isolation, streaming and command"
+set seconds to the decimal integer in (the argument at 0 in args)
+set files to @intrinsic("construct", a fixture metadata, the argument at 1 in args, the argument at 2 in args, the argument at 3 in args, the argument at 4 in args, the argument at 5 in args)
+set project to the argument at 6 in args
+set isolate to (the argument at 7 in args) = "true"
+set stream to (the argument at 8 in args) = "true"
+set command to a process command for (the argument at 9 in args)
+loop index from 10 to (args' length):
+    add (the argument at index in args) as an argument to command
+set result to the watched result for command in project with files within (seconds * 1000) milliseconds isolating isolate streaming stream
+set text to result's output
+if the build target is Windows: ignore @intrinsic("call", "libc", "_setmode", an integer, 1, 32768)
+set offset to 0
+loop while offset < text's length:
+    set location to (the data of text) + offset
+    set count to text's length - offset
+    set written to 0
+    if the build target is Windows:
+        set written to @intrinsic("call", "libc", "_write", an integer, 1, location, count as a 32 bit unsigned integer)
+    else:
+        set written to @intrinsic("call", "libc", "write", a word sized integer, 1, location, count as a word sized unsigned integer) as an integer
+    check tool result (written > 0) reporting "Could not write command output"
+    add written to offset
+exit the program with status (result's status)

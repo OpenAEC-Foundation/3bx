@@ -1,0 +1,6 @@
+integer means: @intrinsic("type", "int")
+huge means: @intrinsic("type", "int", 128)
+fixed huge means: @intrinsic("fix", huge)
+function [forward] {value} [with] {fixed huge:offset}:
+    execute:
+        @intrinsic("return", @intrinsic("add", value, @intrinsic("cast", offset, integer)))

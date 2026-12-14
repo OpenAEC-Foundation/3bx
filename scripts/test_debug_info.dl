@@ -1,0 +1,54 @@
+import ./debug_build_test.dl
+import ../tests/release/release_test.dl
+
+if not the build target is Linux: exit the program with status 0
+set args to the command line arguments
+require condition ((args' length = 2) or (args' length = 3)) reporting "Expected the project directory, compiler, and optionally an executable to verify"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set configured to the test command for (the release test shell) in project with "-c", ". \"$1\"; printf '%s\\n' \"$DYNLEX_LLVM_NATIVE_INSTALL_DIR\"", "pinned-llvm" and (project + "/scripts/llvm_toolchain.sh")
+set verifier to (the verified release output of configured) + "/bin/llvm-dwarfdump"
+check tool result (verifier is a regular file) reporting (formatted "Required pinned DWARF verifier not found: {verifier}")
+if args' length = 3:
+    require successful command (the test result from (the test command for verifier in project with "--verify" and (the argument at 2 in args)))
+    exit the program with status 0
+set root to the test directory
+set fixtures to project + "/tests/native/incremental"
+set main to root + "/debug_origin.dl"
+write imported debug sources from fixtures to main under root
+set ir to root + "/debug_origin.ll"
+require successful command (the test result from (the test command for compiler in root with main, "-g", "-O0", "--no-incremental", "--emit-llvm", "-o" and ir))
+check imported debug declarations in (the test file contents at ir)
+set original to the test file contents at (fixtures + "/debug_locations.dl")
+set revisions to a list containing original
+append ((the string form of "# moved\n\n") + (original with "\"add\", value, 1" replaced by "\"add\", value, 2")) to revisions
+append ((the string form of "# moved again\n\n\n") + original) to revisions
+set globalRevisions to the global debug revisions from fixtures
+set recursive to the test file contents at (fixtures + "/debug_recursive.dl")
+append recursive to globalRevisions
+append (recursive with "\"discard\", 0" replaced by "\"discard\", 1") to globalRevisions
+set globalDir to root + "/globals"
+make test directory globalDir
+for each level in ["-O0", "-O2"]:
+    compare debug dumps for revisions revisions using compiler and verifier in root at level skipping first comparison true
+    compare debug dumps for revisions globalRevisions using compiler and verifier in globalDir at level skipping first comparison false
+free revisions
+free globalRevisions
+for each name in ["simple", "debug_class_globals", "debug_empty_function", "recursive_class_pointer", "recursive_class_double_pointer", "debug_managed_cleanup"]:
+    set source to formatted "{project}/tests/required/{name}/main.dl"
+    set binary to formatted "{root}/{name}.out"
+    require successful command (the test result from (the test command for compiler in project with source, "-g", "-O0", "-o" and binary))
+    require successful command (the test result from (the test command for verifier in project with "--verify" and binary))
+    if name = "debug_class_globals":
+        require successful command (the test result from (the test command for compiler in project with source, "-g", "-O0", "--emit-llvm", "-o" and ir))
+        set metadata to the test file contents at ir
+        set lines to metadata split at "\n"
+        for each globalName in ["global", "chain"]:
+            set found to false
+            for each line in lines:
+                if (line starts with (formatted "@{globalName} =")) and (line contains "!dbg"): set found to true
+            check tool result found reporting (formatted "{globalName} has no attached debug information")
+        free lines
+        for each className in ["record", "node"]:
+            check tool result (metadata contains (formatted "DICompositeType(tag: DW_TAG_structure_type, name: \"{className}\"")) reporting (formatted "{className} has no debug type")
+remove test tree root

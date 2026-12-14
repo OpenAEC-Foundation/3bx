@@ -1,0 +1,15 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        token
+    members:
+        value as integer
+    retain:
+        @intrinsic("discard", 1)
+    release:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))
+to use managed:
+    @intrinsic("store", item, @intrinsic("construct", token, 1))
+    @intrinsic("discard", @intrinsic("property", item, "value"))
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "managed"))
+use managed

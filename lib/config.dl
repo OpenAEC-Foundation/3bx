@@ -1,5 +1,6 @@
 dynlex options:
     import: "import"
+    run: "run"
     comment: "#"
     open section: ":"
     section: "section"
@@ -51,6 +52,8 @@ dynlex options:
         associativity: "associativity"
     messages:
         could not import main file: "couldn't import main file: {path}"
+        cyclic run dependency: "Cyclic run dependency: {path}"
+        failed to build run target: "Failed to build run target: {path}"
         failed to import source file: "failed to import source file: {path}"
         project dependency error: "Project dependency error: {detail}"
         invalid indentation amount: "Invalid indentation! expected {expected}, but found {found}"

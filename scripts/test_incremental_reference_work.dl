@@ -1,0 +1,109 @@
+import ./incremental_build_test.dl
+
+to [check reference metadata edits using] {an incremental test project:project} [from] {string:original}:
+    write test file (project's entry) containing original
+    set cold to the test build of project cached true expecting success true
+    check cached build cold printed "first\n"
+    set stats to the statistics for test build cold
+    check tool result ((the counter "reference_metadata_units_loaded" in test statistics stats) = 0) reporting (cold's statistics)
+    free stats
+    set source to original
+    for each text in ["edited", "edited again"]:
+        set source to original with "integer, \"first\"" replaced by (formatted "integer, \"{text}\"")
+        write test file (project's entry) containing source
+        set edited to the checked test build of project expecting success true
+        check cached build edited printed (formatted "{text}\n")
+        set stats to the statistics for test build edited
+        for each key in ["reference_metadata_units_loaded", "reference_metadata_units_reused"]:
+            check tool result ((the counter key in test statistics stats) > 0) reporting (edited's statistics)
+        free stats
+    set added to (the string form of "to unrelated: @intrinsic(\"discard\", 5)\n") + source
+    write test file (project's entry) containing added
+    set inserted to the checked test build of project expecting success true
+    set stats to the statistics for test build inserted
+    check tool result ((the counter "reference_metadata_units_reused" in test statistics stats) > 0) reporting (inserted's statistics)
+    free stats
+    write test file (project's entry) containing (added with "to first:" replaced by "to removed:")
+    set failure to the checked test build of project expecting success false
+
+to [check inactive literal resolution using] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    set original to the test build of project cached true expecting success true
+    set changed to source with "\"discard\", 1" replaced by "\"discard\", 2"
+    write test file (project's entry) containing changed
+    set edited to the checked test build of project expecting success true
+    set before to the statistics for test build original
+    set after to the statistics for test build edited
+    check tool result ((the counter "cached_body_resolution_references_skipped" in test statistics after) >= 1) reporting (edited's statistics)
+    check tool result ((the counter "body_resolution_reference_visits" in test statistics after) < (the counter "body_resolution_reference_visits" in test statistics before)) reporting (edited's statistics)
+    free before
+    free after
+    set lastLine to the string form of "the active\n"
+    check tool result (changed ends with lastLine) reporting changed
+    set prefix to the substring of changed from 0 spanning (changed's length - lastLine's length) bytes
+    write test file (project's entry) containing (prefix + "the idle\n")
+    set active to the checked test build of project expecting success true
+
+to [check binding domains using] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    set cold to the test build of project cached true expecting success true
+    check cached build cold printed "0 1 2\n"
+    set before to the statistics for test build cold
+    set limit to the counter "binding_reference_visits" in test statistics before
+    free before
+    loop value from 1 through 2:
+        set prefix to "# moved declarations\n" if value = 2, else ""
+        write test file (project's entry) containing ((the string form of prefix) + (source with "\"discard\", 0" replaced by (formatted "\"discard\", {value}")))
+        set edited to the checked test build of project expecting success true
+        set after to the statistics for test build edited
+        if value = 2:
+            check tool result ((the counter "binding_domain_selections" in test statistics after) >= 3) reporting (edited's statistics)
+            check tool result ((the counter "binding_domain_index_builds" in test statistics after) = 1) reporting (edited's statistics)
+        else:
+            for each key in ["binding_domain_selections", "binding_domain_index_builds"]:
+                check tool result ((the counter key in test statistics after) = 0) reporting (edited's statistics)
+            check tool result ((the counter "functions_ir_reused" in test statistics after) >= 3) reporting (edited's statistics)
+        for each key in ["binding_reference_visits", "binding_domain_index_reference_visits"]:
+            check tool result ((the counter key in test statistics after) <= limit) reporting (edited's statistics)
+        check tool result ((the counter "binding_units_reused" in test statistics after) >= 3) reporting (edited's statistics)
+        free after
+
+to [check constant queries using] {an incremental test project:project} [from] {string:source} [nested] {boolean:nested}:
+    write test file (project's entry) containing source
+    set cold to the test build of project cached true expecting success true
+    check cached build cold printed ("2\n11\n12\n" if nested, else "2\n1\n2\n")
+    set changed to source with "\"return\", 1)" replaced by "\"return\", 3)"
+    for each second in [false, true]:
+        if second: set changed to changed with "\"return\", 2)" replaced by "\"return\", 7)"
+        write test file (project's entry) containing changed
+        set edited to the checked test build of project expecting success true
+        if second: check cached build edited printed ("7\n13\n17\n" if nested, else "7\n3\n7\n")
+        else: check cached build edited printed ("2\n13\n12\n" if nested, else "2\n3\n2\n")
+        set stats to the statistics for test build edited
+        check tool result (the JSON boolean named "root_execution_reused" in stats) reporting (edited's statistics)
+        check tool result ((the counter "preinferred_instantiations" in test statistics stats) = (3 if nested, else 2)) reporting (edited's statistics)
+        if not second:
+            for each key in ["functions_ir_reused", "value_dependency_queries_reused"]:
+                check tool result ((the counter key in test statistics stats) >= 1) reporting (edited's statistics)
+        free stats
+
+set args to the command line arguments
+require condition (args' length = 3) reporting "Expected the project directory, compiler, and test group"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set group to the argument at 2 in args
+set root to the test directory
+if group = "base":
+    set project to the incremental test project in root for compiler named "reference_metadata" at "-O0"
+    check reference metadata edits using project from (the test file contents at (fixtures + "reference_metadata.dl"))
+    set project to the incremental test project in root for compiler named "inactive_literal" at "-O0 --check=all"
+    check inactive literal resolution using project from (the test file contents at (fixtures + "inactive_literal.dl"))
+    set project to the incremental test project in root for compiler named "binding_domains" at "-O0 -g --check=all"
+    check binding domains using project from (the test file contents at (fixtures + "binding_domains.dl"))
+else:
+    check tool result (group = "native") reporting group
+    for each nested in [false, true]:
+        set name to "nested_constant_query" if nested, else "constant_query"
+        set project to the incremental test project in root for compiler named name at "-O0"
+        check constant queries using project from (the test file contents at (fixtures + name + ".dl")) nested nested
+remove test tree root

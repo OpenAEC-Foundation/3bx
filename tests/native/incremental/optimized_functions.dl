@@ -1,0 +1,8 @@
+integer means: @intrinsic("type", "int")
+to changed message:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, message))
+to caller message: changed message
+to stable message:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, message))
+caller "argument"
+stable "stable"

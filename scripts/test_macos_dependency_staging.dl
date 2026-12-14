@@ -1,0 +1,97 @@
+import ./macos_dependency_closure_test.dl
+import ./file_digest.dl
+import lib/sort.dl
+
+to get [the staging files ending in] {C string:suffix} [in] {string:path}:
+    open the directory at path and set files to it
+    check tool result (files succeeded) reporting (files' error message)
+    set names to an empty list of string
+    loop while true:
+        read the next directory entry from files and set entry to it
+        check tool result (entry lookup succeeded) reporting (entry's error message)
+        if entry was absent:
+            sort names stably in bytewise order
+            set result to names joined with "\n"
+            free names
+            return result
+        if entry's name ends with suffix: append entry's name to names
+
+set args to the command line arguments
+if args' length = 2:
+    run ./macos_dependency_closure.dl
+    exit the program with status 0
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set located to the running executable path
+check tool result (located succeeded) reporting (located's error message)
+test MachO dependency resolution using (located's value)
+
+set script to project + "/scripts/stage-macos-dependencies.sh"
+set source to the test file contents at script
+for each unsupported in ["declare -A", "mapfile", "readarray", "${!"]:
+    check tool result (not (source contains unsupported)) reporting (formatted "Unsupported in Bash 3: {unsupported}")
+set root to the test directory
+set brew to root + "/homebrew"
+set bin to root + "/bin"
+set stage to root + "/installation"
+make test directory bin
+make test directory stage
+make MachO test directory (brew + "/opt")
+set formulas to ["glfw", "freetype", "libpng", "brotli", "vulkan-loader", "molten-vk"]
+set versions to ["3.4", "2.14.3", "1.6.50", "1.2.1", "1.4.357.0", "1.4.2"]
+set libraries to ["libglfw.3.dylib", "libfreetype.6.dylib", "libpng16.16.dylib", "libbrotlidec.1.dylib", "libvulkan.1.dylib", "libMoltenVK.dylib"]
+set destinations to ["libglfw.dylib", "libfreetype.dylib", "libpng16.16.dylib", "libbrotlidec.1.dylib", "libvulkan.dylib", "libMoltenVK.dylib"]
+set artifacts to an empty list of string
+set licenses to an empty list of string
+set records to an empty list of string
+loop index from 0 to (the length of formulas):
+    set name to the item at index in formulas
+    set version to the item at index in versions
+    set library to the item at index in libraries
+    set destination to the item at index in destinations
+    set cellar to formatted "{brew}/Cellar/{name}/{version}"
+    make MachO test directory (cellar + "/lib")
+    make test directory (cellar + "/.brew")
+    write test file (formatted "{cellar}/lib/{library}") containing (formatted "{name}\n")
+    set definition to formatted "{cellar}/.brew/{name}.rb"
+    write test file definition containing (formatted "# formula definition for {name}\n")
+    set digest to the SHA256 digest of file definition
+    append (formatted "{destination}\t{name}\t{version}\tlib/{library}\t{digest}") to records
+    append (the string form of destination) to artifacts
+    append (formatted "{name}-LICENSE") to licenses
+    write test file (cellar + "/LICENSE") containing (formatted "{name} test license\n")
+    require successful command (the test result from (the test command for "cmake" in root with "-E", "create_symlink", cellar and (formatted "{brew}/opt/{name}")))
+    if name = "brotli":
+        write test file (cellar + "/lib/libbrotlicommon.1.dylib") containing "common\n"
+        append (the string form of "libbrotlicommon.1.dylib") to artifacts
+        append (formatted "libbrotlicommon.1.dylib\t{name}\t{version}\tlib/libbrotlicommon.1.dylib\t{digest}") to records
+    if name = "molten-vk":
+        make MachO test directory (cellar + "/etc/vulkan/icd.d")
+        write test file (cellar + "/etc/vulkan/icd.d/MoltenVK_icd.json") containing (the test file contents at (project + "/tests/release/fixtures/staging-moltenvk.json"))
+        append (formatted "MoltenVK_icd.json\t{name}\t{version}\tetc/vulkan/icd.d/MoltenVK_icd.json\t{digest}") to records
+for each tool in ["brew", "otool", "install_name_tool"]:
+    write release test executable (formatted "{bin}/{tool}") containing (the test file contents at (formatted "{project}/tests/release/fixtures/staging-{tool}.sh"))
+set log to root + "/install-name-tool.log"
+set command to the test command for (the release test shell) in project with script and stage
+set environment variable "INSTALL_NAME_TOOL_LOG" of command to log
+set environment variable "MOCK_HOMEBREW" of command to brew
+use release test tools in bin for command
+require successful command (the test result from command within 10 seconds)
+set directory to stage + "/usr/local/lib/dynlex/dependencies"
+sort artifacts stably in bytewise order
+sort licenses stably in bytewise order
+sort records stably in bytewise order
+check tool result ((the staging files ending in ".dylib" in directory) = (artifacts joined with "\n")) reporting "Packaged library set differs"
+check tool result ((the staging files ending in "" in (directory + "/licenses")) = (licenses joined with "\n")) reporting "Packaged license set differs"
+set original to the test file contents at (project + "/tests/release/fixtures/staging-moltenvk.json")
+check tool result ((the test file contents at (directory + "/MoltenVK_icd.json")) = (original with "../../../lib/libMoltenVK.dylib" replaced by "./libMoltenVK.dylib")) reporting "Staged ICD has the wrong library path"
+set manifest to the test file contents at (directory + "/dependency-manifest.txt")
+set expected to (the string form of "schema 2\nfields artifact formula version source formula_sha256\n") + (records joined with "\n") + "\n"
+check tool result (manifest = expected) reporting manifest
+set commands to the test file contents at log
+check tool result (commands contains "@loader_path/libpng16.16.dylib") reporting commands
+check tool result (commands contains "-change @rpath/libbrotlicommon.1.dylib @loader_path/libbrotlicommon.1.dylib") reporting commands
+free licenses
+free artifacts
+free records
+remove test tree root

@@ -1,0 +1,10 @@
+integer means: @intrinsic("type", "int")
+emit value means: @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", value)
+@intrinsic("store", observed, 7)
+function [read state]:
+    globals: observed
+    execute: @intrinsic("return", observed)
+function [report state]:
+    execute: @intrinsic("discard", emit read state)
+report state
+@intrinsic("discard", 10)

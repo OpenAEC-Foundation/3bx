@@ -1,0 +1,4 @@
+to get next {value}:
+    @intrinsic("return", @intrinsic("add", value, 1))
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", next 1)
+@intrinsic("discard", 1)

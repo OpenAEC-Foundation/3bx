@@ -1,0 +1,5 @@
+import lib/std.dl
+
+exposed function the argument count:
+    execute:
+        return @intrinsic("command line argument count")

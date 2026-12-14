@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DynLex Main File Function Hit Heatmap</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: "IBM Plex Sans", "Segoe UI", Arial, sans-serif;
+      background: #f4f7fb;
+      color: #0f2440;
+    }
+    main {
+      max-width: 1400px;
+      margin: 18px auto 40px;
+      padding: 0 14px;
+    }
+    h1 { margin: 0 0 6px; }
+    .muted { color: #576a89; font-size: 0.92rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid #d6deea;
+      border-radius: 10px;
+      padding: 12px;
+      box-shadow: 0 8px 22px rgba(15, 36, 64, 0.05);
+    }
+    #heatmap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      border: 1px solid #cfd8e8;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #f8fbff;
+    }
+    .rect {
+      position: absolute;
+      border: 1px solid rgba(255,255,255,0.8);
+      box-sizing: border-box;
+      cursor: default;
+    }
+    .label {
+      position: absolute;
+      left: 4px;
+      top: 2px;
+      right: 2px;
+      font-size: 10px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: #0b1e36;
+      pointer-events: none;
+    }
+    #tooltip {
+      position: fixed;
+      display: none;
+      background: #10233f;
+      color: #f0f5ff;
+      font-size: 12px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      pointer-events: none;
+      z-index: 9999;
+      max-width: 560px;
+      box-shadow: 0 8px 18px rgba(0,0,0,0.25);
+      white-space: pre-wrap;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+    }
+    th, td {
+      border-bottom: 1px solid #e1e7f1;
+      text-align: left;
+      padding: 6px 5px;
+      vertical-align: top;
+    }
+    th {
+      font-size: 0.75rem;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      color: #556784;
+      background: #f9fbff;
+      position: sticky;
+      top: 0;
+    }
+    .scroll {
+      max-height: 520px;
+      overflow: auto;
+      border: 1px solid #d6deea;
+      border-radius: 8px;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.75rem;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Function Hit Heatmap Across Main .dl Files</h1>
+  <div class="muted">
+    Mains discovered: <b>@@SOURCES@@</b> |
+    Mains profiled successfully: <b>@@SUCCEEDED@@</b> |
+    Failed: <b>@@FAILED@@</b> |
+    Aggregated compiler-function hits: <b>@@HITS@@</b> |
+    Frequency: <b>@@FREQUENCY@@</b>
+  </div>
+
+  <div class="grid">
+    <section class="card">
+      <h2 style="margin:0 0 8px;">Treemap (Top 500 Functions by Hit Count)</h2>
+      <div id="heatmap"></div>
+      <p class="muted" style="margin:8px 0 0;">
+        Hover a rectangle to see function and exact hit count. Rectangle area is proportional to hit count.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2 style="margin:0 0 8px;">Top Main Files by Compiler Hits</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Main File</th><th>Hits</th></tr></thead>
+          <tbody>
+            @@SOURCE_ROWS@@
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" style="margin-top:12px;">
+    <h2 style="margin:0 0 8px;">Top 300 Functions (Aggregated Hits)</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Function</th><th>Hits</th><th>Representative Full Name</th></tr></thead>
+        <tbody>
+          @@FUNCTION_ROWS@@
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top:12px;">
+    <h2 style="margin:0 0 8px;">Profiling Failures</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Main File</th><th>Exit</th><th>Stderr Tail</th></tr></thead>
+        <tbody>
+          @@FAILURE_ROWS@@
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<div id="tooltip"></div>
+<script>
+  const rectangles = @@RECTANGLES@@;
+  const maxHits = @@MAX_HITS@@;
+
+  const heatmap = document.getElementById("heatmap");
+  const tooltip = document.getElementById("tooltip");
+
+  function colorFor(hits) {
+    const t = Math.log(hits + 1) / Math.log(maxHits + 1);
+    const hue = 210 - Math.round(180 * t);
+    const sat = 75;
+    const light = 88 - Math.round(40 * t);
+    return `hsl(${hue} ${sat}% ${light}%)`;
+  }
+
+  function maybeLabel(rect, name) {
+    if (rect.w < 9 || rect.h < 6) {
+      return;
+    }
+    const label = document.createElement("div");
+    label.className = "label";
+    label.textContent = name;
+    rect.el.appendChild(label);
+  }
+
+  rectangles.forEach((item) => {
+    const el = document.createElement("div");
+    el.className = "rect";
+    el.style.left = `${item.x}%`;
+    el.style.top = `${item.y}%`;
+    el.style.width = `${item.w}%`;
+    el.style.height = `${item.h}%`;
+    el.style.background = colorFor(item.hits);
+    maybeLabel({ w: item.w, h: item.h, el }, item.name);
+
+    el.addEventListener("mouseenter", () => {
+      tooltip.style.display = "block";
+      tooltip.textContent = `${item.name}\nHits: ${item.hits}\nFull: ${item.full}`;
+    });
+    el.addEventListener("mousemove", (ev) => {
+      tooltip.style.left = `${ev.clientX + 14}px`;
+      tooltip.style.top = `${ev.clientY + 14}px`;
+    });
+    el.addEventListener("mouseleave", () => {
+      tooltip.style.display = "none";
+    });
+
+    heatmap.appendChild(el);
+  });
+</script>
+</body>
+</html>

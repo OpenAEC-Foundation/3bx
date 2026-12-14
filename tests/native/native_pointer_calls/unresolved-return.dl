@@ -1,0 +1,2 @@
+import lib/std.dl
+@intrinsic("discard", @intrinsic("call pointer", 0 as a pointer, @intrinsic("type", "any")))

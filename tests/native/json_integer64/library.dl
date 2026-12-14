@@ -1,0 +1,17 @@
+import json.dl
+
+exposed function signed JSON round trip {a 64 bit integer:value}:
+    execute:
+        set node to a new JSON number from value
+        set result to the signed 64 bit JSON integer read from node
+        set output to the signed 64 bit integer value of result
+        free node
+        return output
+
+exposed function unsigned JSON round trip {a 64 bit unsigned integer:value}:
+    execute:
+        set node to a new JSON number from value
+        set result to the unsigned 64 bit JSON integer read from node
+        set output to the unsigned 64 bit integer value of result
+        free node
+        return output

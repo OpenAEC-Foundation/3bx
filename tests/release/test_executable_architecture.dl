@@ -1,0 +1,48 @@
+import ./executable_fixture.dl
+
+to [check format with] {string:verifier} [in] {string:directory} [using bytes] {string:bytes} [against] {C string:target} [expecting status] {integer:status}:
+    set path to directory + "/binary"
+    write test file path containing bytes
+    set command to the test command for verifier in directory with path and target
+    set result to the test result from command
+    check result exited with status
+    if status = 0:
+        check result printed (formatted "Verified {path} as {target}.\n")
+
+to get [the ELF fixture for machine] {integer:machine} [with order] {integer:order}:
+    set bytes to a zeroed executable fixture of 64 bytes
+    put 127 into fixture bytes at 0 using 1 bytes
+    copy (the string form of "ELF") into the data of bytes at offset 1
+    put 2 into fixture bytes at 4 using 1 bytes
+    put order into fixture bytes at 5 using 1 bytes
+    if order = 2:
+        put (machine / 256) into fixture bytes at 18 using 1 bytes
+        put (machine mod 256) into fixture bytes at 19 using 1 bytes
+    else:
+        put machine into fixture bytes at 18 using 2 bytes
+    return bytes
+
+to get [the PE fixture for machine] {integer:machine}:
+    set bytes to a zeroed executable fixture of 256 bytes
+    copy (the string form of "MZ") into the data of bytes at offset 0
+    put 128 into fixture bytes at 60 using 4 bytes
+    copy (the string form of "PE") into the data of bytes at offset 128
+    put machine into fixture bytes at 132 using 2 bytes
+    return bytes
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set verifier to the release tool named "verify-executable-architecture" built by compiler under root from project
+check format with verifier in root using bytes (the ELF fixture for machine 62 with order 1) against "x64" expecting status 0
+check format with verifier in root using bytes (the ELF fixture for machine 183 with order 1) against "arm64" expecting status 0
+check format with verifier in root using bytes (the ELF fixture for machine 62 with order 1) against "arm64" expecting status 1
+check format with verifier in root using bytes (the ELF fixture for machine 183 with order 2) against "arm64" expecting status 0
+check format with verifier in root using bytes (the ELF fixture for machine 183 with order 3) against "arm64" expecting status 1
+check format with verifier in root using bytes (the PE fixture for machine 34404) against "x64" expecting status 0
+check format with verifier in root using bytes (the PE fixture for machine 43620) against "arm64" expecting status 0
+check format with verifier in root using bytes (the PE fixture for machine 43620) against "x64" expecting status 1
+check format with verifier in root using bytes (the string form of "not an executable") against "x64" expecting status 1
+remove test tree root

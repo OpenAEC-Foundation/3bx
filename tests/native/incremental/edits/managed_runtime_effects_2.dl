@@ -1,0 +1,3 @@
+to get produce value:
+    @intrinsic("store", local, @intrinsic("construct", resource, 1))
+    @intrinsic("return", 1)

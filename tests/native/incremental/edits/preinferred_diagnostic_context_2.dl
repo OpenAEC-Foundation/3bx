@@ -1,0 +1,9 @@
+integer means: @intrinsic("type", "int")
+flex section if condition:
+    replacement: @intrinsic("if", condition)
+to get recursive {integer:value}:
+    if @intrinsic("greater than", value, 0):
+        @intrinsic("return", recursive @intrinsic("subtract", value, 1))
+    @intrinsic("return", recursive value)
+the function named name means: @intrinsic("function", name)
+@intrinsic("discard", the function named "recursive $")

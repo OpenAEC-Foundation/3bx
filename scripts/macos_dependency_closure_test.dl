@@ -1,0 +1,95 @@
+import ../tests/release/release_test.dl
+import ./bounded_test.dl
+
+to [make MachO test directory] {string:path}:
+    create a directory tree at path and set directories to it
+    check tool result (directories succeeded) reporting (directories' error message)
+
+to get [the test load command] {a value:kind} [naming] {a value:value}:
+    return formatted "Load command 1\n          cmd {kind}\n      cmdsize 64\n         name {value} (offset 24)\n"
+
+to get [the test runpath] {a value:value}:
+    return formatted "Load command 2\n          cmd LC_RPATH\n      cmdsize 56\n         path {value} (offset 12)\n"
+
+to [write MachO test image] {string:path} [with commands] {a value:commands}:
+    set parent to the parent path of path using the POSIX path style
+    check tool result (parent succeeded) reporting (parent's error message)
+    make MachO test directory (parent's value)
+    write test file path containing ((the test load command "LC_ID_DYLIB" naming path) + commands)
+
+to get [the MachO resolution in] {string:root} [using] {string:self} [with roots] {string:mapping}:
+    set inputs to root + "/sources.tsv"
+    write test file inputs containing mapping
+    set command to the test command for self in root with inputs and (root + "/changes.tsv")
+    use release test tools in (root + "/bin") for command
+    return the test result from command within 5 seconds
+
+to [check MachO mappings in] {string:root} [using] {string:self} [with roots] {string:mapping} [expecting sources] {string:sources} [and changes] {string:changes}:
+    require successful command (the MachO resolution in root using self with roots mapping)
+    set result to the test file contents at (root + "/sources.tsv")
+    check tool result (result = sources) reporting (formatted "Unexpected Mach-O libraries:\n{result}")
+    set result to the test file contents at (root + "/changes.tsv")
+    check tool result (result = changes) reporting (formatted "Unexpected Mach-O edges:\n{result}")
+
+to [check MachO failure in] {string:root} [using] {string:self} [with roots] {string:mapping} [reporting] {C string:expected}:
+    set result to the MachO resolution in root using self with roots mapping
+    check tool result ((result's exit code != 0) and (result's standard error contains expected)) reporting (result's standard error)
+
+to [test MachO dependency resolution using] {string:self}:
+    set root to the verified release output of (the test command for "pwd" in (the test directory) with "-P")
+    make test directory (root + "/bin")
+    write release test executable (root + "/bin/otool") containing "#!/bin/sh\n[ \"$#\" = 4 ] && [ \"$1\" = -arch ] && [ \"$2\" = \"$(uname -m)\" ] && [ \"$3\" = -l ] || exit 2\ncat \"$4\"\n"
+    set common to root + "/brotli/some directory/libcommon.1.dylib"
+    set decoder to root + "/brotli/some directory/libdecoder.1.dylib"
+    set main to root + "/initial/libroot.dylib"
+    set first to root + "/first/libcommon.1.dylib"
+    set second to root + "/second/libcommon.1.dylib"
+    set extra to root + "/plugins/libextra.dylib"
+    set rpath to "@rpath/libcommon.1.dylib"
+    set loader to "@loader_path/../plugins/libextra.dylib"
+    set install to the test load command "LC_LOAD_DYLIB" naming rpath
+    set direct to the test load command "LC_LOAD_DYLIB" naming decoder
+    set commonRow to formatted "{common}\tlibcommon.1.dylib\n"
+    set firstRow to formatted "{first}\tlibcommon.1.dylib\n"
+    set decoderRow to formatted "{decoder}\tlibdecoder.dylib\n"
+    set mainRow to formatted "{main}\tlibroot.dylib\n"
+    set commonEdge to formatted "libdecoder.dylib\t{rpath}\tlibcommon.1.dylib\n"
+    write MachO test image common with commands ""
+    write MachO test image decoder with commands (install + (the test runpath "@loader_path/../some directory"))
+    check MachO mappings in root using self with roots decoderRow expecting sources (decoderRow + commonRow) and changes commonEdge
+    write MachO test image decoder with commands install
+    write MachO test image main with commands (direct + (the test runpath "@loader_path/../brotli/some directory"))
+    set inheritedRows to mainRow + (formatted "{decoder}\tlibdecoder.1.dylib\n") + commonRow
+    set inheritedEdges to formatted "libroot.dylib\t{decoder}\tlibdecoder.1.dylib\nlibdecoder.1.dylib\t{rpath}\tlibcommon.1.dylib\n"
+    check MachO mappings in root using self with roots mainRow expecting sources inheritedRows and changes inheritedEdges
+    write MachO test image first with commands ""
+    write MachO test image second with commands ""
+    write MachO test image extra with commands ""
+    set ordered to (the test runpath (root + "/first")) + (the test runpath (root + "/second"))
+    write MachO test image main with commands (install + (the test load command "LC_LOAD_WEAK_DYLIB" naming loader) + ordered)
+    check MachO mappings in root using self with roots mainRow expecting sources (mainRow + firstRow + (formatted "{extra}\tlibextra.dylib\n")) and changes (formatted "libroot.dylib\t{rpath}\tlibcommon.1.dylib\nlibroot.dylib\t{loader}\tlibextra.dylib\n")
+    set alias to root + "/alias.dylib"
+    require successful command (the test result from (the test command for "cmake" in root with "-E", "create_symlink", first and alias))
+    write MachO test image main with commands ((the test load command "LC_REEXPORT_DYLIB" naming first) + (the test load command "LC_LOAD_UPWARD_DYLIB" naming alias))
+    write MachO test image first with commands (the test load command "LC_LAZY_LOAD_DYLIB" naming main)
+    check MachO mappings in root using self with roots mainRow expecting sources (mainRow + firstRow) and changes (formatted "libroot.dylib\t{first}\tlibcommon.1.dylib\nlibcommon.1.dylib\t{main}\tlibroot.dylib\nlibroot.dylib\t{alias}\tlibcommon.1.dylib\n")
+
+    # A sibling file can only satisfy an @rpath load when named by a runpath.
+    write MachO test image (root + "/initial/libcommon.1.dylib") with commands ""
+    write MachO test image main with commands install
+    check MachO failure in root using self with roots mainRow reporting "Cannot resolve macOS dependency @rpath/libcommon"
+    write MachO test image first with commands ""
+    write MachO test image main with commands ((the test load command "LC_LOAD_DYLIB" naming first) + (the test load command "LC_LOAD_DYLIB" naming second))
+    check MachO failure in root using self with roots mainRow reporting "basename collision"
+    set secondMain to root + "/second/root2.dylib"
+    write MachO test image decoder with commands install
+    write MachO test image main with commands (direct + (the test runpath (root + "/first")))
+    write MachO test image secondMain with commands (direct + (the test runpath (root + "/second")))
+    check MachO failure in root using self with roots (mainRow + (formatted "{secondMain}\troot2.dylib\n")) reporting "different load chains"
+    write test file main containing "not a Mach-O image\n"
+    check MachO failure in root using self with roots mainRow reporting "Mach-O dylib"
+    write test file main containing "cmd LC_ID_DYLIB\ncmd LC_LOAD_DYLIB\n"
+    check MachO failure in root using self with roots mainRow reporting "Missing name"
+    write release test executable (root + "/bin/otool") containing "#!/bin/sh\necho 'otool inspection failed' >&2\nexit 9\n"
+    check MachO failure in root using self with roots mainRow reporting "otool inspection failed"
+    remove test tree root

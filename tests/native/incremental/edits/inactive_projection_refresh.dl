@@ -1,0 +1,7 @@
+flex section while condition:
+    replacement: @intrinsic("loop while", condition)
+to live: @intrinsic("discard", 1)
+to spare:
+    while @intrinsic("equal", 1, 0):
+        live
+live

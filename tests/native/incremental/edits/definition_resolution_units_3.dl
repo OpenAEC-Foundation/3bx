@@ -1,0 +1,6 @@
+flex section [announce] {message}:
+    replacement:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), message))
+announce "hello":
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), "body"))
+@intrinsic("discard", 1)

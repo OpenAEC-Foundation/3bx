@@ -1,0 +1,35 @@
+import ./tool_support.dl
+
+to stop the native check with message and status:
+    write message to standard error
+    exit the program with status status
+
+to execute the native check command {process command:command}:
+    run command and set result to it
+    require successful command result
+    print result's standard output
+    write result's standard error to standard error
+
+set arguments to the command line arguments
+if arguments' length != 3:
+    stop the native check with "Usage: native_test.dl PROJECT TARGET JOBS\n" and 2
+set project to the argument at 0 in arguments
+set target to the argument at 1 in arguments
+set jobs to the argument at 2 in arguments
+set build to formatted "{project}/build"
+set preparation to a process command for "cmake"
+add "--build" as an argument to preparation
+add build as an argument to preparation
+add "--target" as an argument to preparation
+add target as an argument to preparation
+add "--parallel" as an argument to preparation
+add jobs as an argument to preparation
+use project as the working directory of preparation
+execute the native check command preparation
+
+set executable to formatted "{build}/{target}"
+if the process platform is Windows:
+    set executable to executable + ".exe"
+set command to a process command for executable
+use project as the working directory of command
+execute the native check command command

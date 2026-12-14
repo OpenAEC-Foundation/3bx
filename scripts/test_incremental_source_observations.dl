@@ -1,0 +1,123 @@
+import ./incremental_artifact_test.dl
+
+to get [the distinct file count for] {an incremental test build:build}:
+    set manifest to the manifest for build build
+    set paths to an empty list of string
+    for each field in ["files", "configuration_files"]:
+        set observations to the JSON member named field in manifest
+        loop index from 0 to (observations' length):
+            set member to the item at index in (observations' members)
+            if member's value is not JSON null:
+                set path to the JSON text named "canonical" in (member's value)
+                if (paths does not contain path): append path to paths
+    set count to the length of paths
+    free paths
+    free manifest
+    return count
+
+to [check repeated imports in] {an incremental test project:project} [with] {string:source}:
+    set folder to project's directory
+    set shared to folder + "/shared.dl"
+    write test file shared containing source
+    set imports to the string form of ""
+    loop index from 0 to 8:
+        set name to formatted "helper{index}.dl"
+        write test file (folder + "/" + name) containing (formatted "import shared.dl\nto helper{index}: shared\n")
+        add (formatted "import {name}\n") to imports
+    write test file (project's entry) containing (imports + "helper0\n")
+    set cold to the checked test build of project expecting success true
+    set count to the distinct file count for cold
+    set stats to the statistics for test build cold
+    check tool result ((the counter "file_observations_computed" in test statistics stats) = count) reporting (cold's statistics)
+    check tool result ((the counter "file_observations_reused" in test statistics stats) >= 8) reporting (cold's statistics)
+    free stats
+    write test file shared containing (source with "before" replaced by "after")
+    set edited to the checked test build of project expecting success true
+    check cached build cold printed "before\n"
+    check cached build edited printed "after\n"
+    set stats to the statistics for test build edited
+    check tool result ((the counter "file_observations_computed" in test statistics stats) = count) reporting (edited's statistics)
+    free stats
+    write test file (project's entry) containing "import missing.dl\nmissing\n"
+    set failed to the checked test build of project expecting success false
+    write test file (folder + "/missing.dl") containing "to missing: @intrinsic(\"discard\", 0)\n"
+    set found to the checked test build of project expecting success true
+
+to [check message discovery in] {an incremental test project:project} [for] {string:source} [with key] {a value:key} [succeeding] {boolean:success}:
+    write test file (project's entry) containing source
+    set initial to the test build of project cached true expecting success success
+    check tool result (not (initial's diagnostics is empty)) reporting "Fixture did not emit a diagnostic"
+    set target to project's product
+    set timestamp to the string form of ""
+    if success: set timestamp to the product timestamp at target
+    set ancestor to project's directory + "/config.dl"
+    set closer to project's directory + "/nested/config.dl"
+    set labels to ["Ancestor wording", "Closer wording", "Updated ancestor wording"]
+    set expected to ["Ancestor wording", "Closer wording", "Closer wording", "Updated ancestor wording", "", ""]
+    loop index from 0 to 6:
+        if index < 3:
+            set path to closer if index = 1, else ancestor
+            write test file path containing (formatted "dynlex options:\n    messages:\n        {key}: \"{the item at index in labels}\"\n")
+        else if index = 3: remove test file closer
+        else if index = 4: remove test file ancestor
+        else:
+            write test file closer containing "dynlex options:\n    unknown setting: \"invalid\"\n"
+            set invalid to the checked test build of project expecting success false
+            check tool result (invalid's diagnostics contains "unknown config key") reporting (invalid's diagnostics)
+            remove test file closer
+        set result to the checked test build of project expecting success success
+        check frontend reuse for result is true
+        set stats to the statistics for test build result
+        check idle counters ["objects_built", "link_ms", "cache_payloads_loaded"] in stats
+        free stats
+        set label to the string form of (the item at index in expected)
+        if label is empty: check tool result (result's diagnostics = initial's diagnostics) reporting (result's diagnostics)
+        else: check tool result (result's diagnostics contains label) reporting (result's diagnostics)
+        if success: check tool result ((the product timestamp at target) = timestamp) reporting "Message discovery rewrote the binary"
+
+to [check configured comments in] {an incremental test project:project} [with] {string:source}:
+    set config to project's directory + "/config.dl"
+    write test file (project's entry) containing source
+    set initial to the test build of project cached true expecting success true
+    write test file config containing "dynlex options:\n    comment: \"//\"\n"
+    check frontend reuse for (the checked test build of project expecting success true) is false
+    write test file (project's entry) containing ("// A comment with the configured prefix.\n" + source)
+    check frontend reuse for (the test build of project cached true expecting success true) is true
+    write test file (project's entry) containing source
+    check frontend reuse for (the test build of project cached true expecting success true) is true
+    remove test file config
+    check frontend reuse for (the test build of project cached true expecting success true) is false
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set shared to the string form of "to shared:\n    @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", @intrinsic(\"type\", \"int\"), \"before\"))\n"
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check repeated imports in project with shared
+remove test tree root
+
+for each success in [true, false]:
+    set root to the test directory
+    make test directory (root + "/nested")
+    set project to the incremental test project in root for compiler named "nested/main" at "-O0"
+    if success: check message discovery in project for (the test file contents at (fixtures + "/observation_warning.dl")) with key "explicit parameter ambiguity" succeeding true
+    else: check message discovery in project for (the string form of "missing\n") with key "unresolved pattern" succeeding false
+    remove test tree root
+
+# A source named config.dl remains a normal source dependency.
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+make test directory (root + "/helper")
+set helper to root + "/helper/config.dl"
+write test file helper containing shared
+write test file (project's entry) containing "import helper/config.dl\nshared\n"
+set first to the test build of project cached true expecting success true
+write test file helper containing (shared with "before" replaced by "after")
+set changed to the checked test build of project expecting success true
+check frontend reuse for changed is false
+check cached build first printed "before\n"
+check cached build changed printed "after\n"
+check configured comments in project with (the test file contents at (fixtures + "/two_functions.dl"))
+remove test tree root

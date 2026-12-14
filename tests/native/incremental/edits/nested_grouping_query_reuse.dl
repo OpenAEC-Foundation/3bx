@@ -1,0 +1,9 @@
+integer means: @intrinsic("type", "int", 32)
+function {left} - {right}:
+    replacement: @intrinsic("subtract", left, right)
+function {value} adjusted:
+    execute: @intrinsic("return", @intrinsic("add", value, 1))
+function work:
+    execute:
+        @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", @intrinsic("cast", @intrinsic("cast", @intrinsic("command line argument count"), integer) - @intrinsic("cast", 1, integer) adjusted, integer)))
+work

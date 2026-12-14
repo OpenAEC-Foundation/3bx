@@ -1,0 +1,15 @@
+class:
+    patterns:
+        token
+    members:
+        number
+    retain: @intrinsic("discard", @intrinsic("lifecycle value"))
+    release:
+        @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", @intrinsic("property", @intrinsic("lifecycle value"), "number"))
+@intrinsic("store", shared, @intrinsic("construct", token, @intrinsic("command line argument count")))
+function replace:
+    globals: shared
+    execute:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), "before"))
+        @intrinsic("store", shared, @intrinsic("construct", token, 7))
+replace

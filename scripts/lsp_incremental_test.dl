@@ -1,0 +1,125 @@
+import ./lsp_test.dl
+
+class:
+    patterns: [an|] incremental editor observation
+    members:
+        tokens as a string
+        diagnostics as a string
+        secondaryDiagnostics as a string
+        trace as a string
+        hasError as a boolean
+
+to get [the incremental editor client for] {string:server} [in] {string:directory} [tracing] {boolean:tracing}:
+    set command to the test command for server in directory with "--stdio"
+    if tracing: add (formatted "--lsp-trace={directory}/trace.jsonl") as an argument to command
+    parse "{\"dynlex\":{\"analysisProfiles\":[{\"target\":\"cpu\"},{\"target\":\"spirv\",\"shaderStage\":\"fragment\"}]}}" as JSON and set profiles to it
+    check tool result (profiles succeeded) reporting "Invalid editor analysis profiles"
+    set capabilities to a new JSON-RPC object
+    set started to the result of starting an LSP client using command rooted at (the test URI for directory) with capabilities and initialization options (the value of profiles) waiting up to 10000 milliseconds
+    free capabilities
+    free profiles
+    check tool result (started succeeded) reporting (started's error message)
+    return started's client
+
+to get [the incremental editor tokens for] {string:path} [using] {a pointer to an LSP client:client}:
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for path)) to params
+    set response to the test LSP result of "textDocument/semanticTokens/full" with params using client
+    set tokens to the compact JSON form of response
+    free response
+    return tokens
+
+to get [editor diagnostics contain errors in] {string:diagnostics}:
+    parse diagnostics as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting diagnostics
+    set report to the value of parsed
+    set found to false
+    loop index from 0 to (the number of JSON items in report):
+        set item to the JSON value at index index in report
+        if (the JSON number named "severity" in item) = 1: set found to true
+    free parsed
+    return found
+
+to get [the incremental editor observation for] {string:path} [also reading] {string:secondary} [with previous secondary report] {string:previous} [using] {a pointer to an LSP client:client}:
+    set uri to the test URI for path
+    set tokens to the incremental editor tokens for path using client
+    set secondaryUri to the string form of ""
+    set secondaryDiagnostics to previous
+    if not (secondary is empty):
+        set secondaryUri to the test URI for secondary
+        set tokens to (tokens + "\n") + (the incremental editor tokens for secondary using client)
+    set diagnostics and trace to the string form of ""
+    set prefix to the string form of "incremental-lsp: "
+    set session to client's session
+    loop while (the length of session's notifications) > 0:
+        set notification to the next JSON-RPC notification from session
+        check tool result (notification succeeded) reporting (notification's error message)
+        set message to notification's message
+        set method to the JSON text named "method" in message
+        set params to the JSON member named "params" in message
+        if method = "textDocument/publishDiagnostics":
+            set reportedUri to the JSON text named "uri" in params
+            if reportedUri = uri:
+                set diagnostics to the compact JSON form of (the JSON member named "diagnostics" in params)
+            else if reportedUri = secondaryUri:
+                set secondaryDiagnostics to the compact JSON form of (the JSON member named "diagnostics" in params)
+        else if method = "window/logMessage":
+            set logged to the JSON text named "message" in params
+            if logged starts with prefix:
+                set json to the substring of logged from (prefix's length) spanning (logged's length - prefix's length) bytes
+                parse json as JSON and set parsed to it
+                check tool result (parsed succeeded) reporting logged
+                if (the JSON text named "main_uri" in (the value of parsed)) = uri:
+                    set trace to json
+                free parsed
+        free notification
+    check tool result (not (diagnostics is empty)) reporting (formatted "Missing current diagnostics for {path}")
+    set hasError to (editor diagnostics contain errors in diagnostics) or (editor diagnostics contain errors in secondaryDiagnostics)
+    return @intrinsic("construct", an incremental editor observation, tokens, diagnostics, secondaryDiagnostics, trace, hasError)
+
+to get [the incremental editor observation for] {string:path} [using] {a pointer to an LSP client:client}:
+    return the incremental editor observation for path also reading (the string form of "") with previous secondary report (the string form of "[]") using client
+
+to get [the editor counter] {C string:name} [from] {incremental editor observation:observed}:
+    parse observed's trace as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting (formatted "Missing incremental editor trace for {name}")
+    set fields to the value of parsed
+    check tool result (fields has JSON member named name) reporting (formatted "Missing {name} in {observed's trace}")
+    set value to (the JSON number named name in fields) as a 64 bit integer
+    free parsed
+    return value
+
+class:
+    patterns: [an|] editor revision fixture
+    members:
+        server as a string
+        directory as a string
+        path as a string
+        client as a pointer to an LSP client
+        version as an integer
+
+to get [the editor revision fixture for] {string:server} [in] {string:directory} [opening] {string:source}:
+    set path to directory + "/main.dl"
+    write test file path containing source
+    set client to the incremental editor client for server in directory tracing true
+    open test LSP document path containing source using client
+    return @intrinsic("construct", an editor revision fixture, server, directory, path, client, 1)
+
+to get [the checked editor revision with] {string:source} [expecting an error] {boolean:error} [using] {a pointer to an editor revision fixture:fixture}:
+    increment fixture's version
+    set version to fixture's version
+    set path to fixture's path
+    send full test edit to path at version version with source using fixture's client
+    set actual to the incremental editor observation for path using fixture's client
+    set fresh to the incremental editor client for fixture's server in fixture's directory tracing false
+    open test LSP document path containing source using fresh
+    set expected to the incremental editor observation for path using fresh
+    finish LSP test using fresh
+    compare incremental editor observation actual to expected at version version expecting an error error
+    return actual
+
+to [compare incremental editor observation] {incremental editor observation:actual} [to] {incremental editor observation:expected} [at version] {integer:version} [expecting an error] {boolean:error}:
+    check tool result (actual's tokens = expected's tokens) reporting (formatted "Token mismatch at edit {version}")
+    check tool result (actual's diagnostics = expected's diagnostics) reporting (formatted "Edited {actual's diagnostics}, fresh {expected's diagnostics}")
+    check tool result (actual's secondaryDiagnostics = expected's secondaryDiagnostics) reporting (formatted "Edited {actual's secondaryDiagnostics}, fresh {expected's secondaryDiagnostics}")
+    check tool result (actual's hasError = error) reporting (actual's diagnostics)

@@ -1,0 +1,267 @@
+import ./inference_cache_test.dl
+
+to [check scope eviction in] {an incremental test project:project} [using] {string:definitions} [and] {string:output}:
+    set selected to project
+    set selected's entry to project's directory + "/grouping_scope_eviction.dl"
+    set cache to project's directory + "/grouping_scope_cache"
+    write test file (selected's entry) containing (definitions + output)
+    set first to the test build of selected using cache cache expecting success true
+    check cached build first printed "20\n"
+    set grouping to the payload named "root_grouping" for build first
+    set prefix to the cache records of kind "payload" for build first
+    set scopes to an empty list of string
+    for each field in ["requires", "provides"]:
+        set keys to the JSON member named field in grouping
+        loop index from 0 to (keys' length):
+            set key to the JSON text at index index in keys
+            check tool result (key's length = 64) reporting key
+            set path to prefix + key + ".entry"
+            if scopes does not contain path: append path to scopes
+    free grouping
+    check tool result ((the length of scopes) > 0) reporting "Expected independent grouping products"
+    for each path in scopes:
+        remove test file path
+    write test file (selected's entry) containing (definitions + (output with "\"%d" replaced by "\"value %d"))
+    set repaired to the test build of selected using cache cache expecting success true
+    check equivalent test builds repaired and (the test build of selected cached false expecting success true)
+    check cached build repaired printed "value 20\n"
+    check tool result ((the build counter "function_body_inference_passes" for repaired) > 0) reporting (repaired's statistics)
+    for each path in scopes:
+        check tool result (path is a regular file) reporting path
+    free scopes
+
+to [check grouping state] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/grouping_interface.dl"
+    set interface to the test file contents at (fixtures + "/grouping_state.dl")
+    write test file main containing interface
+    check cached build (the cached build of main in project expecting success true) printed "1\n"
+    write test file main containing (interface with "\"add\", value, 1" replaced by "\"add\", value, 2")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "2\n"
+    check tool result (the build flag "root_execution_reused" for edited) reporting (edited's statistics)
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 1) reporting (edited's statistics)
+    set main to root + "/grouping_loop_context.dl"
+    set loop to the test file contents at (fixtures + "/grouping_state_2.dl")
+    write test file main containing loop
+    set verified to the checked build of main in project expecting success true
+    write test file main containing (loop + "@intrinsic(\"discard\", 0)\n")
+    set verified to the checked build of main in project expecting success true
+
+    set definitions to the test file contents at (fixtures + "/grouping_state_3.dl")
+    set integerCall to (the string form of "@intrinsic(\"discard\", computed 1)\n")
+    set realCall to (the string form of "@intrinsic(\"discard\", computed 1.0)\n")
+    set nameCases to ["integer_first", "real_first"]
+    set firstCases to [integerCall, realCall]
+    set secondCases to [realCall, integerCall]
+    loop caseIndex from 0 to 2:
+        set name to the string form of (the item at caseIndex in nameCases)
+        set first to (the item at caseIndex in firstCases)
+        set second to (the item at caseIndex in secondCases)
+        set folder to (root + "/" + name)
+        make test directory folder
+        set main to folder + "/main.dl"
+        write test file main containing (definitions + first)
+        set verified to the checked build of main in project expecting success true
+        write test file main containing ((definitions + first) + first)
+        set repeated to the checked build of main in project expecting success true
+        check tool result ((the build counter "function_body_inference_passes" for repeated) = 0) reporting (repeated's statistics)
+        check tool result ((the build counter "inference_instantiations_reused" for repeated) > 0) reporting (repeated's statistics)
+        write test file main containing ((definitions + first) + second)
+        set verified to the checked build of main in project expecting success false
+        write test file main containing ((definitions + second) + first)
+        set verified to the checked build of main in project expecting success false
+        write test file main containing (definitions + second)
+        set verified to the checked build of main in project expecting success true
+
+    # The integer call permits both groupings. A preceding real call fixes one
+    # without a warning; removing it must restore ordinary ambiguity checking.
+    set ambiguous to (definitions + "boolean means: @intrinsic(\"type\", \"bool\")\nto get {boolean:value} flipped:\n    @intrinsic(\"discard\", value)\n    @intrinsic(\"return\", 2.0)\n")
+    set main to root + "/grouping_input.dl"
+    write test file main containing ((ambiguous + realCall) + integerCall)
+    set initial to the checked build of main in project expecting success true
+    check tool result (not ((initial's diagnostics) is not empty)) reporting "Grouping state failed"
+    write test file main containing (ambiguous + integerCall)
+    set removed to the checked build of main in project expecting success true
+    check tool result ((removed's diagnostics) is not empty) reporting "Grouping state failed"
+    check tool result ((the build counter "function_body_inference_passes" for removed) > 0) reporting (removed's statistics)
+    for each calls in [(realCall + integerCall), (integerCall + realCall), realCall]:
+        write test file main containing (ambiguous + calls)
+        set verified to the checked build of main in project expecting success true
+
+    # A new constant observation needs an executable body. An evicted body
+    # must not publish its grouping before ordinary inference checks ambiguity.
+    set nameCases to ["folded", "native"]
+    set runtimeCases to ["", "@intrinsic(\"discard\", computed @intrinsic(\"command line argument count\"))\n"]
+    loop caseIndex from 0 to 2:
+        set name to the string form of (the item at caseIndex in nameCases)
+        set runtime to the string form of (the item at caseIndex in runtimeCases)
+        set main to (root + "/" + (("grouping_constant_eviction_" + name) + ".dl"))
+        write test file main containing ((ambiguous + runtime) + integerCall)
+        set initial to the checked build of main in project expecting success true
+        set bodies to the inference body files for initial
+        for each path in bodies:
+            remove test file path
+        free bodies
+        write test file main containing (ambiguous + (integerCall with "computed 1" replaced by "computed 2"))
+        set verified to the checked build of main in project expecting success true
+
+    set main to root + "/grouping_caller.dl"
+    set delegated to (definitions + "to get delegated {value}:\n    @intrinsic(\"return\", computed value)\n")
+    set callsCases to [integerCall, (integerCall + realCall), (realCall + integerCall), realCall]
+    set successCases to [true, false, false, true]
+    loop caseIndex from 0 to 4:
+        set calls to (the item at caseIndex in callsCases)
+        set success to (the item at caseIndex in successCases)
+        write test file main containing (delegated + (calls with "computed" replaced by "delegated"))
+        set verified to the checked build of main in project expecting success success
+
+    # Both integer groupings return integers but compute different values.
+    # Native IR must depend on the grouping as well as the return/effect types.
+    set main to root + "/grouping_native_result.dl"
+    set arithmetic to the test file contents at (fixtures + "/grouping_state_4.dl")
+    set output to the test file contents at (fixtures + "/grouping_state_5.dl")
+    write test file main containing ((arithmetic + realCall) + output)
+    check cached build (the cached build of main in project expecting success true) printed "10\n"
+    write test file main containing (arithmetic + output)
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "20\n"
+    write test file main containing ((arithmetic + realCall) + output)
+    check cached build (the cached build of main in project expecting success true) printed "10\n"
+    write test file main containing ((arithmetic + output) + "@intrinsic(\"discard\", missing)\n")
+    set verified to the checked build of main in project expecting success false
+    write test file main containing (arithmetic + output)
+    set repaired to the checked build of main in project expecting success true
+    check cached build repaired printed "20\n"
+    check scope eviction in project using arithmetic and output
+
+to [check fixed grouping edit] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set source to (the string form of "to get identity {value}:\n    @intrinsic(\"return\", value)\nto get grouped {value}:\n    @intrinsic(\"return\", identity identity value)\nto get answer {value}:\n    @intrinsic(\"return\", grouped @intrinsic(\"add\", value, 1))\n@intrinsic(\"discard\", grouped 4.0)\n@intrinsic(\"variadic call\", \"libc\", \"printf\", @intrinsic(\"type\", \"nothing\"), 1, \"%d\\n\", answer @intrinsic(\"command line argument count\"))\n")
+    for each level in [0, 1]:
+        set project's flags to "-O0"
+        if level = 1: set project's flags to "-O0 -O2"
+        set main to (root + "/" + ((the string form of "fixed_grouping_edit_optimized.dl") if (level = 1), else (the string form of "fixed_grouping_edit.dl")))
+        write test file main containing source
+        check cached build (the cached build of main in project expecting success true) printed "1\n"
+        write test file main containing (source with "\"add\", value, 1" replaced by "\"add\", value, 2")
+        set edit to the checked build of main in project expecting success true
+        check cached build edit printed "2\n"
+        check tool result (the build flag "root_execution_reused" for edit) reporting (edit's statistics)
+        check tool result ((the build counter "function_body_inference_passes" for edit) = 1) reporting "fixed prefix chain reinferred the unchanged callee"
+
+to [check failed grouping candidate] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/grouping_failed_candidate.dl"
+    set definitions to the test file contents at (fixtures + "/failed_grouping_candidate.dl")
+    set output to the test file contents at (fixtures + "/failed_grouping_candidate_2.dl")
+    write test file main containing ((definitions + "@intrinsic(\"discard\", generic 1)\n") + output)
+    check cached build (the cached build of main in project expecting success true) printed "0\n"
+    write test file main containing ((definitions + "@intrinsic(\"discard\", generic 1.0)\n") + output)
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "1\n"
+
+to [check grouped pure values] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/grouped_pure_values.dl"
+    set source to the test file contents at (fixtures + "/grouped_pure_values.dl")
+    set changed to (source with "\"%d\\n\", generic 1.0" replaced by "\"%d\\n\", generic 2.0")
+    set uncommitted to (source with "@intrinsic(\"discard\", generic 1)\n" replaced by "")
+    set reordered to (source with "@intrinsic(\"discard\", generic 1)\n" replaced by "")
+    set reordered to (reordered with "@intrinsic(\"discard\", chosen 1.0)" replaced by "@intrinsic(\"discard\", generic 1)\n@intrinsic(\"discard\", chosen 1.0)")
+    for each level in [0, 1]:
+        set project's flags to "-O0"
+        if level = 1: set project's flags to "-O0 -O2"
+        set editedCases to [source, changed, uncommitted, reordered]
+        set expectedCases to ["0\n", "0\n", "1\n", "0\n"]
+        loop caseIndex from 0 to 4:
+            set edited to (the item at caseIndex in editedCases)
+            set expected to the string form of (the item at caseIndex in expectedCases)
+            write test file main containing edited
+            set result to the checked build of main in project expecting success true
+            check cached build result printed expected
+
+to [check recursive publication] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/recursive_publication.dl"
+    set source to the test file contents at (fixtures + "/recursive_publication.dl")
+    for each edited in [source, (source with "\"subtract\", value, 1" replaced by "\"subtract\", value, 2")]:
+        write test file main containing edited
+        set verified to the checked build of main in project expecting success true
+
+to [check completed negative observation] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/completed_negative_observation.dl"
+    set source to the test file contents at (fixtures + "/completed_negative_observation.dl")
+    for each edited in [source, (source + "@intrinsic(\"discard\", chosen 2.0)\n"), (source with "@intrinsic(\"discard\", generic 1)\n" replaced by "")]:
+        write test file main containing edited
+        set verified to the checked build of main in project expecting success true
+
+to [check available facts] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/available_facts.dl"
+    set source to the test file contents at (fixtures + "/available_facts.dl")
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+    write test file main containing (source + "exposed function external entry {integer:value}:\n    execute:\n        @intrinsic(\"discard\", selected @intrinsic(\"construct\", box, value))\n")
+    set verified to the checked build of main in project expecting success true
+
+to [check completed callee materialization] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/completed_callee_materialization.dl"
+    set source to the test file contents at (fixtures + "/completed_callee_materialization.dl")
+    write test file main containing source
+    set initial to the checked build of main in project expecting success true
+    write test file main containing (source + "@intrinsic(\"discard\", nested @intrinsic(\"command line argument count\"))\n")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting "materializing a completed callee repeated its first-execution grouping checks"
+
+to [check exposed grouping] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/exposed_grouping.dl"
+    write test file main containing (the test file contents at (fixtures + "/exposed_grouping.dl"))
+    set initial to the checked build of main in project expecting success true
+    set summaries to all cached summaries for initial
+    set found to false
+    loop index from 0 to (summaries' length):
+        set summary to the JSON value at index index in summaries
+        set grouping to the JSON member named "grouping" in summary
+        set transitions to the JSON member named "groupings" in grouping
+        loop i from 0 to (transitions' length):
+            set member to the item at i in (transitions' members)
+            set state to the JSON value at index 1 in (member's value)
+            if state is not JSON null:
+                set found to true
+                check tool result (the JSON boolean at index 2 in state) reporting "Completed exposed grouping was stored as unchecked"
+    free summaries
+    check tool result found reporting "No completed grouping"
+
+to [check conversion grouping] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/conversion_grouping.dl"
+    write test file main containing (the test file contents at (fixtures + "/conversion_grouping.dl"))
+    set initial to the checked build of main in project expecting success true
+    write test file main containing ((the test file contents at main) + "take box 1\n")
+    set selected to the checked build of main in project expecting success true
+    check tool result ((selected's diagnostics) is not empty) reporting "selected conversion must check and report ambiguous operand grouping"
+    write test file main containing ((the test file contents at main) with "take box 1\n" replaced by "")
+    set removed to the checked build of main in project expecting success true
+    check tool result (not ((removed's diagnostics) is not empty)) reporting "removing the selected conversion must remove its ambiguity warning"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check grouping state in project with fixtures
+check fixed grouping edit in project with fixtures
+check failed grouping candidate in project with fixtures
+check grouped pure values in project with fixtures
+check recursive publication in project with fixtures
+check completed negative observation in project with fixtures
+check available facts in project with fixtures
+check completed callee materialization in project with fixtures
+check exposed grouping in project with fixtures
+check conversion grouping in project with fixtures
+remove test tree root

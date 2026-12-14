@@ -1,0 +1,117 @@
+import ./file_digest.dl
+import ./sdk_zip.dl
+import ./json_output.dl
+import lib/path.dl
+
+set sdkScratch to the string form of ""
+
+local function [remember SDK scratch] {string:path}:
+    globals: sdkScratch
+    execute:
+        set sdkScratch to path
+
+exposed function [remove unfinished SDK export]:
+    globals: sdkScratch
+    execute:
+        if sdkScratch is not empty:
+            remove the filesystem tree at sdkScratch and set cleanup to it
+            if cleanup failed: write (formatted "Could not remove {sdkScratch}: {cleanup's error message}\n") to standard error
+
+to [collect SDK files from] {string:root} [in] {string:prefix} [into] {a pointer to a list:names}:
+    open the directory at (root + "/" + prefix) and set listing to it
+    check tool result (listing succeeded) reporting (listing's error message)
+    loop while true:
+        read the next directory entry from listing and set entry to it
+        check tool result (entry lookup succeeded) reporting (entry's error message)
+        if entry was absent: return nothing
+        set name to prefix + "/" + entry's name
+        if entry is a directory:
+            if entry's name != "tests": collect SDK files from root in name into names
+        else:
+            set suffix to the suffix of entry's name using the POSIX path style
+            check tool result (suffix succeeded) reporting (suffix's error message)
+            if (suffix's value = ".dl") or (suffix's value = ".js") or (suffix's value = ".mjs") or (suffix's value = ".wasm") or (suffix's value = ".svg"):
+                set included to entry is a regular file
+                if entry is a symbolic link:
+                    set command to a process command for "cmake"
+                    add ("-DLINK=" + root + "/" + name) as an argument to command
+                    add "-P" as an argument to command
+                    add (root + "/scripts/sdk_file.cmake") as an argument to command
+                    run command and set result to it
+                    require successful command result
+                    set target to the file system entry at result's standard output
+                    check tool result (target lookup succeeded) reporting (target's error message)
+                    set included to target is a regular file
+                if included: append name to names
+
+to get [the web SDK exported from] {string:project} [to] {string:output} [for] {string:revision}:
+    set names to "scripts/compile_project.mjs scripts/run_program.mjs scripts/test_web_browser.sh scripts/browser_test_server.dl scripts/install_release.sh src/web/ide/public/compiler/jemalloc-LICENSE.txt web/wgsl-translator.js web/graphics-backend.js LICENSE.md shared/call-colors.json metadata/release-manifest.txt tests/web/allocation_probe.mjs tests/web/json_memory.mjs tests/web/browser_test_driver.mjs tests/web/float_shader_reference.mjs package.json sdk.json" split at " "
+    set directories to "lib packages src/web/compiler src/web/ide/public/compiler resources/branding" split at " "
+    loop index from 0 to (the length of directories):
+        collect SDK files from project in (the item at index in directories) into names
+    free directories
+    sort names stably in bytewise order
+    set required to "dynlex_web.js dynlex_web.wasm dynlex_wgsl_translator.wasm runtimeImports.js" split at " "
+    loop index from 0 to (the length of required):
+        set file to project + "/src/web/ide/public/compiler/" + (the item at index in required)
+        check tool result (file is a regular file) reporting (formatted "Build the browser compiler first: {file}")
+    free required
+    create a temporary directory and set temporary to it
+    check tool result (temporary succeeded) reporting (temporary's error message)
+    set stage to temporary's directory path
+    remember SDK scratch stage
+    check tool result (@intrinsic("call", "libc", "atexit", an integer, the function named "remove unfinished SDK export") = 0) reporting "Could not register SDK export cleanup"
+    set pairs to an empty list of string
+    set pretty to an empty list of string
+    set manifestIndex to 0
+    loop index from 0 to (the length of names):
+        set name to the item at index in names
+        if name = "sdk.json":
+            set manifestIndex to index
+        else:
+            set source to project + "/" + name
+            if name = "package.json":
+                set source to stage + "/package.json"
+                write SDK bytes (the string form of "{\"type\":\"module\",\"private\":true}\n") to source
+            compress SDK source source to (formatted "{stage}/{index}.gz") under stage using project
+            set digest to the SDK bytes in (stage + "/digest")
+            set key to the ASCII JSON string for name
+            append (key + ":\"" + digest + "\"") to pairs
+            append ("    " + key + ": \"" + digest + "\"") to pretty
+    set table to "{" + (pairs joined with ",") + "}"
+    free pairs
+    set identity to stage + "/identity"
+    write SDK bytes table to identity
+    set hash to the SHA256 digest of file identity
+    set quoted to the ASCII JSON string for revision
+    set summary to "{\"package\":\"dynlex-web\",\"sourceRevision\":" + quoted + ",\"contentHash\":\"" + hash + "\"}"
+    set manifest to "{\n  \"schema\": 1,\n  \"package\": \"dynlex-web\",\n  \"sourceRevision\": " + quoted + ",\n  \"contentHash\": \"" + hash + "\",\n  \"files\": {\n" + (pretty joined with ",\n") + "\n  }\n}\n"
+    free pretty
+    set source to stage + "/sdk.json"
+    write SDK bytes manifest to source
+    compress SDK source source to (formatted "{stage}/{manifestIndex}.gz") under stage using project
+    set style to the native path style
+    set parent to the parent path of output using style's value
+    check tool result (parent succeeded) reporting (parent's error message)
+    create a directory tree at parent's value and set creation to it
+    check tool result (creation succeeded) reporting (creation's error message)
+    set archive to stage + "/sdk.zip"
+    write SDK ZIP with names under stage to archive
+    free names
+    create a staging file beside output and set staging to it
+    check tool result (staging succeeded) reporting (staging's error message)
+    write (the SDK bytes in archive) to staging and set staged to it
+    check tool result (staged succeeded) reporting (staged's error message)
+    if not the build target is Windows:
+        set existing to the file system entry at output
+        check tool result (existing lookup succeeded) reporting (existing's error message)
+        set original to existing
+        if existing was absent: set original to the file system entry at archive
+        check tool result (original lookup succeeded) reporting (original's error message)
+        check tool result (@intrinsic("call", "libc", "chmod", an integer, the data of staged's path, (original's mode as an integer) bitwise and 511) = 0) reporting (formatted "Could not set SDK file permissions: {output}")
+    commit staged where overwriting is true and durability is false and set published to it
+    check tool result (published succeeded) reporting (published's error message)
+    remove the filesystem tree at stage and set removed to it
+    check tool result (removed succeeded) reporting (removed's error message)
+    remember SDK scratch (the string form of "")
+    return summary

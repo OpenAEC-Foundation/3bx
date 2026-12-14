@@ -1,4 +1,4 @@
-import { buildRuntimeImports, createRuntimeFilesystem, inspectRuntimeWasmLayout } from './runtimeImports.js';
+import { buildRuntimeImports, createRuntimeFilesystem, inspectRuntimeWasmLayout, runProgramEntry } from './runtimeImports.js';
 import { collectProgramResults } from './program-results.js';
 
 // Every invocation runs in its own disposable worker. Termination interrupts a
@@ -21,7 +21,7 @@ self.onmessage = async ({ data: { id, payload } }) => {
     for (const [name, data] of Object.entries(payload.files)) {
       filesystem.files.set(name, {data, modificationTime: filesystem.lastTimestamp});
       let slash = name.lastIndexOf('/');
-      while (slash >= 0) {
+      while (slash > 0) {
         filesystem.directories.set(name.slice(0, slash), filesystem.lastTimestamp);
         slash = name.lastIndexOf('/', slash - 1);
       }
@@ -30,7 +30,8 @@ self.onmessage = async ({ data: { id, payload } }) => {
     const start = performance.now();
     const { instance } = await WebAssembly.instantiate(payload.wasm, runtime);
     self.postMessage({ id, event: { type: 'program-started' } });
-    instance.exports.main();
+    const status = runProgramEntry(instance.exports.main);
+    if (status !== 0) throw new Error(`Program exited with status ${status}`);
     flush();
     const files=collectProgramResults(filesystem,payload.resultFiles,payload.outputLimit);
     self.postMessage({ id, result: { milliseconds: performance.now() - start, files } });

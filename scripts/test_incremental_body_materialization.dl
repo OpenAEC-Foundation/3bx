@@ -1,0 +1,265 @@
+import ./inference_cache_test.dl
+
+to get [cached body] {string:path} [uses] {a value:operation}:
+    set record to the cache document at path
+    set fields to the JSON member named "expression_fields" in record
+    set column to -1
+    loop index from 0 to (fields' length):
+        if (the JSON text at index index in fields) = "intrinsic": set column to index
+    check tool result (column >= 0) reporting "Missing intrinsic column"
+    set expressions to the JSON member named "expressions" in record
+    set found to false
+    loop index from 0 to (expressions' length):
+        set expression to the JSON value at index index in expressions
+        set name to the JSON value at index column in expression
+        if name's text = (the string form of operation): set found to true
+    free record
+    return found
+
+to [check body materialization] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/body_materialization.dl"
+    set source to the test file contents at (fixtures + "/body_materialization.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "0\n"
+    check tool result ((the build counter "source_function_body_clones" for cold) > 0) reporting (cold's statistics)
+    for each value in [2, 3]:
+        write test file main containing (source with "\"discard\", 1" replaced by (formatted "\"discard\", {value}"))
+        set edited to the checked build of main in project expecting success true
+        check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting (edited's statistics)
+        check tool result ((the build counter "source_function_body_clones" for edited) = 0) reporting "cached facts/IR cloned the unchanged source body"
+    write test file main containing (source with "\"%d\\n\"" replaced by "\"value=%d\\n\"")
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "value=0\n"
+    check tool result ((the build counter "function_body_inference_passes" for changed) = 1) reporting (changed's statistics)
+    check tool result ((the build counter "source_function_body_clones" for changed) = 1) reporting (changed's statistics)
+
+    # A new argument needs the saved typed body, not a fresh source template.
+    set main to root + "/body_materialization_pure.dl"
+    set source to the test file contents at (fixtures + "/body_materialization_2.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "2\n"
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    set observed to the checked build of main in project expecting success true
+    check tool result ((the build counter "source_function_body_clones" for observed) = 0) reporting (observed's statistics)
+    check tool result ((the build counter "function_body_inference_passes" for observed) = 0) reporting (observed's statistics)
+    check tool result ((the build counter "inference_bodies_loaded" for observed) = 0) reporting (observed's statistics)
+    for each value in [2, 3]:
+        write test file main containing (source with "next 1)" replaced by (formatted "next {value})"))
+        set edited to the checked build of main in project expecting success true
+        check cached build edited printed (formatted "{(value + 1)}\n")
+        check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting (edited's statistics)
+        check tool result ((the build counter "inference_bodies_loaded" for edited) > 0) reporting (edited's statistics)
+        check tool result ((the build counter "source_function_body_clones" for edited) = 0) reporting (edited's statistics)
+
+
+to [check generated body products] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/generated_body_products.dl"
+    set source to (the string form of "class sample:\n    members:\n        value\nto idle: @intrinsic(\"discard\", 0)\n@intrinsic(\"discard\", 0)\n")
+    write test file main containing source
+    set unused to the checked build of main in project expecting success true
+    check tool result ((the build counter "generated_body_units_materialized" for unused) = 0) reporting (unused's statistics)
+    check tool result ((the build counter "generated_body_units_deferred" for unused) = 1) reporting (unused's statistics)
+    check tool result ((the build counter "inference_source_scopes_indexed" for unused) <= 2) reporting (unused's statistics)
+    write test file main containing (source with "to idle: @intrinsic(\"discard\", 0)" replaced by "to idle: @intrinsic(\"discard\", 1)")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "generated_body_units_materialized" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "generated_body_units_deferred" for edited) = 1) reporting (edited's statistics)
+    check tool result ((the build counter "inference_source_scopes_indexed" for edited) <= 2) reporting (edited's statistics)
+
+    set call to the test file contents at (fixtures + "/generated_body_products.dl")
+    write test file main containing (source + call)
+    set used to the checked build of main in project expecting success true
+    check cached build used printed "7\n"
+    check tool result ((the build counter "generated_body_units_materialized" for used) = 1) reporting (used's statistics)
+    check tool result ((the build counter "generated_body_units_deferred" for used) = 0) reporting (used's statistics)
+    write test file main containing ((source + call) with "sample, 7" replaced by "sample, 8")
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "8\n"
+
+to [check nested body reactivation] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set nameCases to ["ordinary", "constant_parameter"]
+    set innerCases to ["@intrinsic(\"return\", @intrinsic(\"add\", value, 1))", "@intrinsic(\"return\", @intrinsic(\"cast\", value, @intrinsic(\"type\", \"int\", size)))"]
+    set invocationCases to ["inner value", "inner 8 value"]
+    loop caseIndex from 0 to 2:
+        set name to the string form of (the item at caseIndex in nameCases)
+        set inner to the string form of (the item at caseIndex in innerCases)
+        set invocation to the string form of (the item at caseIndex in invocationCases)
+        set main to (root + "/" + (("nested_body_reactivation_" + name) + ".dl"))
+        set parameters to ((the string form of "{@intrinsic(\"fix\", @intrinsic(\"type\", \"int\")):size} {value}") if (name = "constant_parameter"), else (the string form of "{value}"))
+        set source to ("to get inner " + (the string form of parameters) + ":\n    " + (the string form of inner) + "\nto get outer {value}:\n    @intrinsic(\"return\", " + (the string form of invocation) + ")\n")
+        set call to (the string form of "@intrinsic(\"discard\", outer @intrinsic(\"command line argument count\"))\n")
+        set inactive to (source + "@intrinsic(\"discard\", 0)\n")
+        write test file main containing (source + call)
+        set initial to the cached build of main in project expecting success true
+        set bodies to the inference body files for initial
+        loop attempt from 0 to 2:
+            write test file main containing inactive
+            set removed to the checked build of main in project expecting success true
+            write test file main containing (source + call)
+            set restored to the checked build of main in project expecting success true
+            check tool result ((the build counter "function_body_inference_passes" for restored) = 0) reporting (restored's statistics)
+            check tool result ((the build counter "source_function_body_clones" for restored) = 0) reporting (restored's statistics)
+            check tool result ((the build counter "inference_bodies_loaded" for restored) >= 2) reporting (restored's statistics)
+
+        # Only the nested callee's executable product disappears. Its
+        # enclosing body and both sets of type facts remain reusable.
+        write test file main containing inactive
+        set initial to the cached build of main in project expecting success true
+        set operation to "add" if (name = "ordinary"), else "cast"
+        set deleted to 0
+        for each path in bodies:
+            if cached body path uses operation:
+                remove test file path
+                increment deleted
+        free bodies
+        check tool result (deleted = 1) reporting "Expected one nested callee body"
+        write test file main containing (source + call)
+        set restored to the checked build of main in project expecting success true
+        check tool result ((the build counter "function_body_inference_passes" for restored) = 1) reporting (restored's statistics)
+        check tool result ((the build counter "inference_bodies_loaded" for restored) = 1) reporting (restored's statistics)
+
+to [check known pure runtime result] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set source to (the string form of "to get next {value}:\n    @intrinsic(\"return\", @intrinsic(\"add\", value, 1))\n")
+    set nameCases to ["stored", "effect"]
+    set argumentCases to ["item", "with effect item"]
+    set expectedCases to ["2\n", "effect\n2\n"]
+    loop caseIndex from 0 to 2:
+        set name to the string form of (the item at caseIndex in nameCases)
+        set argument to the string form of (the item at caseIndex in argumentCases)
+        set expected to the string form of (the item at caseIndex in expectedCases)
+        set main to (root + "/" + (("known_pure_runtime_result_" + name) + ".dl"))
+        set effect to ((the string form of "to get with effect {value}:\n    @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", @intrinsic(\"type\", \"int\"), \"effect\"))\n    @intrinsic(\"return\", value)\n") if (name = "effect"), else (the string form of ""))
+        set text to ((source + effect) + (("@intrinsic(\"store\", item, 1)\n@intrinsic(\"variadic call\", \"libc\", \"printf\", @intrinsic(\"type\", \"nothing\"), 1, \"%d\\n\", next " + argument) + ")\n@intrinsic(\"discard\", 0)\n"))
+        write test file main containing text
+        set first to the cached build of main in project expecting success true
+        check cached build first printed expected
+        write test file main containing (text with "\"discard\", 0" replaced by "\"discard\", 1")
+        set edited to the checked build of main in project expecting success true
+        check cached build edited printed expected
+        check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting (edited's statistics)
+        check tool result ((the build counter "source_function_body_clones" for edited) = 0) reporting (edited's statistics)
+
+to [check nested diagnostic body eviction] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/nested_diagnostic_body_eviction.dl"
+    set source to the test file contents at (fixtures + "/nested_diagnostic_body_eviction.dl")
+    set call to (the string form of "@intrinsic(\"discard\", outer @intrinsic(\"command line argument count\"))\n")
+    write test file main containing (source + call)
+    set first to the cached build of main in project expecting success true
+    check tool result ((the occurrence count of "Warning:" in output (first's diagnostics)) = 1) reporting "Nested diagnostic body eviction failed"
+    set section to the cached declaration starting with "the tested form of value:" for first
+    set variants to the cached variants for section in first
+    set bodyPath to the string form of ""
+    set prefix to the cache records of kind "inference-body" for build first
+    loop index from 0 to (variants' length):
+        set member to the item at index in (variants' members)
+        set body to the JSON member named "body" in (member's value)
+        if body is not JSON null:
+            set path to the record at prefix referenced by body
+            check tool result ((bodyPath is empty) or (path = bodyPath)) reporting "Expected one diagnostic body"
+            set bodyPath to path
+    free variants
+    check tool result (bodyPath is not empty) reporting "Missing diagnostic body"
+
+    write test file main containing (source + "@intrinsic(\"discard\", 0)\n")
+    check tool result (not (((the cached build of main in project expecting success true)'s diagnostics) is not empty)) reporting "Nested diagnostic body eviction failed"
+    remove test file bodyPath
+    write test file main containing (source + call)
+    set restored to the checked build of main in project expecting success true
+    check tool result ((the occurrence count of "Warning:" in output (restored's diagnostics)) = 1) reporting "runtime body preparation republished a retained diagnostic"
+
+to [check mutable runtime condition] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/mutable_runtime_condition.dl"
+    set source to the test file contents at (fixtures + "/mutable_runtime_condition.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "2\n"
+    write test file main containing (source with "below index 2" replaced by "below index 3")
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "3\n"
+
+    # A type-valued call consumes the argument type even when its value changes.
+    set main to root + "/meta_runtime_call.dl"
+    set source to the test file contents at (fixtures + "/mutable_runtime_condition_2.dl")
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 0" replaced by "\"discard\", 1")
+    set verified to the checked build of main in project expecting success true
+
+to [check managed runtime effects] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/managed_runtime_effects")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set plain to (the string form of "class:\n    patterns:\n        resource\n    members:\n        value\n")
+    set lifecycle to the test file contents at (fixtures + "/managed_runtime_effects.dl")
+    set function to the test file contents at (fixtures + "/managed_runtime_effects_2.dl")
+    set source to (function + "@intrinsic(\"discard\", produce value)\n")
+    set declarationCases to [plain, (plain + lifecycle), (plain + (lifecycle with "released" replaced by "updated")), plain]
+    set expectedCases to ["", "released\n", "updated\n", ""]
+    loop caseIndex from 0 to 4:
+        set declaration to (the item at caseIndex in declarationCases)
+        set expected to the string form of (the item at caseIndex in expectedCases)
+        write test file main containing (declaration + source)
+        set result to the checked build of main in project expecting success true
+        check cached build result printed expected
+
+    # Constructor temporaries also release their owned values before returning.
+    set temporary to (function with "@intrinsic(\"store\", local, @intrinsic(\"construct\", resource, 1))" replaced by "@intrinsic(\"discard\", @intrinsic(\"construct\", resource, 1))")
+    write test file main containing (((plain + lifecycle) + temporary) + "@intrinsic(\"discard\", produce value)\n")
+    set result to the checked build of main in project expecting success true
+    check cached build result printed "released\n"
+
+    # The same operations on plain data stay pure. Managed storage contributes
+    # implicit user-code calls even when the explicit body only copies values.
+    set managedCases to [false, true]
+    set effectDeclarations to [plain, (plain + lifecycle)]
+    loop caseIndex from 0 to 2:
+        set managed to (the item at caseIndex in managedCases)
+        set declaration to (the item at caseIndex in effectDeclarations)
+        for each body in ["@intrinsic(\"store\", local, value)\n    @intrinsic(\"return\", 1)", "@intrinsic(\"return\", value)", "@intrinsic(\"discard\", [value])\n    @intrinsic(\"return\", 1)"]:
+            write test file main containing (((declaration + "to get act {value}:\n    ") + body) + "\n@intrinsic(\"store\", stored, @intrinsic(\"construct\", resource, 1))\n@intrinsic(\"discard\", act stored)\n")
+            set result to the checked build of main in project expecting success true
+            set owner to the cached declaration starting with "act {value}:" for result
+            set variants to the cached variants for owner in result
+            check tool result (variants' length > 0) reporting "Missing managed storage variants"
+            loop index from 0 to (variants' length):
+                set document to the encoded summary of variant index among variants in result
+                set summary to the JSON member named "summary" in document
+                check tool result ((the JSON number named "purity" in summary) = (1 if managed, else 0)) reporting "Implicit lifecycle calls were absent from the function effect product"
+                free document
+            free variants
+
+to [check folded before restored runtime call] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/folded_before_restored_runtime.dl"
+    set source to the test file contents at (fixtures + "/folded_before_restored_runtime_call.dl")
+    for each level in [0, 1]:
+        set project's flags to "-O0"
+        if level = 1: set project's flags to "-O0 -O2"
+        write test file main containing (source + "broken\n")
+        set failed to the checked build of main in project expecting success false
+        write test file main containing source
+        set repaired to the checked build of main in project expecting success true
+        check cached build repaired printed "42\n42\n"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check body materialization in project with fixtures
+check generated body products in project with fixtures
+check nested body reactivation in project with fixtures
+check known pure runtime result in project with fixtures
+check nested diagnostic body eviction in project with fixtures
+check mutable runtime condition in project with fixtures
+check managed runtime effects in project with fixtures
+check folded before restored runtime call in project with fixtures
+remove test tree root

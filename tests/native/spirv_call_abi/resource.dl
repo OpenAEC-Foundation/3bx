@@ -1,0 +1,10 @@
+an integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        a resource
+    members:
+        value as an integer
+    retain:
+        @intrinsic("discard", @intrinsic("lifecycle value"))
+    release:
+        @intrinsic("call", "libc", "abort", @intrinsic("type", "nothing"))

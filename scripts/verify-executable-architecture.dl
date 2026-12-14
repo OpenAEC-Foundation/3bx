@@ -1,0 +1,42 @@
+import ./executable_headers.dl
+
+to get [the target architecture of] {executable image:image}:
+    set bytes to image's bytes
+    if bytes' length >= 20 and ((the character at 0 in bytes) = 127) and (bytes has "ELF" at offset 1):
+        set order to the character at 5 in bytes
+        set a to the unsigned byte value of the character at 18 in bytes
+        set b to the unsigned byte value of the character at 19 in bytes
+        set machine to 0
+        if order = 1:
+            set machine to a + (256 * b)
+        else if order = 2:
+            set machine to (256 * a) + b
+        else:
+            reject image image because "ELF executable has an invalid byte order"
+        if machine = 62:
+            return the string form of "x64"
+        if machine != 183:
+            reject image image because (formatted "unsupported ELF machine type: {machine}")
+        return the string form of "arm64"
+    if (bytes' length < 64) or (not (bytes starts with "MZ")):
+        reject image image because "file is not a supported ELF or PE executable"
+    set offset to the PE header offset in image
+    set machine to the little endian field of 2 bytes at (offset + 4) in image
+    if machine = 34404:
+        return the string form of "x64"
+    if machine != 43620:
+        reject image image because (formatted "unsupported PE machine type: {machine}")
+    return the string form of "arm64"
+
+set args to the command line arguments
+if args' length != 2:
+    write "Usage: verify-executable-architecture.dl <executable> <x64|arm64>\n" to standard error
+    exit the program with status 2
+set path to the argument at 0 in args
+set expected to the argument at 1 in args
+if (expected != "x64") and (expected != "arm64"):
+    write "Expected architecture x64 or arm64.\n" to standard error
+    exit the program with status 2
+set actual to the target architecture of (the executable image at path)
+check tool result (actual = expected) reporting (formatted "{path} is {actual}, expected {expected}.")
+print line (formatted "Verified {path} as {actual}.")

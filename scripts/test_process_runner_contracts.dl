@@ -1,0 +1,95 @@
+import ./process_watchdog.dl
+import ../tests/support/process_peer_io.dl
+
+to get [the runner test result for] {process command:command} [in] {string:root} [using] {fixture metadata:files}:
+    return the watched result for command in root with files within 5000 milliseconds isolating true streaming false
+
+to [check invalid metadata in] {string:root} [with] {string:executable} [named] {C string:name} [containing] {string:data} [reporting] {C string:detail}:
+    set path to root + "/" + name
+    write test file path containing data
+    set command to the test command for executable in root with "--marker"
+    set result to the runner test result for command in root using (the fixture metadata in root)
+    check tool result ((result's status = 125) and (result's output contains detail)) reporting (formatted "Expected {detail}, got {result's status} {result's output}")
+    check tool result (not ((root + "/started") is a regular file)) reporting "Invalid metadata started a child"
+    delete the filesystem entry at path and set deletion to it
+    check tool result (deletion succeeded) reporting (deletion's error message)
+
+set args to the command line arguments
+set location to the running executable path
+check tool result (location succeeded) reporting (location's error message)
+set executable to location's value
+if args' length > 0:
+    set mode to the argument at 0 in args
+    if mode = "--marker": write test file (the string form of "started") containing ""
+    if mode = "--metadata":
+        require condition (args' length = 4) reporting "Wrong argument count"
+        require condition ((the argument at 1 in args) = "one two") reporting "First argument"
+        require condition ((the argument at 2 in args) is empty) reporting "Second argument"
+        require condition ((the argument at 3 in args) = "é") reporting "Third argument"
+        require condition ((the test file contents at (the string form of "sentinel")) = "working") reporting "Wrong directory"
+        set value to the environment variable named "RUNNER_VALUE"
+        require condition (value's value = "some value") reporting "Environment"
+        read a chunk from the standard input and set chunk to it
+        require condition (chunk's contents = (the fixture bytes from hex "00ffff0a")) reporting "Binary input"
+    if mode = "--temporary":
+        set sandbox to the test directory
+        write test file (sandbox + "/artifact") containing "test"
+        write test file (the string form of "record") containing sandbox
+        exit the program with status (the decimal integer in (the argument at 1 in args))
+    if mode = "--child": print line (the size of the fixture input)
+    if mode = "--driver":
+        set child to the runner test result for (the test command for executable in "." with "--child") in (the string form of ".") using empty fixture metadata
+        require condition ((child's status = 0) and ((child's output trimmed) = "0")) reporting "Default child stdin was not EOF"
+    if mode = "--emit":
+        write fixture bytes (the string form of "out\n") to descriptor 1
+        write fixture bytes (the string form of "error\n") to descriptor 2
+        if args' length > 1: sleep for 60000 milliseconds
+    exit the program with status 0
+
+set root to the test directory
+make test directory (root + "/working")
+write test file (root + "/working/sentinel") containing "working"
+make test directory (root + "/fixtures")
+set fixture to root + "/fixtures"
+write test file (fixture + "/arguments.txt") containing "one two\n\né\r\n"
+write test file (fixture + "/standard_input.bytes") containing "00 ff*2 0a"
+write test file (fixture + "/working_directory.txt") containing "working\r\n"
+write test file (fixture + "/environment.txt") containing "RUNNER_VALUE=some value\n"
+set metadata to the runner test result for (the test command for executable in root with "--metadata") in root using (the fixture metadata in fixture)
+check tool result (metadata's status = 0) reporting (metadata's output)
+check invalid metadata in root with executable named "arguments.txt" containing ("bad" + (the byte string for 0)) reporting "NUL byte"
+check invalid metadata in root with executable named "arguments.txt" containing (the byte string for 255) reporting "Invalid UTF-8"
+check invalid metadata in root with executable named "standard_input.bytes" containing "00*0" reporting "Invalid standard-input byte count"
+check invalid metadata in root with executable named "standard_input.bytes" containing "gg" reporting "Invalid standard-input byte token"
+check invalid metadata in root with executable named "working_directory.txt" containing "missing" reporting "does not exist"
+check invalid metadata in root with executable named "environment.txt" containing "VALUE=1\nVALUE=2" reporting "Duplicate environment"
+write test file (root + "/standard_input.txt") containing ""
+check invalid metadata in root with executable named "standard_input.bytes" containing "00" reporting "Only one"
+for each expected in [0, 7]:
+    set result to the runner test result for (the test command for executable in root with "--temporary" and (the string form of expected)) in root using empty fixture metadata
+    check tool result ((result's status = expected) and (result's output is empty)) reporting (result's output)
+    set record to the file system entry at (the test file contents at (root + "/record"))
+    check tool result (record was absent) reporting "Isolated child temporary directory remains"
+for each timeout in [false, true]:
+    set command to the test command for executable in root with "--emit"
+    if timeout: add "timeout" as an argument to command
+    set result to the watched result for command in root with empty fixture metadata within (500 if timeout, else 5000) milliseconds isolating false streaming false
+    check tool result ((result's status = (124 if timeout, else 0)) and (result's output = "out\nerror\n")) reporting (result's output)
+set driver to the test command for executable in root with "--driver"
+launch driver and set processHandle to it
+wait up to 5000 milliseconds for processHandle and set status to it
+check tool result ((status reports completion) and (status's exit code = 0)) reporting "Driver did not finish with input open"
+clean up processHandle and set cleanup to it
+check tool result (cleanup succeeded) reporting (cleanup's error message)
+if not the build target is Windows:
+    set shell to the environment variable named "DYNLEX_TEST_BASH"
+    set query to the string form of "ulimit -Ss; ulimit -Hs"
+    set before to the test result from (the test command for shell's value in root with "-c" and query)
+    set limited to the command for (shell's value) with stack limit 1024
+    add "-c" as an argument to limited
+    add query as an argument to limited
+    set result to the runner test result for limited in root using empty fixture metadata
+    check tool result ((result's status = 0) and (result's output = "1024\n1024\n")) reporting (result's output)
+    set after to the test result from (the test command for shell's value in root with "-c" and query)
+    check after printed (before's standard output)
+remove test tree root

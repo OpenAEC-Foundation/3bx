@@ -1,0 +1,89 @@
+import ./tool_clock.dl
+import ./tool_test.dl
+import lib/json_rpc_connection.dl
+import lib/json_edit.dl
+
+class:
+    patterns: [a|] DAP client
+    members:
+        wire as a pointer to a JSON-RPC connection
+        sequence as an integer
+        pending as a string
+
+to get [the DAP client for] {process command:command}:
+    set opened to the result of opening a JSON-RPC connection using command
+    check tool result (opened succeeded) reporting (opened's error message)
+    return @intrinsic("construct", a DAP client, opened's connection, 0, the string form of "")
+
+to get [the next DAP message for] {a pointer to a DAP client:client} [before] {a 64 bit integer:deadline}:
+    set remaining to (deadline - (the monotonic milliseconds)) as an integer
+    check tool result (remaining > 0) reporting "Timed out waiting for debug adapter"
+    set received to the next JSON-RPC message from (client's wire) waiting up to remaining milliseconds
+    check tool result (received succeeded) reporting (received's error message + "\n" + client's wire's standard error)
+    set message to received's message
+    if message has JSON member named "event":
+        set event to the JSON text named "event" in message
+        check tool result (event != "terminated") reporting (the compact JSON form of message)
+    return message
+
+# The request takes ownership of its arguments. A breakpoint may arrive
+# before the response to configurationDone or restart.
+to get [the DAP reply to] {C string:operation} [with] {a pointer to a JSON value:params} [expecting] {boolean:success} [using] {a pointer to a DAP client:client}:
+    increment client's sequence
+    set request to a JSON object containing [(JSON number "seq" is (client's sequence)), (JSON text "type" is "request"), (JSON text "command" is operation), (JSON child "arguments" is params)]
+    set sent to the result of sending framed JSON request using (client's wire)
+    free request
+    check tool result (sent succeeded) reporting (sent's error message)
+    set seconds to 60
+    if (the string form of operation) = "launch": set seconds to 120
+    if (the string form of operation) = "disconnect": set seconds to 20
+    set deadline to (the monotonic milliseconds) + (seconds * 1000)
+    loop while true:
+        set message to the next DAP message for client before deadline
+        set kind to the JSON text named "type" in message
+        if kind = "response":
+            check tool result (((the JSON number named "request_seq" in message) = client's sequence) and ((the JSON boolean named "success" in message) = success)) reporting (the compact JSON form of message)
+            return message
+        if (kind = "event") and ((the JSON text named "event" in message) = "stopped"):
+            set client's pending to the compact JSON form of message
+        free message
+
+to get [the DAP reply to] {C string:operation} [with] {a pointer to a JSON value:params} [using] {a pointer to a DAP client:client}:
+    return the DAP reply to operation with params expecting true using client
+
+to [send DAP request] {C string:operation} [with] {a pointer to a JSON value:params} [using] {a pointer to a DAP client:client}:
+    set reply to the DAP reply to operation with params using client
+    free reply
+
+to get [the DAP breakpoints for] {string:source} [at] {integer:line} [on] {string:condition} [using] {a pointer to a DAP client:client}:
+    set point to a JSON object containing [(JSON number "line" is line)]
+    if condition is not empty: set JSON member (JSON text "hitCondition" is condition) in point
+    set file to a JSON object containing [(JSON text "path" is source)]
+    set points to a JSON array containing [point]
+    set params to a JSON object containing [(JSON child "source" is file), (JSON child "breakpoints" is points), (JSON flag "sourceModified" is false)]
+    set reply to the DAP reply to "setBreakpoints" with params using client
+    set result to a copy of JSON node (the JSON member named "breakpoints" in (the JSON member named "body" in reply))
+    free reply
+    return result
+
+to get [the DAP stop for] {a pointer to a DAP client:client} [within] {integer:timeout} [milliseconds]:
+    if client's pending is not empty:
+        parse (client's pending) as JSON and set stop to it
+        set client's pending to the string form of ""
+        return the value of stop
+    set deadline to (the monotonic milliseconds) + timeout
+    loop while true:
+        set message to the next DAP message for client before deadline
+        if (message has JSON member named "event") and ((the JSON text named "event" in message) = "stopped"): return message
+        free message
+
+to [close DAP client] {a pointer to a DAP client:client}:
+    set closed to the result of closing (client's wire)
+    check tool result (closed succeeded) reporting (closed's error message)
+    if closed's standard error is not empty:
+        print line "adapter-stderr:"
+        set lines to closed's standard error trimmed split at "\n"
+        loop index from 0 to (the length of lines):
+            if index >= ((the length of lines) - 20): print line ("  " + (the item at index in lines))
+        free lines
+    free client's wire

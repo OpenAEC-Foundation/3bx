@@ -1,0 +1,7 @@
+integer means: @intrinsic("type", "int")
+function greeting:
+    execute:
+        @intrinsic("return", "first")
+function print greeting:
+    execute:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, greeting))

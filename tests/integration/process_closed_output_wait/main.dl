@@ -1,0 +1,37 @@
+import ../../support/process_child.dl
+import lib/time.dl
+
+# The parent's wait must observe the direct child's exit even when neither
+# output descriptor can signal it.
+if not (the build target is Windows):
+    set arguments to the command line arguments
+    if arguments' length > 0:
+        set mode to the argument at 0 in arguments
+        if mode = "closed":
+            require condition (@intrinsic("call", "libc", "close", an integer, 1) = 0) reporting "close stdout"
+            require condition (@intrinsic("call", "libc", "close", an integer, 2) = 0) reporting "close stderr"
+        else:
+            require condition (mode = "inherited") reporting "Unknown child mode"
+            set pid to @intrinsic("call", "libc", "fork", an integer)
+            require condition (pid >= 0) reporting "Could not fork descendant"
+            if pid = 0:
+                # Keep both output pipes open until the direct child's handle is cleaned up.
+                set octet to 0 as a byte
+                set count to @intrinsic("call", "libc", "read", a word sized integer, 0, the address of octet, 1 as a word sized unsigned integer)
+                require condition (count = 0) reporting "Expected EOF from parent"
+                exit the program with status 0
+        sleep for 100 milliseconds
+        exit the program with status 7
+    for each scenario in ["closed", "inherited"]:
+        set command to the fixture child command for scenario
+        launch command and set child to it
+        require condition (child was launched) reporting "Child failed to start"
+        set start to @intrinsic("call", "libc", "time", a word sized integer, 0 as a pointer)
+        wait up to 5000 milliseconds for child and set finished to it
+        set end to @intrinsic("call", "libc", "time", a word sized integer, 0 as a pointer)
+        require condition (finished reports completion) reporting "Missing child exit"
+        require condition (finished's exit code = (7 as a 64 bit integer)) reporting "Wrong child exit code"
+        require condition ((end - start) < 3) reporting "The parent waited until the deadline after the child exited"
+        clean up child and set cleaned to it
+        require condition (cleaned succeeded) reporting "Could not clean up child"
+print line "ok"

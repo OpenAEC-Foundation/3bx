@@ -1,0 +1,4 @@
+import outer_leaf.dl
+integer means: @intrinsic("type", "int")
+independent
+@intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))

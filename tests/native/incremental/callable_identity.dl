@@ -1,0 +1,14 @@
+integer means: @intrinsic("type", "int")
+pointer means: @intrinsic("add pointer depth", @intrinsic("type", "int", 8))
+section if condition:
+    replacement: @intrinsic("if", condition)
+function [callback A]:
+    execute: @intrinsic("return", 1)
+function [callback B]:
+    execute: @intrinsic("return", 2)
+function [choose] {value}:
+    execute:
+        if @intrinsic("equal", value, 4):
+            @intrinsic("return", @intrinsic("cast", @intrinsic("function", "callback A"), pointer))
+        @intrinsic("return", @intrinsic("cast", @intrinsic("function", "callback B"), pointer))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", @intrinsic("cast", @intrinsic("equal", choose @intrinsic("command line argument count"), @intrinsic("cast", @intrinsic("function", "callback A"), pointer)), integer)))

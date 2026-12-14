@@ -16,11 +16,13 @@
 #include <chrono>
 #include <cstdint>
 #include <stdexcept>
+#include <tuple>
+#include <unordered_set>
 #include <utility>
 
 namespace {
 using Json = IncrementalMatcherCache::Json;
-constexpr std::string_view matcherCacheHeader = "DynLex matcher results v8\n";
+constexpr std::string_view matcherCacheHeader = "DynLex matcher results v9\n";
 
 // A failed lookup can inspect an orphaned trie node left by a definition that
 // was removed during resolution. The next process may build the same active
@@ -118,6 +120,20 @@ void appendDefinition(Fingerprint &key, const PatternDefinition *definition) {
 		key.string(opening->fullText);
 		key.number(static_cast<int>(section->dataFieldOwner->type));
 	}
+}
+
+// Endpoint insertion order can change when declarations move between imports.
+// Source order within each file remains meaningful when unrelated lines shift.
+std::vector<PatternDefinition *> endpointInSourceOrder(const PatternTreeNode &node) {
+	auto definitions = node.matchingDefinitions;
+	std::ranges::sort(definitions, {}, [](const PatternDefinition *definition) {
+		const Range &range = definition->range;
+		return std::tuple{
+			std::string_view(range.line->sourceFile->canonicalPath), range.line->sourceFileLineIndex, range.start(),
+			range.end(), range.subString
+		};
+	});
+	return definitions;
 }
 
 void appendSourcePosition(Fingerprint &key, const Range &range) {
@@ -465,16 +481,18 @@ bool IncrementalMatcherCache::appendMatch(
 	std::string &output, const PatternReference &reference, const PatternMatch &match
 ) const {
 	appendNode(output, match.matchedEndNode);
-	appendLength(output, match.matchingDefinitions.size());
-	for (const PatternDefinition *definition : match.matchingDefinitions) {
-		auto found = std::find(
-			match.matchedEndNode->matchingDefinitions.begin(), match.matchedEndNode->matchingDefinitions.end(), definition
-		);
-		requireCompilerInvariant(
-			found != match.matchedEndNode->matchingDefinitions.end(),
-			"matcher result contains a definition outside its endpoint"
-		);
-		appendLength(output, std::distance(match.matchedEndNode->matchingDefinitions.begin(), found));
+	const auto &endpoint = *match.matchedEndNode;
+	requireCompilerInvariant(!match.matchingDefinitions.empty(), "a completed match has no visible definitions");
+	if (match.matchingDefinitions.size() == endpoint.matchingDefinitions.size()) {
+		appendLength(output, 0); // Every definition at the endpoint participates.
+	} else {
+		const auto ordered = endpointInSourceOrder(endpoint);
+		appendLength(output, match.matchingDefinitions.size());
+		for (const PatternDefinition *definition : match.matchingDefinitions) {
+			auto found = std::ranges::find(ordered, definition);
+			requireCompilerInvariant(found != ordered.end(), "matcher result contains a definition outside its endpoint");
+			appendLength(output, found - ordered.begin());
+		}
 	}
 	appendLength(output, match.lineStartPos);
 	appendLength(output, match.lineEndPos);
@@ -520,8 +538,17 @@ IncrementalMatcherCache::restoreMatch(std::string_view input, size_t &position, 
 	PatternMatch match{};
 	match.matchedEndNode = restoreNode(input, position);
 	std::uint64_t definitionCount = readLength(input, position);
-	for (std::uint64_t index = 0; index < definitionCount; index++)
-		match.matchingDefinitions.push_back(match.matchedEndNode->matchingDefinitions.at(readLength(input, position)));
+	if (definitionCount == 0) {
+		match.matchingDefinitions = match.matchedEndNode->matchingDefinitions;
+	} else {
+		const auto ordered = endpointInSourceOrder(*match.matchedEndNode);
+		std::unordered_set<PatternDefinition *> selected;
+		for (std::uint64_t index = 0; index < definitionCount; index++)
+			selected.insert(ordered.at(readLength(input, position)));
+		for (PatternDefinition *definition : match.matchedEndNode->matchingDefinitions)
+			if (selected.contains(definition))
+				match.matchingDefinitions.push_back(definition);
+	}
 	match.lineStartPos = readLength(input, position);
 	match.lineEndPos = readLength(input, position);
 	std::uint64_t nodeCount = readLength(input, position);

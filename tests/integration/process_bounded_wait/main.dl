@@ -1,13 +1,15 @@
-import lib/process.dl
+import ../../support/process_child.dl
+import lib/time.dl
 
-to get [the|] bounded wait test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "ready") reporting "Unknown child mode"
+    write "ready" to standard error and set writing to it
+    require condition (writing succeeded) reporting "Could not signal readiness"
+    sleep for 200 milliseconds
+    exit the program with status 7
 
-set command to a process command for the bounded wait test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add "import sys,time;sys.stderr.write('ready');sys.stderr.flush();time.sleep(0.2);sys.exit(7)" as an argument to command
-
+set command to the fixture child command for "ready"
 launch command and set child to it
 print line child was launched
 

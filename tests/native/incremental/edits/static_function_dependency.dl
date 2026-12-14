@@ -1,0 +1,7 @@
+integer means: @intrinsic("type", "int")
+function answer:
+    execute: @intrinsic("return", 42)
+to report:
+    @intrinsic("store", callback, @intrinsic("static reference", @intrinsic("function", "answer")))
+    @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", @intrinsic("call pointer", @intrinsic("dereference", callback), integer)))
+report

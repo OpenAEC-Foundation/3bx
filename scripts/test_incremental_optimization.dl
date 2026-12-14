@@ -1,0 +1,142 @@
+import ./cache_entries.dl
+import ./parallel_test.dl
+
+to [check optimized edits in] {an incremental test project:project} [from] {string:source} [with callback] {boolean:callback}:
+    write test file (project's entry) containing source
+    set cold to the checked test build of project expecting success true
+    if callback: check cached build cold printed "stable\nargument\n"
+    for each message in ["edited", "again"]:
+        set replacement to formatted "to changed message:\n    @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"{message}\"))\n"
+        write test file (project's entry) containing (source with "to changed message:\n" replaced by replacement)
+        set edited to the checked test build of project expecting success true
+        if callback: check cached build edited printed (formatted "stable\n{message}\nargument\n")
+        else: check cached build edited printed (formatted "{message}\nargument\nstable\n")
+        set stats to the statistics for test build edited
+        if (not callback) and ((the string form of message) = "edited"):
+            check tool result ((the counter "inference_instantiations_reused" in test statistics stats) >= 2) reporting (edited's statistics)
+        check tool result ((the counter "functions_ir_reused" in test statistics stats) >= 2) reporting (edited's statistics)
+        free stats
+
+to get [the optimization fixture with] {integer:count} [parts]:
+    set source to the string form of "integer means: @intrinsic(\"type\", \"int\")\n"
+    loop index from 0 to count:
+        add (formatted "to part{index}: @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"part{index}\"))\n") to source
+    loop index from 0 to count: add (formatted "part{index}\n") to source
+    return source
+
+to [check optimization publisher] {string:output} [in] {string:root} [using] {string:compiler} [warm] {boolean:warm}:
+    set command to the test command for compiler in root with (root + "/main.dl"), "-O2", "--cache-dir", (root + "/cache"), "--incremental-stats", "-o" and output
+    set result to the test result from command within 120 seconds
+    require successful command result
+    set built to the incremental build with errors (result's standard error) and product (the string form of "")
+    check tool result (built's diagnostics is empty) reporting (built's diagnostics)
+    set stats to the statistics for test build built
+    set count to the counter "optimization_units_built" in test statistics stats
+    if warm:
+        check tool result ((the JSON boolean named "frontend_reused" in stats) and (count = 0)) reporting (built's statistics)
+    else:
+        check tool result ((count + (the counter "optimization_units_reused" in test statistics stats)) >= 24) reporting (built's statistics)
+    free stats
+    set expected to the string form of ""
+    loop index from 0 to 24: add (formatted "part{index}\n") to expected
+    set executed to the test result from (the test command for output in root) within 10 seconds
+    require successful command executed
+    check executed printed expected
+    check tool result (executed's standard error is empty) reporting (executed's standard error)
+
+to [check concurrent optimization in] {string:root} [using] {string:compiler}:
+    set location to the running executable path
+    check tool result (location succeeded) reporting (location's error message)
+    write test file (root + "/main.dl") containing (the optimization fixture with 24 parts)
+    set commands to an empty list of process command
+    loop index from 0 to 2:
+        append (the test command for (location's value) in root with "--publish", root, compiler and (formatted "{root}/program-{index}.out")) to commands
+    set passed to all test workers passed for commands
+    free commands
+    check tool result passed reporting "Concurrent optimization publication failed"
+    check optimization publisher (root + "/program-0.out") in root using compiler warm true
+
+to get [the optimization records under] {string:directory}:
+    open the directory at directory and set files to it
+    check tool result (files succeeded) reporting (files' error message)
+    set paths to an empty list of string
+    set scanning to true
+    loop while scanning:
+        read the next directory entry from files and set entry to it
+        check tool result (entry lookup succeeded) reporting (entry's error message)
+        if entry was absent: set scanning to false
+        else:
+            set name to entry's name
+            if (name starts with "optimization-") and (name ends with ".entry") and (name's length = 83):
+                append (directory + "/" + name) to paths
+    check tool result ((the length of paths) > 0) reporting "Missing optimization records"
+    return paths
+
+to [toggle corruption of cache entries] {a pointer to a list:paths}:
+    for each path in paths:
+        toggle corruption of cache entry path
+
+to [check optimization units in] {an incremental test project:project}:
+    set source to the optimization fixture with 6 parts
+    write test file (project's entry) containing source
+    set cold to the test build of project cached true expecting success true
+    set stats to the statistics for test build cold
+    set count to the counter "optimization_units_built" in test statistics stats
+    check tool result (count >= 6) reporting (cold's statistics)
+    check tool result ((the counter "native_functions" in test statistics stats) < 6) reporting (cold's statistics)
+    free stats
+    for each message in ["edited", "edited again"]:
+        write test file (project's entry) containing (source with "\"part2\"" replaced by (formatted "\"{message}\""))
+        set edited to the checked test build of project expecting success true
+        set stats to the statistics for test build edited
+        check tool result ((the counter "optimization_units_reused" in test statistics stats) >= 4) reporting (edited's statistics)
+        if (the string form of message) = "edited":
+            check tool result ((the counter "optimization_input_units_reused" in test statistics stats) >= 4) reporting (edited's statistics)
+            check tool result ((the counter "optimization_units_built" in test statistics stats) < count) reporting (edited's statistics)
+            check cached build edited printed "part0\npart1\nedited\npart3\npart4\npart5\n"
+        free stats
+    set paths to the optimization records under (project's directory + "/cache/native-v1")
+    toggle corruption of cache entries paths
+    set warm to the test build of project cached true expecting success true
+    set stats to the statistics for test build warm
+    check tool result (the JSON boolean named "frontend_reused" in stats) reporting (warm's statistics)
+    free stats
+    write test file (project's entry) containing (source with "\"part2\"" replaced by "\"third\"")
+    set failed to the test build of project cached true expecting success false
+    check tool result (failed's diagnostics contains "corrupt cache entry") reporting (failed's diagnostics)
+    toggle corruption of cache entries paths
+    free paths
+    set repaired to the checked test build of project expecting success true
+
+to [check prelink simplification in] {an incremental test project:project}:
+    set source to the string form of "integer means: @intrinsic(\"type\", \"int\")\nto report value:\n    @intrinsic(\"store\", local, value)\n"
+    loop index from 0 to 32: add "    @intrinsic(\"store\", local, @intrinsic(\"add\", local, 0))\n" to source
+    add "    @intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\", local))\nreport @intrinsic(\"call\", \"libc\", \"rand\", integer)\n" to source
+    write test file (project's entry) containing source
+    set result to the checked test build of project expecting success true
+    set stats to the statistics for test build result
+    check tool result ((the counter "native_functions" in test statistics stats) = 1) reporting (result's statistics)
+    free stats
+
+set args to the command line arguments
+if args' length = 4:
+    require condition ((the argument at 0 in args) = "--publish") reporting "Unknown publisher mode"
+    check optimization publisher (the argument at 3 in args) in (the argument at 1 in args) using (the argument at 2 in args) warm false
+    exit the program with status 0
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+check concurrent optimization in root using compiler
+remove test tree root
+set root to the test directory
+set project to the incremental test project in root for compiler named "units" at "-O2"
+check optimization units in project
+set project to the incremental test project in root for compiler named "prelink" at "-O2"
+check prelink simplification in project
+for each level in ["-O1", "-O2", "-O3", "-Os", "-Oz"]:
+    set project to the incremental test project in root for compiler named "functions" at level
+    check optimized edits in project from (the test file contents at (fixtures + "/optimized_functions.dl")) with callback false
+set project to the incremental test project in root for compiler named "callback" at "-O2"
+check optimized edits in project from (the test file contents at (fixtures + "/optimized_callback.dl")) with callback true
+remove test tree root

@@ -1,0 +1,77 @@
+import ./tool_support.dl
+import lib/json.dl
+import lib/unicode.dl
+import lib/sort.dl
+import lib/text.dl
+
+to get [the JSON Unicode escape for] {integer:unit}:
+    set result to a new string buffer containing 6 bytes
+    store (92 as a byte) into the data of result at 0
+    store (117 as a byte) into the data of result at 1
+    loop index from 0 to 4:
+        store (the JSON hex digit for ((unit >> (4 * (3 - index))) bitwise and 15)) into the data of result at (index + 2)
+    return the lowercase form of result
+
+to get [the ASCII JSON string for] {string:name}:
+    set text to the escaped JSON form of name
+    set parts to an empty list of string
+    set index to 0
+    set start to 0
+    loop while index < text's length:
+        set octet to the unsigned byte value of the character at index in text
+        if octet = 92:
+            if text has "\\u" at offset index:
+                append (the substring of text from start spanning (index - start) bytes) to parts
+                append (the lowercase form of (the substring of text from index spanning 6 bytes)) to parts
+                add 6 to index
+                set start to index
+            else:
+                add 2 to index
+        else if octet < 127:
+            increment index
+        else:
+            append (the substring of text from start spanning (index - start) bytes) to parts
+            decode the next UTF-8 code point in text at byte index and set decoded to it
+            check tool result (decoded succeeded) reporting (formatted "Invalid UTF-8 text: {name}")
+            set scalar to the code point of decoded
+            if scalar > 65535:
+                subtract 65536 from scalar
+                append (the JSON Unicode escape for (55296 + (scalar >> 10))) to parts
+                append (the JSON Unicode escape for (56320 + (scalar bitwise and 1023))) to parts
+            else:
+                append (the JSON Unicode escape for scalar) to parts
+            set index to the next byte offset of decoded
+            set start to index
+    append (the substring of text from start spanning (text's length - start) bytes) to parts
+    set result to parts joined with ""
+    free parts
+    return result
+
+to [append indented JSON for] {a pointer to a JSON value:node} [with margin] {string:margin} [into] {a pointer to a list:parts}:
+    if node's kind = the JSON text kind:
+        append (the ASCII JSON string for (the text of node)) to parts
+        return nothing
+    if (node's kind != the JSON array kind) and (node's kind != the JSON object kind):
+        append (the compact JSON form of node) to parts
+        return nothing
+    set object to node's kind = the JSON object kind
+    append (the string form of ("{" if object, else "[")) to parts
+    set inner to margin + "  "
+    loop index from 0 to (node's length):
+        if index > 0: append (the string form of ",") to parts
+        append ("\n" + inner) to parts
+        if object:
+            set member to the item at index in (node's members)
+            append ((the ASCII JSON string for member's name) + ": ") to parts
+            append indented JSON for member's value with margin inner into parts
+        else:
+            append indented JSON for (the JSON value at index index in node) with margin inner into parts
+    if node's length > 0: append ("\n" + margin) to parts
+    append (the string form of ("}" if object, else "]")) to parts
+
+to get [the indented JSON form of] {a pointer to a JSON value:node}:
+    set parts to an empty list of string
+    append indented JSON for node with margin (the string form of "") into parts
+    set text to parts joined with ""
+    free parts
+    return text

@@ -249,6 +249,15 @@ to get a process command for executable:
     )
     return @intrinsic("construct", a process command, handle)
 
+to configure {process command:command} merging errors {boolean:merged} inheriting output {boolean:inherited} isolating children {boolean:isolated}:
+    @intrinsic("call", "dynlex_runtime", "dynlex_process_command_redirect", nothing, command's handle, merged as an integer, inherited as an integer, isolated as an integer)
+
+to use {string:path} as the standard input file of {process command:command}:
+    @intrinsic("call", "dynlex_runtime", "dynlex_process_command_input_file", nothing, command's handle, the data of path, path's length as a word sized unsigned integer)
+
+to get the process identifier of {process:child}:
+    return @intrinsic("call", "dynlex_runtime", "dynlex_process_identifier", a 64 bit integer, child's handle)
+
 to add value as an argument to {process command:command}:
     set prepared to a process text for value
     ignore @intrinsic(
@@ -399,9 +408,9 @@ local function the result of writing {C string:input} to {process:child}:
     execute:
         return the result of writing the string form of input to child
 
-flex function write input to the standard input of {process:child}:
+flex function write contents to the standard input of {process:child}:
     replacement:
-        set the subject to the result of writing input to child
+        set the subject to the result of writing contents to child
 local function the result of closing the standard input of {process:child}:
     execute:
         if child failed to launch:

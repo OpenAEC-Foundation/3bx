@@ -1,0 +1,5 @@
+integer means: @intrinsic("type", "int")
+to accept {integer:value}: @intrinsic("discard", value)
+@intrinsic("store", {counter}, 1)
+@intrinsic("discard", 1)
+accept 1

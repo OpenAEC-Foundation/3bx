@@ -1,0 +1,38 @@
+import ./lsp_test.dl
+
+to [test editor import snapshots] {string:server} [in] {string:project}:
+    set root to the test directory
+    make test directory (root + "/entry")
+    set source to root + "/entry/main.dl"
+    set program to the string form of "import helper.dl\n@intrinsic(\"discard\", chosen)\n"
+    write test file source containing program
+    set helper to root + "/helper.dl"
+    set stored to the string form of "chosen means: 3\n"
+    write test file helper containing stored
+    set client to the test LSP client for server in root
+    set provider to the JSON member named "semanticTokensProvider" in client's capabilities
+    set legend to the JSON member named "legend" in provider
+    set types to the JSON member named "tokenTypes" in legend
+    set number to -1
+    loop index from 0 to (the number of JSON items in types):
+        if (the JSON text at index index in types) = "number":
+            set number to index
+    require condition (number >= 0) reporting "The server did not advertise number tokens"
+    open test LSP document source containing program using client
+    open test LSP document helper containing stored using client
+    send full test edit to helper at version 2 with "chosen means: 10\n" using client
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for helper)) to params
+    set tokens to the test LSP result of "textDocument/semanticTokens/full" with params using client
+    set data to the JSON member named "data" in tokens
+    set index and numbers to 0
+    loop while index < (the number of JSON items in data):
+        if (the JSON number at index (index + 3) in data) = number:
+            require condition ((the JSON number at index (index + 2) in data) = 2) reporting "The token length came from the file on disk"
+            increment numbers
+        set index to index + 5
+    free tokens
+    require condition (numbers = 1) reporting "Expected one number token in the edited helper"
+    require condition ((the test file contents at helper) = stored) reporting "The edit changed the file on disk"
+    finish LSP test using client
+    remove test tree root

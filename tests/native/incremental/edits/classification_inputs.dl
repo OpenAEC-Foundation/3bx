@@ -1,0 +1,8 @@
+integer means: @intrinsic("type", "int")
+value means: 9
+[helper] {number} means: @intrinsic("add", number, 1)
+local function [helper] [value]:
+    replacement:
+        7
+function [outer]:
+    execute:

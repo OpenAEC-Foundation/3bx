@@ -1,0 +1,16 @@
+integer means: @intrinsic("type", "int", 32)
+class:
+    patterns:
+        box
+    members:
+        value
+
+to get inspect box value:
+    @intrinsic("return", @intrinsic("less than", @intrinsic("cast", value's value, @intrinsic("type", "float", 64)), 2.0))
+
+to get inspect collection values:
+    @intrinsic("store", item, @intrinsic("extract element", values, 0))
+    @intrinsic("return", inspect box item)
+
+@intrinsic("store", first, @intrinsic("construct", box, @intrinsic("call", "libc", "abs", integer, 1)))
+@intrinsic("store", second, @intrinsic("construct", box, @intrinsic("cast", @intrinsic("call", "libc", "abs", integer, 3), @intrinsic("type", "float", 64))))

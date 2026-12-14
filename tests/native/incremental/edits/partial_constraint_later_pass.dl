@@ -1,0 +1,8 @@
+integer means: @intrinsic("type", "int", 32)
+to healthy {healthy type from 1:value}: @intrinsic("discard", value)
+to broken {broken type from 1:value}: @intrinsic("discard", value)
+function healthy type from {integer:value}:
+    execute: @intrinsic("return", @intrinsic("type", "int", 32))
+function broken type from {integer:value}:
+    execute: @intrinsic("return", 0)
+healthy 1

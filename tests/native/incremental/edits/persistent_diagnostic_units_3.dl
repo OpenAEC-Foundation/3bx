@@ -1,0 +1,1 @@
+@intrinsic("discard", the tested form of @intrinsic("cast", @intrinsic("command line argument count"), @intrinsic("type", "int", 8)))

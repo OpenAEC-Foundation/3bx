@@ -26,6 +26,9 @@ extern char **environ;
 
 typedef struct {
 	pid_t process_id;
+	pthread_t exit_observer;
+	int exit_notification[2];
+	int exit_observation_error;
 	int standard_input;
 	int standard_output;
 	int standard_error;
@@ -213,9 +216,13 @@ static int add_file_actions(
 		if (result != 0)                                                                                                       \
 			goto failure;                                                                                                      \
 	} while (0)
-	ADD_ACTION(posix_spawn_file_actions_adddup2(actions, input_pipe[0], STDIN_FILENO));
-	ADD_ACTION(posix_spawn_file_actions_adddup2(actions, output_pipe[1], STDOUT_FILENO));
-	ADD_ACTION(posix_spawn_file_actions_adddup2(actions, error_pipe[1], STDERR_FILENO));
+	if (command->input_file.data != NULL)
+		ADD_ACTION(posix_spawn_file_actions_addopen(actions, STDIN_FILENO, command->input_file.data, O_RDONLY, 0));
+	else
+		ADD_ACTION(posix_spawn_file_actions_adddup2(actions, input_pipe[0], STDIN_FILENO));
+	if (!command->inherit_output)
+		ADD_ACTION(posix_spawn_file_actions_adddup2(actions, output_pipe[1], STDOUT_FILENO));
+	ADD_ACTION(posix_spawn_file_actions_adddup2(actions, command->merge_error ? STDOUT_FILENO : error_pipe[1], STDERR_FILENO));
 	ADD_ACTION(posix_spawn_file_actions_addclose(actions, input_pipe[0]));
 	ADD_ACTION(posix_spawn_file_actions_addclose(actions, input_pipe[1]));
 	ADD_ACTION(posix_spawn_file_actions_addclose(actions, output_pipe[0]));
@@ -235,9 +242,19 @@ failure:
 
 static int spawn_candidate(
 	pid_t *process_id, const char *executable, const posix_spawn_file_actions_t *actions, char *const arguments[],
-	char *const environment[]
+	char *const environment[], bool isolate
 ) {
-	return posix_spawn(process_id, executable, actions, NULL, arguments, environment);
+	if (!isolate)
+		return posix_spawn(process_id, executable, actions, NULL, arguments, environment);
+	posix_spawnattr_t attributes;
+	int result = posix_spawnattr_init(&attributes);
+	if (result != 0)
+		return result;
+	result = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSID);
+	if (result == 0)
+		result = posix_spawn(process_id, executable, actions, &attributes, arguments, environment);
+	posix_spawnattr_destroy(&attributes);
+	return result;
 }
 
 static int spawn_from_path(
@@ -245,7 +262,7 @@ static int spawn_from_path(
 	const posix_spawn_file_actions_t *actions, char *const arguments[]
 ) {
 	if (strchr(command->executable.data, '/') != NULL)
-		return spawn_candidate(process_id, command->executable.data, actions, arguments, environment->values);
+		return spawn_candidate(process_id, command->executable.data, actions, arguments, environment->values, command->isolate);
 
 	const char *path = environment_value(environment, "PATH");
 	if (path == NULL)
@@ -267,7 +284,7 @@ static int spawn_from_path(
 			offset = directory_length + 1;
 		}
 		memcpy(candidate + offset, command->executable.data, command->executable.length + 1);
-		int result = spawn_candidate(process_id, candidate, actions, arguments, environment->values);
+		int result = spawn_candidate(process_id, candidate, actions, arguments, environment->values, command->isolate);
 		free(candidate);
 		if (result == 0)
 			return 0;
@@ -280,6 +297,20 @@ static int spawn_from_path(
 		entry = separator + 1;
 	}
 	return access_error != 0 ? access_error : ENOENT;
+}
+
+// Keep the PID reserved until the owning process handle reaps it. Closing the
+// notification pipe wakes poll even when a descendant still owns a stream.
+static void *observe_process_exit(void *argument) {
+	DynlexPosixProcess *platform = argument;
+	siginfo_t information;
+	int result;
+	do {
+		result = waitid(P_PID, (id_t)platform->process_id, &information, WEXITED | WNOWAIT);
+	} while (result < 0 && errno == EINTR);
+	platform->exit_observation_error = result < 0 ? errno : 0;
+	close(platform->exit_notification[1]);
+	return NULL;
 }
 
 int dynlex_platform_process_launch(
@@ -315,23 +346,38 @@ int dynlex_platform_process_launch(
 		dynlex_runtime_set_errno_error("Could not allocate platform process", ENOMEM);
 		goto failure;
 	}
+	if (create_pipe(platform->exit_notification) != 0) {
+		dynlex_runtime_set_errno_error("Could not create process exit notification", errno);
+		goto failure;
+	}
 	int spawn_result = spawn_from_path(&platform->process_id, command, &environment, &actions, arguments);
 	if (spawn_result != 0) {
+		close_pipe(platform->exit_notification);
 		dynlex_runtime_set_errno_error("Could not launch process", spawn_result);
 		goto failure;
 	}
 
+	process->identifier = platform->process_id;
 	close(input_pipe[0]);
 	input_pipe[0] = -1;
 	close(output_pipe[1]);
 	output_pipe[1] = -1;
 	close(error_pipe[1]);
 	error_pipe[1] = -1;
+	int setup_error;
 	if (set_nonblocking(input_pipe[1]) != 0 || set_nonblocking(output_pipe[0]) != 0 || set_nonblocking(error_pipe[0]) != 0) {
-		int error_number = errno;
+		setup_error = errno;
+		dynlex_runtime_set_errno_error("Could not configure process pipes", setup_error);
+	} else {
+		setup_error = pthread_create(&platform->exit_observer, NULL, observe_process_exit, platform);
+		if (setup_error != 0)
+			dynlex_runtime_set_errno_error("Could not observe process exit", setup_error);
+	}
+	if (setup_error != 0) {
 		kill(platform->process_id, SIGKILL);
-		(void)waitpid(platform->process_id, NULL, 0);
-		dynlex_runtime_set_errno_error("Could not configure process pipes", error_number);
+		while (waitpid(platform->process_id, NULL, 0) < 0 && errno == EINTR) {
+		}
+		close_pipe(platform->exit_notification);
 		goto failure;
 	}
 	platform->standard_input = input_pipe[1];
@@ -433,17 +479,41 @@ static int update_process_status(DynlexProcess *process, bool wait) {
 	if (process->finished)
 		return 0;
 	DynlexPosixProcess *platform = process->platform;
+	if (!wait && platform->exit_notification[0] >= 0) {
+		struct pollfd notification = {platform->exit_notification[0], POLLIN, 0};
+		int ready;
+		do {
+			ready = poll(&notification, 1, 0);
+		} while (ready < 0 && errno == EINTR);
+		if (ready < 0) {
+			dynlex_runtime_set_errno_error("Could not check process exit notification", errno);
+			return -1;
+		}
+		if (ready == 0)
+			return 0;
+	}
+	if (platform->exit_notification[0] >= 0) {
+		int error = pthread_join(platform->exit_observer, NULL);
+		if (error != 0) {
+			dynlex_runtime_set_errno_error("Could not join process exit observer", error);
+			return -1;
+		}
+		close(platform->exit_notification[0]);
+		platform->exit_notification[0] = -1;
+	}
+	if (platform->exit_observation_error != 0) {
+		dynlex_runtime_set_errno_error("Could not observe process exit", platform->exit_observation_error);
+		return -1;
+	}
 	int status = 0;
 	pid_t result;
 	do {
-		result = waitpid(platform->process_id, &status, wait ? 0 : WNOHANG);
+		result = waitpid(platform->process_id, &status, 0);
 	} while (result < 0 && errno == EINTR);
 	if (result < 0) {
 		dynlex_runtime_set_errno_error("Could not wait for process", errno);
 		return -1;
 	}
-	if (result == 0)
-		return 0;
 	return record_wait_status(process, status);
 }
 
@@ -519,29 +589,15 @@ int dynlex_platform_process_pump(DynlexProcess *process, int64_t timeout_millise
 			poll_timeout = remaining > INT_MAX ? INT_MAX : (int)remaining;
 		}
 
-		struct pollfd descriptors[2];
-		nfds_t count = 0;
+		struct pollfd descriptors[3] = {{platform->exit_notification[0], POLLIN, 0}};
+		nfds_t count = 1;
 		if (platform->standard_output >= 0)
 			descriptors[count++] = (struct pollfd){platform->standard_output, POLLIN | POLLHUP, 0};
 		if (platform->standard_error >= 0)
 			descriptors[count++] = (struct pollfd){platform->standard_error, POLLIN | POLLHUP, 0};
-		if (count == 0) {
-			if (timeout_milliseconds < 0)
-				return update_process_status(process, true);
-			int wait_result;
-			do {
-				wait_result = poll(NULL, 0, poll_timeout);
-			} while (wait_result < 0 && errno == EINTR);
-			if (wait_result < 0) {
-				dynlex_runtime_set_errno_error("Could not wait for process", errno);
-				return -1;
-			}
-			return update_process_status(process, false);
-		}
-		int poll_result;
-		do {
-			poll_result = poll(descriptors, count, poll_timeout);
-		} while (poll_result < 0 && errno == EINTR);
+		int poll_result = poll(descriptors, count, poll_timeout);
+		if (poll_result < 0 && errno == EINTR)
+			continue;
 		if (poll_result < 0) {
 			dynlex_runtime_set_errno_error("Could not monitor process pipes", errno);
 			return -1;
@@ -675,16 +731,7 @@ int dynlex_platform_process_cleanup(DynlexProcess *process) {
 			return -1;
 		}
 		close_discarded_output(process, platform);
-		int status = 0;
-		pid_t result;
-		do {
-			result = waitpid(platform->process_id, &status, 0);
-		} while (result < 0 && errno == EINTR);
-		if (result < 0) {
-			dynlex_runtime_set_errno_error("Could not reap process during cleanup", errno);
-			return -1;
-		}
-		if (record_wait_status(process, status) != 0)
+		if (update_process_status(process, true) != 0)
 			return -1;
 	} else
 		close_discarded_output(process, platform);

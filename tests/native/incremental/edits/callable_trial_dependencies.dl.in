@@ -1,0 +1,19 @@
+import inferred_callable_hidden.dl
+integer means: @intrinsic("type", "int")
+decimal means: @intrinsic("type", "float")
+class:
+    patterns:
+        box
+    members:
+        value as integer
+convert item:
+    replacement:
+        @intrinsic("construct", box, 1)
+convert {integer:item}:
+    replacement:
+        @intrinsic("discard", @intrinsic("function", "special callback $"))
+        @intrinsic("construct", box, 2)
+to report:
+    @intrinsic("store", result, @intrinsic("cast", 7, box))
+    @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", result's value))
+report

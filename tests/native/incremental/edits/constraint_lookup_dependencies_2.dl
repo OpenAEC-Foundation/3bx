@@ -1,0 +1,3 @@
+integer means: @intrinsic("type", "int")
+to consume {integer:value}: @intrinsic("discard", value)
+consume 1

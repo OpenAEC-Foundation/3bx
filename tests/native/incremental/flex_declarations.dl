@@ -1,0 +1,5 @@
+label means: "before"
+identity value means: value
+to keep value: @intrinsic("discard", value)
+to report: @intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), label))
+report

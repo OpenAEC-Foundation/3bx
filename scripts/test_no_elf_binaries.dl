@@ -1,0 +1,70 @@
+import ./tool_support.dl
+import lib/filesystem.dl
+import lib/text.dl
+import lib/platform.dl
+
+to [execute in] {string:directory} [the git command] {process command:command}:
+    use directory as the working directory of command
+    run command and set result to it
+    require successful command result
+
+to [check repository] {string:root} [expecting status] {integer:expected}:
+    set executable to the running executable path
+    check tool result (executable succeeded) reporting (executable's error message)
+    set command to a process command for executable's value
+    add "check" as an argument to command
+    use root as the working directory of command
+    run command and set result to it
+    check tool result (result was launched) reporting (result's error message)
+    check tool result (result's exit code = (expected as a 64 bit integer)) reporting (result's standard error)
+    if expected = 1:
+        check tool result (result's standard error contains "build/unexpected name.dat") reporting (result's standard error)
+
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "check") reporting "Unknown test mode"
+    run check_no_elf_binaries.dl
+    exit the program with status 0
+
+create a temporary directory and set temporary to it
+check tool result (temporary succeeded) reporting (temporary's error message)
+set root to temporary's directory path
+set setup to a process command for "git"
+add "init" as an argument to setup
+add "-q" as an argument to setup
+execute in root the git command setup
+write (the string form of "build/\n") to the file at (formatted "{root}/.gitignore") and set written to it
+check tool result (written succeeded) reporting (written's error message)
+set source to formatted "{root}/source.sh"
+write (the string form of "#!/bin/sh\n") to the file at source and set written to it
+check tool result (written succeeded) reporting (written's error message)
+if not (the build target is Windows):
+    require condition (@intrinsic("call", "libc", "chmod", an integer, the data of source, 493) = 0) reporting "chmod failed"
+create a directory at (formatted "{root}/build") and set created to it
+check tool result (created succeeded) reporting (created's error message)
+set magic to the string form of "_ELFartifact"
+set payload to a new string buffer containing magic's length bytes
+copy magic into the data of payload at offset 0
+store (127 as a byte) into the data of payload at 0
+write payload to the file at (formatted "{root}/build/program") and set written to it
+check tool result (written succeeded) reporting (written's error message)
+set stage to a process command for "git"
+add "add" as an argument to stage
+add "." as an argument to stage
+execute in root the git command stage
+check repository root expecting status 0
+
+set binary to formatted "{root}/build/unexpected name.dat"
+write payload to the file at binary and set written to it
+check tool result (written succeeded) reporting (written's error message)
+set force to a process command for "git"
+add "add" as an argument to force
+add "-f" as an argument to force
+add binary as an argument to force
+execute in root the git command force
+check repository root expecting status 1
+delete the filesystem entry at binary and set deleted to it
+check tool result (deleted succeeded) reporting (deleted's error message)
+check repository root expecting status 0
+remove the filesystem tree at root and set cleanup to it
+check tool result (cleanup succeeded) reporting (cleanup's error message)

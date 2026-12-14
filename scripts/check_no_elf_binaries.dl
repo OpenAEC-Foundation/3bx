@@ -1,0 +1,35 @@
+import ./elf_magic.dl
+
+to get [the output from repository command] {process command:command}:
+    run command and set result to it
+    require successful command result
+    return result's standard output
+
+set location to a process command for "git"
+add "rev-parse" as an argument to location
+add "--show-toplevel" as an argument to location
+set output to the output from repository command location
+set ending to output's length
+loop while ending > 0 and ((the character at (ending - 1) in output) is one of 10 and 13):
+    decrement ending
+set root to the substring of output from 0 spanning ending bytes
+
+set listing to a process command for "git"
+use root as the working directory of listing
+add "ls-files" as an argument to listing
+add "-z" as an argument to listing
+set paths to the output from repository command listing
+set start to 0
+set rejected to false
+loop index from 0 to (the length of paths):
+    if (the character at index in paths) = 0:
+        set name to the substring of paths from start spanning (index - start) bytes
+        if whether file at (formatted "{root}/{name}") begins with ELF magic:
+            if not rejected:
+                write "ELF build artifacts must not be committed:\n" to standard error
+            write (formatted "  {name}\n") to standard error
+            set rejected to true
+        set start to index + 1
+if rejected:
+    exit the program with status 1
+print line "No tracked ELF binaries found."

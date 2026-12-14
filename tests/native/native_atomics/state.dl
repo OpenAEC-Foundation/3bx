@@ -1,0 +1,7 @@
+import lib/std.dl
+set counter to 1
+ignore @intrinsic("atomic fetch add", the address of counter, 1, "relaxed")
+if counter = 1:
+    print line 1
+else:
+    print line 2

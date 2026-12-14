@@ -1,0 +1,53 @@
+import ./tool_test.dl
+import ./web_package.dl
+
+set params to the command line arguments
+check tool result (params' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in params
+set root to the test directory
+check tool result ((the ASCII JSON string for (the string form of "😀.dl")) = "\"\\ud83d\\ude00.dl\"") reporting "Invalid supplementary filename encoding"
+set privateKey to the string form of ".dl"
+check tool result ((the ASCII JSON string for privateKey) = "\"\\ue000.dl\"") reporting "Invalid BMP filename encoding"
+set source to root + "/hello"
+write test file source containing "hello"
+compress SDK source source to (root + "/0.gz") under root using project
+set example to an empty list of string
+append (the string form of "lib/main.dl") to example
+set archive to root + "/sample.zip"
+write SDK ZIP with example under root to archive
+free example
+set fixture to project + "/packages/tests/fixtures/library.zip"
+require successful command (the test result from (the test command for "cmake" in root with "-E", "compare_files", archive and fixture))
+set first to root + "/first.zip"
+set second to root + "/second.zip"
+set revision to the string form of "test-revision"
+set manifest to the web SDK exported from project to first for revision
+set repeated to the web SDK exported from project to second for revision
+check tool result (repeated = manifest) reporting "Repeated export changed the SDK metadata"
+require successful command (the test result from (the test command for "cmake" in root with "-E", "compare_files", first and second))
+set listing to the test result from (the test command for "cmake" in root with "-E", "tar", "tf" and first)
+require successful command listing
+require successful command (the test result from (the test command for "cmake" in root with "-E", "tar", "xf" and first))
+parse (the test file contents at (root + "/sdk.json")) as JSON and set parsed to it
+check tool result (parsed succeeded) reporting "Invalid SDK manifest"
+set metadata to the value of parsed
+set files to the JSON member named "files" in metadata
+set names to listing's standard output split at "\n"
+check tool result ((the length of names) = (2 + the number of JSON members in files)) reporting "Unexpected ZIP entries"
+loop index from 0 to (the length of names) - 1:
+    set name to the item at index in names
+    check tool result (not (name starts with "site/")) reporting name
+    if name != "sdk.json":
+        check tool result (files has JSON member named name) reporting name
+        check tool result ((the SHA256 digest of file (root + "/" + name)) = (the JSON text named name in files)) reporting name
+check tool result (files lacks JSON member named "lib/farm_challenge.dl") reporting "Unexpected farm challenge"
+check tool result (files lacks JSON member named "lib/river_challenge.dl") reporting "Unexpected river challenge"
+set required to "scripts/compile_project.mjs scripts/browser_test_server.dl scripts/install_release.sh packages/manager.mjs packages/browser.mjs packages/archive.mjs src/web/compiler/services.js resources/branding/dynlex-icon.svg src/web/ide/public/compiler/runtimeHeap.js src/web/ide/public/compiler/jemalloc-LICENSE.txt shared/call-colors.json metadata/release-manifest.txt" split at " "
+loop index from 0 to (the length of required):
+    set name to the item at index in required
+    check tool result (files has JSON member named name) reporting name
+free required
+free names
+free parsed
+remove test tree root
+print line "Browser compiler package is reproducible and all file digests match."

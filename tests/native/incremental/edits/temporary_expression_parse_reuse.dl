@@ -1,0 +1,6 @@
+integer means: @intrinsic("type", "int")
+to use {integer:value}: @intrinsic("discard", value)
+to touch: @intrinsic("discard", 1)
+to idle: @intrinsic("discard", 9)
+touch
+use 1

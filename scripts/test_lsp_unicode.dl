@@ -1,0 +1,106 @@
+import ./lsp_token_test.dl
+
+to get [the Unicode test width of] {string:line}:
+    set width to the UTF-16 position of UTF-8 byte offset (line's length) in line
+    check tool result ((the status of width) = the text position success status) reporting line
+    return width's position
+
+to [check Unicode end of] {a pointer to a JSON value:entry} [at column] {integer:column}:
+    set span to the JSON member named "range" in entry
+    set end to the JSON member named "end" in span
+    check tool result ((the JSON number named "line" in end) = 1) reporting (the compact JSON form of entry)
+    check tool result ((the JSON number named "character" in end) = column) reporting (the compact JSON form of entry)
+
+to [check Unicode ranges for] {string:source} [with line] {string:line} [in] {string:path} [using] {a pointer to an LSP client:client}:
+    set width to the Unicode test width of line
+    set uri to the test URI for path
+    set calls to the test LSP result of "dynlex/callExpressions" with (an LSP text document identifier for uri) using client
+    set found to false
+    loop index from 0 to (the number of JSON items in calls):
+        set call to the JSON value at index index in calls
+        set span to the JSON member named "range" in call
+        set start to the JSON member named "start" in span
+        if (the JSON number named "line" in start) = 1:
+            check Unicode end of call at column width
+            set hover to the test LSP result of "textDocument/hover" at line 1 column (width - 1) in path using client
+            set hoverSpan to the JSON member named "range" in hover
+            check tool result ((the compact JSON form of hoverSpan) = (the compact JSON form of span)) reporting (the compact JSON form of hover)
+            free hover
+            set found to true
+    check tool result found reporting (the compact JSON form of calls)
+    free calls
+    set tokens to the editor test tokens for path containing source using client
+    set column to 0
+    for each token in tokens:
+        if token's row = 1:
+            check tool result (column = token's column) reporting (formatted "Unicode token gap before {token's word} at {token's column}")
+            add token's width to column
+    check tool result (column = width) reporting line
+    free tokens
+    set rendered to the test LSP result of "dynlex/renderSemanticTokens" with (an LSP text document identifier for uri) using client
+    set raw to the text of rendered
+    set types to the JSON member named "tokenTypes" in (the test token legend from client)
+    loop index from 0 to (the number of JSON items in types):
+        set kind to the JSON text at index index in types
+        set raw to raw with (formatted "<{kind}>") replaced by ""
+        set raw to raw with (formatted "</{kind}>") replaced by ""
+    check tool result (raw = source) reporting raw
+    free rendered
+    set definition to the test LSP result of "textDocument/definition" at line 1 column (width - 1) in path using client
+    set span to the JSON member named "range" in definition
+    set origin to the JSON member named "start" in span
+    check tool result ((the JSON number named "line" in origin) = 0) reporting (the compact JSON form of definition)
+    free definition
+
+to [test editor Unicode] {string:server} [in] {string:project}:
+    set path to project + "/tests/lsp/unicode.dl"
+    set header to the string form of "to show {value} twice: @intrinsic(\"discard\", value)"
+    set line to the string form of "show \"😀é中\" twice"
+    set source to formatted "{header}\r\n{line}\r\n"
+    set client to the test LSP client for server in project
+    check tool result ((the JSON text named "positionEncoding" in client's capabilities) = "utf-16") reporting (the compact JSON form of client's capabilities)
+    open test LSP document path containing source using client
+    check Unicode ranges for source with line line in path using client
+    send ranged test edit to path at version 2 on line 1 from 8 to 10 with "Å" using client
+    set line to line with "é中" replaced by "Å"
+    set source to formatted "{header}\r\n{line}\r\n"
+    check editor reads path as source using client
+    check Unicode ranges for source with line line in path using client
+    send ranged test edit to path at version 3 on line 1 from 6 to 8 with "🌽🐔" using client
+    set line to line with "😀" replaced by "🌽🐔"
+    set source to formatted "{header}\r\n{line}\r\n"
+    check editor reads path as source using client
+    check Unicode ranges for source with line line in path using client
+    set line to the string form of "show \"🌽🐔Å\" tw"
+    set source to formatted "{header}\n{line}\n"
+    send full test edit to path at version 4 with source using client
+    set width to the Unicode test width of line
+    set completions to the test LSP result of "textDocument/completion" at line 1 column width in path using client
+    set items to the JSON member named "items" in completions
+    set found to false
+    loop index from 0 to (the number of JSON items in items):
+        set item to the JSON value at index index in items
+        if (the JSON text named "label" in item) contains "twice":
+            check Unicode end of (the JSON member named "textEdit" in item) at column width
+            set found to true
+    check tool result found reporting (the compact JSON form of completions)
+    free completions
+    set line to the string form of "to example: show \"😀é中\" twice"
+    set source to formatted "{header}\n{line}\nexample\n"
+    send full test edit to path at version 5 with source using client
+    set symbols to the test symbols for path using client
+    set found to false
+    loop index from 0 to (the number of JSON items in symbols):
+        set symbol to the JSON value at index index in symbols
+        if (the JSON text named "name" in symbol) contains "example":
+            check Unicode end of symbol at column (the Unicode test width of line)
+            set found to true
+    check tool result found reporting (the compact JSON form of symbols)
+    free symbols
+    set line to the string form of "show \"😀é中\" unknown"
+    set source to formatted "{header}\n{line}\n"
+    send full test edit to path at version 6 with source using client
+    set diagnostics to the current editor report for path using client
+    check tool result ((the number of JSON items in diagnostics) > 0) reporting "Expected a diagnostic for unknown"
+    check Unicode end of (the JSON value at index 0 in diagnostics) at column (the Unicode test width of line)
+    finish LSP test using client

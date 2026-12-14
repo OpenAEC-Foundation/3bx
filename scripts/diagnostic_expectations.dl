@@ -1,0 +1,22 @@
+import ./diagnostic_normalization.dl
+
+set args to the command line arguments
+set project to the string form of ""
+set reject to false
+loop index from 0 to (args' length):
+    set arg to the argument at index in args
+    if arg = "--reject-line-numbers": set reject to true
+    else:
+        check tool result (project is empty) reporting "Expected one project directory"
+        set project to arg
+check tool result (project is not empty) reporting "Expected the project directory"
+set text to the string form of ""
+set done to false
+loop while not done:
+    read a chunk from the standard input and set chunk to it
+    check tool result (chunk succeeded) reporting (chunk's error message)
+    add (chunk's contents) to text
+    set done to chunk reached the end of file
+set result to the normalized diagnostics for text in project rejecting lines reject
+check tool result (result succeeded) reporting (result's error message)
+write (result's value)

@@ -1,6 +1,7 @@
 #include "codegen/codegen.h"
 #include "compiler/compiler.h"
 #include "compiler/incrementalCompilation.h"
+#include "compiler/runProgram.h"
 #include "dap/dapServer.h"
 #include "lsp/completion.h"
 #include "lsp/dynlexServer.h"
@@ -21,6 +22,7 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
+#include <span>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -38,7 +40,7 @@ constexpr std::string_view commandSourcePath = "<command-line>";
 void printUsage(std::ostream &output) {
 	output << "Usage:\n"
 		   << "  dynlex <file.dl> [compiler options]\n"
-		   << "  dynlex <source...>\n"
+		   << "  dynlex <source...> [-- program-arguments...]\n"
 		   << "  dynlex -- <source...>\n\n"
 		   << "Compiler options:\n"
 		   << "  --emit-llvm | --emit-object | --emit-wasm | --emit-spirv  --no-main\n"
@@ -81,40 +83,51 @@ bool hasErrors(const ParseContext &context) {
 }
 
 void printDependencies(const ParseContext &context, bool complete) {
-	std::vector<std::string> sources;
-	for (const auto &[path, source] : context.importedFiles) {
-		(void)source;
-		sources.push_back(path);
-	}
-	std::sort(sources.begin(), sources.end());
-	std::set<std::string> configurations;
-	for (const std::string &path : {context.builtinSyntaxConfigPath, context.projectSyntaxConfigPath}) {
-		if (!path.empty())
-			configurations.insert(std::filesystem::weakly_canonical(path).string());
-	}
+	std::set<std::string> sources, configurations;
+	auto collect = [&](auto &self, const ParseContext &program) -> void {
+		for (const auto &[path, source] : program.importedFiles)
+			sources.insert(path);
+		for (const auto &path : {program.builtinSyntaxConfigPath, program.projectSyntaxConfigPath})
+			if (!path.empty())
+				configurations.insert(std::filesystem::weakly_canonical(path).string());
+		for (const auto &[_, child] : program.runPrograms)
+			self(self, *child);
+	};
+	collect(collect, context);
 	std::cout << nlohmann::json({{"complete", complete}, {"sources", sources}, {"configurations", configurations}}).dump(2)
 			  << '\n';
 }
 
 bool isFileArgument(const std::string &argument) {
-	if (argument.ends_with(".dl"))
-		return true;
 	std::error_code error;
-	return std::filesystem::exists(argument, error);
+	if (std::filesystem::exists(argument, error))
+		return true;
+	if (!argument.ends_with(".dl") || argument.find_first_of("\n\r") != std::string::npos)
+		return false;
+	if (argument.find_first_of(" \t") == std::string::npos)
+		return true;
+
+	ParseContext syntaxContext;
+	syntaxContext.fileSystem = std::make_unique<lsp::LocalFileSystem>();
+	if (!initializeSyntaxConfigs(syntaxContext, std::string(commandSourcePath)))
+		return false; // Source compilation reports the configuration error.
+	const SyntaxConfig &syntax = syntaxContext.projectSyntax;
+	return !findRunDirective(argument, syntax) && !extractDirectiveArgument(argument, syntax.importKeyword);
 }
 
-std::string joinSourceArguments(const std::vector<std::string> &arguments, size_t start) {
+std::string joinSourceArguments(std::span<const std::string> arguments) {
 	std::string source;
-	for (size_t index = start; index < arguments.size(); index++) {
+	for (const std::string &word : arguments) {
 		if (!source.empty())
 			source += ' ';
-		source += arguments[index];
+		source += word;
 	}
 	return source;
 }
 
-int executeProgram(const std::string &programPath) {
+int executeProgram(const std::string &programPath, std::span<const std::string> programArguments) {
 	std::vector<llvm::StringRef> arguments = {programPath};
+	arguments.insert(arguments.end(), programArguments.begin(), programArguments.end());
 	std::string executionError;
 	bool executionFailed = false;
 	int exitCode = llvm::sys::ExecuteAndWait(programPath, arguments, std::nullopt, {}, 0, 0, &executionError, &executionFailed);
@@ -128,7 +141,7 @@ int executeProgram(const std::string &programPath) {
 	return exitCode;
 }
 
-int compileAndExecuteCommand(std::string source, ParseContext &context) {
+int compileAndExecuteCommand(std::string source, std::span<const std::string> arguments, ParseContext &context) {
 	auto fileSystem = std::make_unique<lsp::MemoryFileSystem>(std::make_unique<lsp::LocalFileSystem>());
 	fileSystem->setFile(std::string(commandSourcePath), std::move(source));
 	context.fileSystem = std::move(fileSystem);
@@ -161,7 +174,7 @@ int compileAndExecuteCommand(std::string source, ParseContext &context) {
 	bool codegenSucceeded = compileSucceeded && generateCode(context);
 	context.printDiagnostics();
 	if (codegenSucceeded && !hasErrors(context))
-		result = executeProgram(outputPath.string());
+		result = executeProgram(outputPath.string(), arguments);
 
 	std::error_code cleanupError;
 	std::filesystem::remove_all(std::filesystem::path(temporaryDirectory.str().str()), cleanupError);
@@ -556,7 +569,13 @@ int main(int argumentCount, char *argumentValues[]) {
 	}
 
 	if (commandSourceStart) {
-		return compileAndExecuteCommand(joinSourceArguments(args, *commandSourceStart), context);
+		std::span<const std::string> words = std::span(args).subspan(*commandSourceStart);
+		auto separator = std::ranges::find(words, "--");
+		auto sourceLength = static_cast<size_t>(separator - words.begin());
+		return compileAndExecuteCommand(
+			joinSourceArguments(words.first(sourceLength)),
+			separator == words.end() ? std::span<const std::string>{} : words.subspan(sourceLength + 1), context
+		);
 	}
 
 	if (!inputFile.empty()) {

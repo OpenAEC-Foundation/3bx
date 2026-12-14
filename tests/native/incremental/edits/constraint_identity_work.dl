@@ -1,0 +1,10 @@
+integer means: @intrinsic("type", "int")
+to checked {integer:value}:
+    @intrinsic("store", {integer:copy}, value)
+    @intrinsic("discard", copy)
+    @intrinsic("store", {integer:copy}, value)
+    @intrinsic("discard", copy)
+to untouched: @intrinsic("discard", 1)
+to running: @intrinsic("discard", 2)
+checked @intrinsic("command line argument count")
+running

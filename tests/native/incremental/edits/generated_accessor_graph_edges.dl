@@ -1,0 +1,11 @@
+integer means: @intrinsic("type", "int")
+function left plus right:
+    after: default
+    replacement: @intrinsic("add", left, right)
+function left times right:
+    before: default
+    replacement: @intrinsic("multiply", left, right)
+class box:
+    members:
+        x as integer
+@intrinsic("return", 0)

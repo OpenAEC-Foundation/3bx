@@ -1,13 +1,38 @@
 import lib/json_rpc.dl
+import ../../support/json_rpc_peer.dl
 
-to get [the|] JSON-RPC id test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+to serve the fixture client:
+    set a to the next fixture message
+    set b to the next fixture message
+    set c to the next fixture message
+    set d to the next fixture message
+    expect fixture JSON (the JSON member named "id" in a) matching "9007199254740993"
+    expect fixture JSON (the JSON member named "method" in a) matching "\"number\""
+    require condition (a lacks JSON member named "params") reporting "Unexpected params member"
+    expect fixture JSON (the JSON member named "id" in b) matching "\"9007199254740993\""
+    expect fixture JSON (the JSON member named "params" in b) matching "null"
+    expect fixture JSON (the JSON member named "id" in c) matching "null"
+    expect fixture JSON (the JSON member named "params" in c) matching "{}"
+    expect fixture JSON (the JSON member named "id" in d) matching "0"
+    require condition (d lacks JSON member named "params") reporting "Unexpected params member"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":\"9007199254740993\",\"result\":{\"kind\":\"string\"}}"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,\"error\":{\"code\":-9007199254740993,\"message\":\"exact\",\"data\":null}}"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":3}"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":4}"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":\"unknown\",\"result\":false}"
+    free a
+    free b
+    free c
+    free d
 
-set script to "import json,sys\ndef read():\n h={}\n while True:\n  line=sys.stdin.buffer.readline()\n  if line==b'\\r\\n': break\n  n,v=line.decode('ascii').split(':',1);h[n.lower()]=v.strip()\n return json.loads(sys.stdin.buffer.read(int(h['content-length'])))\ndef send(m):\n p=json.dumps(m,separators=(',',':')).encode();sys.stdout.buffer.write(b'Content-Length: '+str(len(p)).encode()+b'\\r\\n\\r\\n'+p);sys.stdout.buffer.flush()\na=read();b=read();c=read();d=read()\nassert a['id']==9007199254740993 and a['method']=='number' and 'params' not in a\nassert b['id']=='9007199254740993' and b['params'] is None\nassert c['id'] is None and c['params']=={}\nassert d['id']==0 and 'params' not in d\nsend({'jsonrpc':'2.0','id':'9007199254740993','result':{'kind':'string'}})\nsend({'jsonrpc':'2.0','id':9007199254740993,'error':{'code':-9007199254740993,'message':'exact','data':None}})\nsend({'jsonrpc':'2.0','id':None,'result':3})\nsend({'jsonrpc':'2.0','id':0,'result':4})\nsend({'jsonrpc':'2.0','id':'unknown','result':False})"
-set command to a process command for the JSON-RPC id test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add script as an argument to command
+set arguments to the command line arguments
+if arguments' length > 0:
+    set mode to the argument at 0 in arguments
+    require condition (mode = "script") reporting "Unknown child mode"
+    serve the fixture client
+    exit the program with status 0
+
+set command to the fixture child command for "script"
 launch command and set child to it
 set opened to the result of connecting JSON-RPC to child
 set state to a JSON-RPC session for opened's connection

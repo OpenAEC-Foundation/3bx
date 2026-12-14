@@ -1,0 +1,12 @@
+integer means: @intrinsic("type", "int")
+section [answer] {first} [or] {second}:
+    declares: second
+    result: integer
+    value:
+        42
+[selected] {value} means: @intrinsic("add", value, 1)
+[other] {value} means: value
+[read] selected name means: selected name
+@intrinsic("store", name, 7)
+answer selected name or other name:
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", read selected name))

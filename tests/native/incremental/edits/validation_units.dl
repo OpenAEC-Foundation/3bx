@@ -1,0 +1,4 @@
+dynlex options:
+    messages:
+        variable usage warning:
+            pattern argument assigned before read: "Pattern argument '{name}' is assigned before being read"

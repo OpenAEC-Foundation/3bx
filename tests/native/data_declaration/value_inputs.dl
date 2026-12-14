@@ -1,0 +1,12 @@
+integer means: @intrinsic("type", "int", 32)
+to get initial:
+    @intrinsic("return", 42)
+section answer {name} from {integer:initial value}:
+    declares: name
+    result: integer
+    value: initial value
+function inspect:
+    globals: sample entry
+    execute: @intrinsic("return", sample entry)
+answer sample entry from initial:
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", inspect))

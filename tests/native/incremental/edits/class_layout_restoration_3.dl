@@ -1,0 +1,12 @@
+floating means: @intrinsic("type", "float")
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        a point
+    members:
+        x as integer
+to observe {floating:value}: @intrinsic("discard", value)
+to consume {a point:value}: @intrinsic("discard", value)
+observe 1.0
+consume (@intrinsic("construct", a point, 1))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "int", 32), 1, "%lld\n", @intrinsic("size of", @intrinsic("type of", @intrinsic("construct", a point, 1)))))

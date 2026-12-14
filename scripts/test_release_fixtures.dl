@@ -1,0 +1,41 @@
+import ./vulkan_test_environment.dl
+import ./bounded_test.dl
+
+set args to the command line arguments
+require condition ((args' length = 2) or (args' length = 3)) reporting "Expected the project directory, compiler, and optional --run"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set execute to args' length = 3
+set manifest to the string form of ""
+if execute:
+    check tool result ((the argument at 2 in args) = "--run") reporting "Expected --run"
+    check tool result (the build target is Linux) reporting "Native smoke execution requires private X11 on Linux"
+    set manifest to the test Vulkan manifest
+set root to the test directory
+set directory to project + "/tests/release"
+open the directory at directory and set files to it
+check tool result (files succeeded) reporting (files' error message)
+set names to an empty list of string
+set scanning to true
+loop while scanning:
+    read the next directory entry from files and set entry to it
+    check tool result (entry lookup succeeded) reporting (entry's error message)
+    if entry was absent: set scanning to false
+    else if entry's name ends with "_smoke.dl": append entry's name to names
+sort names stably in bytewise order
+check tool result ((the length of names) > 0) reporting "The installer smoke programs are missing"
+for each name in names:
+    set stem to the substring of name from 0 spanning (name's length - 3) bytes
+    set output to root + "/" + stem + (".out" if execute, else ".ll")
+    set command to the test command for compiler in project with (directory + "/" + name) and "--no-incremental"
+    if not execute: add "--emit-llvm" as an argument to command
+    add "-o" as an argument to command
+    add output as an argument to command
+    require successful command (the test result from command within 30 seconds)
+    if execute:
+        set ran to the test result from (the Vulkan test command for output in project using manifest) within 30 seconds
+        require successful command ran
+        check tool result (ran's standard error is empty) reporting (name + ": " + ran's standard error)
+    print line (formatted "PASS release fixture {name}")
+free names
+remove test tree root

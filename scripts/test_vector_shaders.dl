@@ -1,0 +1,22 @@
+import ./tool_test.dl
+
+set args to the command line arguments
+if args' length != 2:
+    write "Expected a compiler and the project directory.\n" to standard error
+    exit the program with status 2
+set compiler to the absolute test executable for (the argument at 0 in args)
+set project to the argument at 1 in args
+set validator to the executable named "spirv-val"
+require condition (validator was found) reporting "spirv-val is required"
+set root to the test directory
+set output to root + "/vector.spv"
+loop index from 0 to 4:
+    set stage to "--shader-stage=vertex" if index < 2, else "--shader-stage=fragment"
+    set level to "-O0" if (index mod 2) = 0, else "-O2"
+    set command to the test command for compiler in project with "tests/runtime/graphics_shaders/vector.dl", "--emit-spirv", stage, level, "-o" and output
+    set result to the test result from command
+    require successful command result
+    check tool result (result's standard error is empty) reporting (result's standard error)
+    set command to the test command for validator's value in project with "--target-env", "vulkan1.3" and output
+    require successful command (the test result from command)
+remove test tree root

@@ -1,0 +1,10 @@
+integer means: @intrinsic("type", "int")
+function spare {integer:seed}:
+    globals:
+        amount
+    execute:
+        @intrinsic("store", answer, @intrinsic("add", seed, amount))
+        @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", answer))
+to runner: @intrinsic("discard", 0)
+@intrinsic("store", amount, 7)
+runner

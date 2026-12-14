@@ -1,0 +1,6 @@
+integer means: @intrinsic("type", "int")
+to outer value:
+    to inner {integer:value}: @intrinsic("discard", value)
+    @intrinsic("discard", 0)
+to live: @intrinsic("discard", 1)
+live

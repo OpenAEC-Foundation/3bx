@@ -90,6 +90,8 @@ npm test
 
 To test the extension, press F5 in VS Code to launch an Extension Development Host.
 
+From the repository root, `./build/dynlex 'run scripts/generate_logo_assets.dl'` regenerates both extension icons from `resources/branding/dynlex-icon.svg`. The PNG renderer uses GdkPixbuf with its SVG loader.
+
 ## Extension Debug Workspaces (Repo)
 
 - `.vscode/lsp-managed.code-workspace`: managed mode (`dynlex.server.useExternal=false`). Use this for normal extension development.

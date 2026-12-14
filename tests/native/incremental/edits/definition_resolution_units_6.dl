@@ -1,0 +1,4 @@
+@intrinsic("discard", 0)
+[some] [value] means: 3
+[retrieve] means: some value
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "int"), 1, "%d\n", retrieve))

@@ -375,7 +375,11 @@ bool compileIncrementally(
 		std::string previousMatches;
 		std::string previousMatcherKey;
 		if (auto cached = readEntry(failedEntry)) {
-			previousFailure = Json::parse(*cached);
+			auto failure = Json::parse(*cached);
+			if (runInputsMatch(failure, *recording))
+				previousFailure = std::move(failure);
+		}
+		if (previousFailure) {
 			if (const auto &state = previousFailure->at("inference_state"); !state.is_null())
 				summaryStore.observe(
 					state.at("inference_summary_keys"), state.at("inference_body_keys"), state.at("inference_class_keys")
@@ -388,7 +392,8 @@ bool compileIncrementally(
 				previousMatcherKey = previousFailure->at("matcher_key").get<std::string>();
 		}
 		if (!reuseFailedFrontend) {
-			if (auto cached = readProgramManifest(programEntry, retainedPayloads)) {
+			if (auto cached = readProgramManifest(programEntry, retainedPayloads);
+				cached && runInputsMatch(*cached, *recording)) {
 				summaryStore.observe(
 					cached->at("inference_summary_keys"), cached->at("inference_body_keys"), cached->at("inference_class_keys")
 				);

@@ -1,0 +1,55 @@
+import ./convention_scan.dl
+
+to get [the conventions cache at] {string:path}:
+    if not (path is a regular file): return a new JSON value of kind the JSON object kind
+    parse (the test file contents at path) as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting (formatted "Invalid conventions cache: {path}")
+    return the value of parsed
+
+to get [the violations for] {string:path} [cached in] {a pointer to a JSON value:cache}:
+    set entry to the file system entry at path
+    check tool result ((entry lookup succeeded) and (entry supports modification times)) reporting (entry's error message)
+    set stamp to entry's modification time
+    set modified to (stamp's seconds as a 64 bit floating-point number) + ((stamp's nanoseconds as a 64 bit floating-point number) / 1000000000.0)
+    if cache has JSON member named path:
+        set previous to the JSON member named path in cache
+        if (the JSON number named "mtime" in previous) = modified: return the JSON member named "violations" in previous
+    set violations to the convention violations at path
+    set record to a JSON object containing [(JSON number "mtime" is modified), (JSON child "violations" is violations)]
+    set JSON member (JSON child path is record) in cache
+    return violations
+
+print line "Checking code conventions..."
+set args to the command line arguments
+check tool result (args' length > 0) reporting "Usage: dynlex 'run scripts/check_conventions.dl' -- file1 [file2 ...]"
+set cachePath to the string form of "build/.conventions_cache.json"
+set cache to the conventions cache at cachePath
+set paths to an empty list of string
+loop index from 0 to (args' length):
+    set path to the argument at index in args
+    if (path ends with ".cpp") or (path ends with ".hpp") or (path ends with ".c") or (path ends with ".h"):
+        if (path is a regular file) and (not (paths contains path)):
+            set violations to the violations for path cached in cache
+            if violations' length > 0: append path to paths
+create a directory tree at "build" and set created to it
+check tool result (created succeeded) reporting (created's error message)
+write test file cachePath containing (the compact JSON form of cache)
+set files to the length of paths
+if files = 0:
+    print line "No convention violations found (doesn't mean there are none. keep complexity low!)"
+else:
+    sort paths stably in bytewise order
+    print line "Convention violations found:\n"
+    set count to 0
+    for each path in paths:
+        print line (path + ":")
+        set problems to the JSON member named "violations" in (the JSON member named path in cache)
+        loop index from 0 to (problems' length):
+            print line ("  - " + (the JSON text at index index in problems))
+            increment count
+        print line ""
+    print line (formatted "Total: {count} violations in {files} files")
+    print line "read CONVENTIONS.md if you haven't yet!"
+free paths
+free cache
+if files > 0: exit the program with status 1

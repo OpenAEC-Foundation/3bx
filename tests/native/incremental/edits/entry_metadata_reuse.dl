@@ -1,0 +1,14 @@
+integer means: @intrinsic("type", "int")
+payload type means: @intrinsic("type", "int")
+class:
+    patterns:
+        token
+    members:
+        number
+    retain:
+        @intrinsic("return")
+    release:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "release"))
+to report: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))
+@intrinsic("store", item, @intrinsic("construct", token, @intrinsic("cast", 1, payload type)))
+report

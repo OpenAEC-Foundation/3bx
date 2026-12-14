@@ -1,0 +1,4 @@
+import ./resource.dl
+to get create resource:
+    @intrinsic("return", @intrinsic("construct", a resource, 1))
+@intrinsic("discard", @intrinsic("size of", @intrinsic("type of", create resource)))

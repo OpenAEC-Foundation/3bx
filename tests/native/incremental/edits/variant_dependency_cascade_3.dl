@@ -1,0 +1,5 @@
+integer means: @intrinsic("type", "int")
+exposed function callback:
+    execute:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))
+@intrinsic("discard", @intrinsic("call", "libc", "atexit", integer, @intrinsic("function", "callback")))

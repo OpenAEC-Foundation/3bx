@@ -1,0 +1,12 @@
+import lib/std.dl
+class:
+    patterns:
+        [a|] managed number
+    members:
+        value as an integer
+    retain:
+        ignore @intrinsic("lifecycle value")
+    release:
+        ignore @intrinsic("lifecycle value")
+set value to @intrinsic("construct", a managed number, 1)
+@intrinsic("atomic load", the address of value, "relaxed")

@@ -1,0 +1,4 @@
+flex section with saved value [at index|]:
+    replacement:
+        @intrinsic("store", index, value)
+        @intrinsic("execute body")

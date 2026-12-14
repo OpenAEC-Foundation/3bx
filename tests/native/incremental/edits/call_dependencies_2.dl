@@ -1,0 +1,16 @@
+integer means: @intrinsic("type", "int")
+a pointer to pointee means: @intrinsic("add pointer depth", pointee)
+class:
+    patterns:
+        [a|] box
+    members:
+        value
+to get the box pointer from {a pointer to a box:address}:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "touch"))
+    @intrinsic("return", address)
+to unrelated:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))
+@intrinsic("store", instance, @intrinsic("construct", a box, 7))
+@intrinsic("store", result, the box pointer from @intrinsic("address of", instance))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", @intrinsic("property", @intrinsic("dereference", result), "value")))
+unrelated

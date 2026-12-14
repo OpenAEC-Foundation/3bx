@@ -1,0 +1,76 @@
+import ./incremental_edit_test.dl
+
+to [check variable binding units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/binding_units.dl"
+    set source to the test file contents at (fixtures + "/variable_binding_units.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "4 7\n"
+    check tool result ((the build counter "binding_units_evaluated" for cold) >= 2) reporting (cold's statistics)
+    set changed to (source with "\"add\", seed, 0" replaced by "\"add\", seed, 1")
+    write test file main containing changed
+    set value to the checked build of main in project expecting success true
+    check cached build value printed "5 7\n"
+    check tool result ((the build counter "binding_units_reused" for value) >= 2) reporting (value's statistics)
+    check tool result ((the build counter "binding_inputs_reused" for value) >= 1) reporting (value's statistics)
+    check tool result ((the build counter "binding_units_evaluated" for value) = 0) reporting (value's statistics)
+    check tool result ((the build counter "binding_references_classified" for value) = 0) reporting (value's statistics)
+
+    # The same local name in a separate function is an independent query.
+    set extra to (changed with "to get beta" replaced by "    @intrinsic(\"discard\", item)\nto get beta")
+    write test file main containing extra
+    set reference to the checked build of main in project expecting success true
+    check tool result ((the build counter "binding_units_evaluated" for reference) = 1) reporting (reference's statistics)
+    check tool result ((the build counter "binding_units_reused" for reference) >= 1) reporting (reference's statistics)
+
+    # Completed binding products survive a failure in an earlier stage.
+    write test file main containing (extra + "@intrinsic(\n")
+    set initial to the cached build of main in project expecting success false
+    write test file main containing (extra with "\"add\", seed, 1" replaced by "\"add\", seed, 3")
+    set recovered to the checked build of main in project expecting success true
+    check cached build recovered printed "7 7\n"
+    check tool result ((the build counter "binding_units_evaluated" for recovered) = 0) reporting (recovered's statistics)
+    check tool result ((the build counter "binding_units_reused" for recovered) >= 2) reporting (recovered's statistics)
+
+to [check variable binding environments] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/binding_globals.dl"
+    set source to the test file contents at (fixtures + "/variable_binding_environments.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "2 10\n"
+    set changed to (source with "item, 10" replaced by "item, 20")
+    write test file main containing changed
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "2 20\n"
+    check tool result ((the build counter "binding_units_evaluated" for edited) = 0) reporting (edited's statistics)
+
+    # Removing global visibility changes the global query and update's local
+    # query, while the independent function's same-named local stays reusable.
+    write test file main containing (changed with "        item\n" replaced by "        other\n")
+    set invalid to the checked build of main in project expecting success false
+    check tool result ((the build counter "binding_units_reused" for invalid) >= 1) reporting (invalid's statistics)
+    write test file main containing changed
+    set verified to the checked build of main in project expecting success true
+
+    # A nested global reader can reach an ancestor's implicit binding. The
+    # binding domains must join before deciding whether that is a capture.
+    set main to root + "/binding_nested_global.dl"
+    set source to the test file contents at (fixtures + "/variable_binding_environments_2.dl")
+    write test file main containing source
+    set failed to the checked build of main in project expecting success false
+    check tool result ((failed's diagnostics) contains "cannot capture outer local variable") reporting "Variable binding environments failed"
+    write test file main containing ("@intrinsic(\"store\", item, 9)\n" + source)
+    set repaired to the checked build of main in project expecting success true
+    write test file main containing source
+    set verified to the checked build of main in project expecting success false
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0 --check=all"
+check variable binding units in project with fixtures
+check variable binding environments in project with fixtures
+remove test tree root

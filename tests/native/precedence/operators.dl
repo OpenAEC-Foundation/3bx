@@ -1,0 +1,24 @@
+integer means: @intrinsic("type", "int")
+
+function set variable to value:
+    replacement:
+        @intrinsic("store", variable, value)
+
+function print value:
+    replacement:
+        @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", value))
+
+function left plus right:
+    after: default
+    replacement:
+        @intrinsic("add", left, right)
+
+function left minus right:
+    after: default
+    replacement:
+        @intrinsic("subtract", left, right)
+
+function left times right:
+    before: default
+    replacement:
+        @intrinsic("multiply", left, right)

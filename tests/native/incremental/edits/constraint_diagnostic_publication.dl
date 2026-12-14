@@ -1,0 +1,16 @@
+function return value:
+    replacement: @intrinsic("return", value)
+to get left - right:
+    return @intrinsic("subtract", left, right)
+to get value adjusted:
+    return value
+to get the tested form of value:
+    return value - 1 adjusted
+function [tested type]:
+    execute:
+        @intrinsic("discard", the tested form of 4)
+        @intrinsic("return", @intrinsic("type", "int", 32))
+to consume {tested type:value}: @intrinsic("discard", value)
+consume 1
+@intrinsic("discard", tested type)
+to unused: @intrinsic("discard", 0)

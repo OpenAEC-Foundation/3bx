@@ -1,3 +1,14 @@
+// Embedded programs own separate semantic scopes. A changed input can replace
+// their entry IR even when every function in the parent retains its signature.
+bool runInputsMatch(const Json &prior, RecordingFileSystem &files) {
+	for (const auto &path : prior.at("run_inputs").get_ref<const Json::array_t &>()) {
+		const auto &name = path.get_ref<const std::string &>();
+		if (files.observe(name) != prior.at("files").at(name))
+			return false;
+	}
+	return true;
+}
+
 bool observationsStillEquivalent(
 	const Json &previous, RecordingFileSystem &files, const ParseContext &context, std::string &cachedDiagnostics,
 	bool &configOnlyChange

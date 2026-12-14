@@ -1,0 +1,52 @@
+import ./native_abi.dl
+
+set args to the command line arguments
+require condition (args' length = 3) reporting "Expected the project directory, compiler and random corpus name"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set corpus to the argument at 2 in args
+set normal to corpus = "normal_distribution"
+check tool result (normal or (corpus = "mersenne_twister64")) reporting corpus
+set chain to the native ABI toolchain for compiler using "CXX"
+set root to the test directory
+set fixture to project + "/tests/integration/" + corpus + "_native/abi.dl"
+set source to project + "/tests/native/" + corpus + "_corpus.cpp"
+set output to root + "/abi.ll"
+set object to root + "/abi.o"
+set binary to root + ("/corpus.exe" if the build target is Windows, else "/corpus")
+require successful command (the native ABI result from (the test command for compiler in project with fixture, "--emit-llvm", "--no-main", "-O2", "-ffp-contract=off", "-o" and output) using chain)
+set ir to the test file contents at output
+set lines to the ABI header lines
+if normal:
+    add ABI alias "SEED32" for "abi_seed_normal_MT32_at_" containing "" from ir to lines
+    add ABI alias "SEED64" for "abi_seed_normal_MT64_at_" containing "" from ir to lines
+    add ABI alias "NEXT32" for "abi_next_normal_MT32_at_" containing "" from ir to lines
+    add ABI alias "NEXT64" for "abi_next_normal_MT64_at_" containing "" from ir to lines
+    add ABI alias "RESET" for "abi_reset_normal_at_" containing "" from ir to lines
+    add ABI alias "RAW32" for "abi_next_raw_MT32_at_" containing "" from ir to lines
+    add ABI alias "RAW64" for "abi_next_raw_MT64_at_" containing "" from ir to lines
+else:
+    add ABI alias "SEED" for "abi_seed_Mersenne_Twister_64_at_" containing "" from ir to lines
+    add ABI alias "NEXT" for "abi_next_64_bit_unsigned_integer_from_Mersenne_Twister_64_at_" containing "" from ir to lines
+    add ABI alias "FRACTION64" for "abi_next_64_bit_unit_fraction_from_Mersenne_Twister_64_at_" containing "" from ir to lines
+    add ABI alias "FRACTION32" for "abi_next_32_bit_unit_fraction_from_Mersenne_Twister_64_at_" containing "" from ir to lines
+write test file (root + "/abi_symbols.h") containing ((lines joined with "\n") + "\n")
+free lines
+for each level in ["-O0", "-O2", "-O3"]:
+    require successful command (the native ABI result from (the test command for compiler in project with fixture, "--emit-object", "--no-main", level, "-ffp-contract=off", "-o" and object) using chain)
+    set link to the test command for chain's driver in project with "-std=c++20", "-I", root, "-I" and (project + "/tests/native")
+    if normal:
+        require successful command (the native ABI result from (the test command for compiler in project with fixture, "--emit-llvm", "--no-main", level, "-ffp-contract=off", "-o" and output) using chain)
+        set optimized to the test file contents at output
+        for each op in ["log", "sqrt"]:
+            check tool result (optimized contains (formatted "@llvm.{op}.f32")) reporting (formatted "Missing {op}.f32 at {level}")
+            check tool result (not (optimized contains (formatted "@llvm.{op}.f64"))) reporting (formatted "Widened {op} to f64 at {level}")
+        add level as an argument to link
+        add "-ffp-contract=off" as an argument to link
+    else:
+        add "-O2" as an argument to link
+    for each item in [source, object, (the string form of "-o"), binary]:
+        add item as an argument to link
+    require successful command (the native ABI result from link using chain)
+    require successful command (the native ABI result from (the test command for binary in root) using chain)
+remove test tree root

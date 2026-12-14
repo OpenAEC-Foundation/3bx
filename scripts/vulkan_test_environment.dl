@@ -1,0 +1,206 @@
+import ./tool_test.dl
+import lib/path.dl
+import lib/sort.dl
+
+to get [the test environment value] {C string:name} [defaulting to] {a value:defaultValue}:
+    set variable to the environment variable named name
+    check tool result (variable succeeded) reporting (variable's error message)
+    if (variable was found) and (variable's value is not empty): return variable's value
+    return the string form of defaultValue
+
+to get [the Vulkan home for account] {string:account}:
+    if the build target is Windows:
+        set drive to the test environment value "HOMEDRIVE" defaulting to ""
+        set relativeHome to the test environment value "HOMEPATH" defaulting to ""
+        set home to the test environment value "USERPROFILE" defaulting to (drive + relativeHome)
+        check tool result (home is not empty) reporting "Cannot determine the Windows user profile"
+        set username to the test environment value "USERNAME" defaulting to ""
+        if (account is empty) or (account = username): return home
+        set profileName to the filename of home using the Windows path style
+        check tool result ((profileName succeeded) and (profileName's value = username)) reporting (formatted "Cannot resolve the home directory of {account}")
+        set parent to the parent path of home using the Windows path style
+        check tool result (parent succeeded) reporting (parent's error message)
+        return parent's value + "/" + account
+    set name to account
+    if name is empty:
+        set home to the test environment value "HOME" defaulting to ""
+        if home is not empty: return home
+        set identity to a process command for "id"
+        add "-un" as an argument to identity
+        set user to the test result from identity
+        require successful command user
+        set name to user's standard output trimmed
+    if the build target is Linux:
+        set query to a process command for "getent"
+        add "passwd" as an argument to query
+        add name as an argument to query
+        set result to the test result from query
+        require successful command result
+        set fields to result's standard output split at ":"
+        check tool result ((the length of fields) = 7) reporting (formatted "Invalid account record for {name}")
+        set home to the item at 5 in fields
+        free fields
+        return home
+    set query to a process command for "dscacheutil"
+    for each option in ["-q", "user", "-a", "name"]: add option as an argument to query
+    add name as an argument to query
+    set result to the test result from query
+    require successful command result
+    set lines to result's standard output split at "\n"
+    for each line in lines:
+        if line starts with "dir: ":
+            set home to the substring of line from 5 spanning (line's length - 5) bytes
+            free lines
+            return home
+    check tool result false reporting (formatted "Cannot resolve the home directory of {name}")
+    return the string form of ""
+
+to get [the Vulkan test home]:
+    return the Vulkan home for account (the string form of "")
+
+to get [the Vulkan directory list]:
+    set home to the Vulkan test home
+    set separator to the string form of (";" if the build target is Windows, else ":")
+    set config to the test environment value "XDG_CONFIG_HOME" defaulting to (home + "/.config")
+    set data to the test environment value "XDG_DATA_HOME" defaulting to (home + "/.local/share")
+    set configurations to (the test environment value "XDG_CONFIG_DIRS" defaulting to "/etc/xdg") split at separator
+    set shares to (the test environment value "XDG_DATA_DIRS" defaulting to ("/usr/local/share" + separator + "/usr/share")) split at separator
+    set paths to an empty list of string
+    for each group in [configurations, shares]:
+        if group = configurations: append (config + "/vulkan/icd.d") to paths
+        else:
+            append "/usr/local/etc/vulkan/icd.d" to paths
+            append "/etc/vulkan/icd.d" to paths
+            append (data + "/vulkan/icd.d") to paths
+        for each part in group:
+            set path to (the string form of "vulkan/icd.d") if part is empty, else (part + "/vulkan/icd.d")
+            append (the string form of path) to paths
+    free configurations
+    free shares
+    return paths
+
+to get [the Vulkan path for] {string:path}:
+    set expanded to path
+    if path starts with "~":
+        if the build target is Windows: set expanded to path with "\\" replaced by "/"
+        set slash to the index of "/" in expanded
+        if slash < 0: set slash to expanded's length
+        set account to the substring of expanded from 1 spanning (slash - 1) bytes
+        set tail to the substring of expanded from slash spanning (expanded's length - slash) bytes
+        set expanded to (the Vulkan home for account account) + tail
+    set file to the file system entry at expanded
+    check tool result (file lookup succeeded) reporting (file's error message)
+    check tool result ((file is a regular file) or (file is a symbolic link)) reporting (formatted "Vulkan driver manifest does not exist: {expanded}")
+    if the build target is Windows:
+        set native to @intrinsic("call", "libc", "_fullpath", a C string, 0 as a pointer, the data of expanded, 0 as a word sized integer)
+    else:
+        set native to @intrinsic("call", "libc", "realpath", a C string, the data of expanded, 0 as a pointer)
+    check tool result (native != (0 as a C string)) reporting (formatted "Cannot resolve Vulkan driver manifest {expanded}")
+    set result to a new string buffer containing (the length of native) bytes
+    copy (the string form of native) into the data of result at offset 0
+    deallocate native
+    set resolved to the file system entry at result
+    check tool result (resolved lookup succeeded) reporting (resolved's error message)
+    check tool result (resolved is a regular file) reporting (formatted "Vulkan driver manifest is not a file: {result}")
+    return result
+
+to get [the architecture qualifiers for] {string:architecture}:
+    if (architecture = "aarch64") or (architecture = "arm64"): return the string form of " aarch64 arm64 "
+    if (architecture = "amd64") or (architecture = "x86_64"): return the string form of " amd64 x86_64 "
+    if architecture = "armv7l": return the string form of " arm armhf armv7 armv7l "
+    if (architecture = "i386") or (architecture = "i686"): return the string form of " i386 i486 i586 i686 x86 "
+    return " " + architecture + " "
+
+to get [the Lavapipe manifest under] {a pointer to a list:directories} [for] {string:machine}:
+    set matches to an empty list of string
+    set others to an empty list of string
+    set architecture to the lowercase form of machine
+    set qualifiers to the architecture qualifiers for architecture
+    for each directory in directories:
+        set file to the file system entry at directory
+        check tool result (file lookup succeeded) reporting (file's error message)
+        if (file is a directory) or (file is a symbolic link):
+            open the directory at directory and set listing to it
+            check tool result (listing succeeded) reporting (listing's error message)
+            set names to an empty list of string
+            set scanning to true
+            loop while scanning:
+                read the next directory entry from listing and set entry to it
+                check tool result (entry lookup succeeded) reporting (entry's error message)
+                if entry was absent: set scanning to false
+                else if (entry's name starts with "lvp_icd") and (entry's name ends with ".json"): append entry's name to names
+            sort names stably in bytewise order
+            for each name in names:
+                set path to directory + "/" + name
+                if name = "lvp_icd.json":
+                    free names
+                    free matches
+                    free others
+                    return the Vulkan path for path
+                set tag to the lowercase form of (the substring of name from 0 spanning (name's length - 5) bytes)
+                if tag starts with "lvp_icd.": set tag to the substring of tag from 8 spanning (tag's length - 8) bytes
+                if qualifiers contains (" " + tag + " "): append path to matches
+                else: append path to others
+            free names
+    set joined to matches joined with ", "
+    check tool result ((the length of matches) < 2) reporting (formatted "multiple Lavapipe ICD manifests match {architecture}: {joined}")
+    if (the length of matches) = 1:
+        set result to the Vulkan path for (the item at 0 in matches)
+        free matches
+        free others
+        return result
+    set joined to others joined with ", "
+    check tool result ((the length of others) = 0) reporting (formatted "Lavapipe ICD manifests were found, but none match {architecture}: {joined}")
+    check tool result false reporting "no Lavapipe ICD manifest was found"
+    return the string form of ""
+
+to get [the MoltenVK manifest under] {string:prefix}:
+    return the Vulkan path for (prefix + "/etc/vulkan/icd.d/MoltenVK_icd.json")
+
+to get [the Homebrew Vulkan manifest from] {process command:command}:
+    add "--prefix" as an argument to command
+    add "molten-vk" as an argument to command
+    set result to the test result from command
+    require successful command result
+    set prefix to result's standard output trimmed
+    set style to the native path style
+    check tool result (style succeeded) reporting (style's error message)
+    set absolute to whether prefix is an absolute path using (style's value)
+    check tool result ((absolute succeeded) and (absolute's value) and (not (prefix contains "\n"))) reporting (formatted "Homebrew returned an invalid prefix for molten-vk: {prefix}")
+    return the MoltenVK manifest under prefix
+
+to get [the test Vulkan manifest]:
+    set override to the test environment value "DYNLEX_TEST_VULKAN_ICD" defaulting to ""
+    if override is not empty: return the Vulkan path for override
+    if the build target is Linux:
+        set command to a process command for "uname"
+        add "-m" as an argument to command
+        set result to the test result from command
+        require successful command result
+        set directories to the Vulkan directory list
+        set manifest to the Lavapipe manifest under directories for (result's standard output trimmed)
+        free directories
+        return manifest
+    if the build target is macOS:
+        return the Homebrew Vulkan manifest from (a process command for "brew")
+    check tool result false reporting "Vulkan test driver discovery requires Linux or macOS"
+    return the string form of ""
+
+to [use Vulkan manifest] {string:manifest} [for] {process command:command}:
+    set environment variable "VK_DRIVER_FILES" of command to manifest
+    set environment variable "VK_ICD_FILENAMES" of command to manifest
+
+to [select private X11 for] {process command:command}:
+    unset environment variable "WAYLAND_DISPLAY" of command
+    unset environment variable "WAYLAND_SOCKET" of command
+    set environment variable "XDG_SESSION_TYPE" of command to "x11"
+
+to get [the Vulkan test command for] {string:executable} [in] {string:directory} [using] {string:manifest}:
+    if the build target is Linux:
+        set command to the test command for "xvfb-run" in directory with "--auto-servernum", "--error-file=/dev/stderr", "--server-args=-screen 0 128x64x24" and executable
+        select private X11 for command
+    else:
+        check tool result (the build target is macOS) reporting "Native Vulkan tests require Linux or macOS"
+        set command to the test command for executable in directory
+    use Vulkan manifest manifest for command
+    return command

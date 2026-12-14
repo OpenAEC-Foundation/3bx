@@ -1,0 +1,10 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        box
+    members:
+        number as integer
+to healthy: @intrinsic("discard", 0)
+to consume {value}: @intrinsic("discard", @intrinsic("cast", value, box))
+healthy
+consume @intrinsic("command line argument count")

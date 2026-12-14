@@ -1,0 +1,28 @@
+import ./shader_test.dl
+
+# spirv-dis prints a definition as "%id = OpName operands".
+to get [the shader definition of] {string:identifier} [in lines] {a pointer to a list:lines}:
+    set prefix to identifier + " = "
+    loop index from 0 to (the length of lines):
+        set line to (the item at index in lines) trimmed
+        if line starts with prefix:
+            return the substring of line from prefix's length spanning (line's length - prefix's length) bytes
+    check tool result false reporting (formatted "Missing SPIR-V definition for {identifier}")
+    return the string form of ""
+
+to get [shader word] {integer:index} [of] {string:instruction}:
+    set words to instruction split at " "
+    check tool result (index < (the length of words)) reporting instruction
+    set word to the item at index in words
+    free words
+    return word
+
+to get [the scalar and lane description of shader variable] {string:identifier} [in lines] {a pointer to a list:lines}:
+    set variable to the shader definition of identifier in lines lines
+    set pointerType to the shader definition of (shader word 1 of variable) in lines lines
+    check tool result (pointerType starts with "OpTypePointer ") reporting pointerType
+    set kind to the shader definition of (shader word 2 of pointerType) in lines lines
+    if kind starts with "OpTypeVector ":
+        set scalar to the shader definition of (shader word 1 of kind) in lines lines
+        return (scalar + "/") + (shader word 2 of kind)
+    return kind + "/1"

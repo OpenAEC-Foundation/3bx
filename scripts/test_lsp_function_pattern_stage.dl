@@ -1,0 +1,25 @@
+import ./lsp_test.dl
+
+to get [the rendered test tokens for] {string:path} [using] {a pointer to an LSP client:client}:
+    set document to an LSP text document identifier for (the test URI for path)
+    set result to the test LSP result of "dynlex/renderSemanticTokens" with document using client
+    set text to the text of result
+    free result
+    return text
+
+to [test editor function pattern stage] {string:server} [in] {string:project}:
+    set source to project + "/tests/required/function_semantics_with_global_pattern_failure/main.dl"
+    set original to the test file contents at source
+    set client to the test LSP client for server in project
+    open test LSP document source containing original using client
+    set rendered to the rendered test tokens for source using client
+    check tool result (rendered contains "<patternDefinition> squared</patternDefinition>") reporting rendered
+    check tool result (rendered contains "<variable>value</variable>") reporting rendered
+    check tool result (not (rendered contains "<function>square x</function>")) reporting rendered
+    check tool result (not (rendered contains "<variable>x</variable>")) reporting rendered
+    set unresolved to original with "@intrinsic(\"return\", value)" replaced by "missing value"
+    send full test edit to source at version 2 with unresolved using client
+    set rendered to the rendered test tokens for source using client
+    check tool result (not (rendered contains "<patternDefinition>")) reporting rendered
+    check tool result (not (rendered contains "<variable>")) reporting rendered
+    finish LSP test using client

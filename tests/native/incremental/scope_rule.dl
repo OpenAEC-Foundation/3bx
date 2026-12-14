@@ -1,0 +1,12 @@
+integer means: @intrinsic("type", "int", 32)
+{integer:bits} bit means: @intrinsic("type", "any", bits)
+numbers are properties means: @intrinsic("number rule", properties)
+function a matrix:
+    execute:
+        in this function, by default:
+            numbers are 32 bit
+        @intrinsic("return", 1.0)
+function advance {@intrinsic("type", "float", 64):seconds}:
+    execute:
+        @intrinsic("return", @intrinsic("divide", @intrinsic("multiply", seconds, 6.28), 0.85))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%f\n", advance @intrinsic("cast", @intrinsic("call", "libc", "atoi", integer, "2"), @intrinsic("type", "float", 64))))

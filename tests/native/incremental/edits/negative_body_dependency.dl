@@ -1,0 +1,4 @@
+integer means: @intrinsic("type", "int")
+to spare {integer:seed}: @intrinsic("discard", seed)
+to runner: @intrinsic("discard", 0)
+runner

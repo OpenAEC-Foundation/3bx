@@ -1,0 +1,97 @@
+import ./profile_hits.dl
+import ./import_test.dl
+
+to get [the profile attempt for] {string:relative} [in] {string:root} [using] {string:compiler} [at] {integer:frequency} [writing] {string:prefix}:
+    set binary to prefix + ".out"
+    set data to prefix + ".data"
+    set preflight to the test result from (the test command for compiler in root with relative, "-o" and binary)
+    if preflight's exit code != 0: return preflight
+    set record to the test command for "perf" in root with "record", "-o", data, "-F", (the string form of frequency), "-g", "--", compiler, relative, "-o" and binary
+    set recorded to the test result from record
+    if recorded's exit code != 0: return recorded
+    set report to the test command for "perf" in root with "report", "-i", data, "--stdio", "--no-children", "--call-graph", "none", "--no-demangle", "-F", "sample,symbol,dso", "-t", ";", "--percent-limit" and "0.01"
+    return the test result from report
+
+to get [the profile page for] {a pointer to a JSON value:hits} [with] {a pointer to a JSON value:files} [and failures] {a pointer to a list:failures} [at] {integer:frequency} [under] {string:root}:
+    set records to the ranked profile entries in hits
+    set sources to the ranked profile entries in files
+    set count to the length of records
+    set maximum to (the JSON number named "hits" in (the item at 0 in records)) as an integer
+    set total to 0
+    for each source in sources: add ((the JSON number named "hits" in source) as an integer) to total
+    set area to @intrinsic("construct", a heatmap area, 0.0, 0.0, 100.0, 100.0)
+    set rectangles to a new JSON value of kind the JSON array kind
+    partition profile records records from 0 until (500 if count > 500, else count) inside area vertically true into rectangles
+    set json to (the compact JSON form of rectangles) with "<" replaced by "\\u003c"
+    set template to the test file contents at (root + "/scripts/profile_main_heatmap.html")
+    set html to template with "@@SOURCES@@" replaced by (the string form of (files' length + (the length of failures)))
+    set html to html with "@@SUCCEEDED@@" replaced by (the string form of (files' length))
+    set html to html with "@@FAILED@@" replaced by (the string form of (the length of failures))
+    set html to html with "@@HITS@@" replaced by (the string form of total)
+    set html to html with "@@FREQUENCY@@" replaced by (the string form of frequency)
+    set html to html with "@@MAX_HITS@@" replaced by (the string form of maximum)
+    set html to html with "@@RECTANGLES@@" replaced by json
+    set html to html with "@@FUNCTION_ROWS@@" replaced by (the profile rows for records up to (300 if count > 300, else count))
+    set html to html with "@@SOURCE_ROWS@@" replaced by (the profile rows for sources up to (the length of sources))
+    set failed to failures joined with ""
+    if failed is empty: set failed to the string form of "<tr><td colspan=\"3\">None</td></tr>"
+    set html to html with "@@FAILURE_ROWS@@" replaced by failed
+    free rectangles
+    free records
+    free sources
+    return html
+
+set options to the tool options taking "--compiler --output --tmp-dir --frequency --max-mains" and flags "--include-system"
+set root to the repository root
+set compiler to the default compiler in root for options
+set directory to the option "--tmp-dir" in options defaulting to "/tmp/dynlex_main_hits"
+set target to the option "--output" in options defaulting to "docs/profiling/main_function_hits_heatmap.html"
+set output to the resolved tool path for target relative to root
+set frequency to the integer option "--frequency" in options defaulting to 999
+set limit to the integer option "--max-mains" in options defaulting to 0
+set includeSystem to options has JSON member named "--include-system"
+free options
+set style to the native path style
+set parent to the parent path of output using style's value
+check tool result (parent succeeded) reporting (parent's error message)
+create import directory (parent's value)
+create import directory directory
+set filename to the filename of compiler using style's value
+check tool result (filename succeeded) reporting (filename's error message)
+set graph to a new JSON value of kind the JSON object kind
+set mains to the repository entry points in root using compiler within 30000 milliseconds recording graph
+free graph
+set count to the length of mains
+if (limit > 0) and (count > limit): set count to limit
+check tool result (count > 0) reporting "No main .dl files discovered."
+set cache to a new JSON value of kind the JSON object kind
+set hits to a new JSON value of kind the JSON object kind
+set files to a new JSON value of kind the JSON object kind
+set failures to an empty list of string
+loop index from 0 to count:
+    set relative to the relative source path for (the item at index in mains) in root
+    print line (formatted "[{index + 1}/{count}] profiling {relative}")
+    set result to the profile attempt for relative in root using compiler at frequency writing (formatted "{directory}/profile_{index}")
+    if result's exit code != 0:
+        set reason to the first failure line in (result's standard error)
+        set label to the profile HTML for relative
+        set detail to the profile HTML for reason
+        append (formatted "<tr><td>{label}</td><td>{result's exit code}</td><td class=\"mono\">{detail}</td></tr>") to failures
+        write (formatted "{relative}: {reason}\n") to standard error
+    else:
+        set total to 0
+        set rows to result's standard output split at "\n"
+        for each row in rows:
+            add (the profile sample count from row for (filename's value) including system includeSystem cached in cache adding to hits) to total
+        free rows
+        set entry to a JSON object containing [(JSON text "name" is relative), (JSON number "hits" is total)]
+        set JSON member (JSON child relative is entry) in files
+check tool result (hits' length > 0) reporting "No function hits collected."
+set html to the profile page for hits with files and failures failures at frequency under root
+write test file output containing html
+print line (formatted "wrote: {output}")
+free mains
+free failures
+free cache
+free hits
+free files

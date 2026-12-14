@@ -1,0 +1,47 @@
+import ./process_child.dl
+import lib/time.dl
+import lib/uri_bytes.dl
+
+# The peer writes directly to the inherited descriptors so partial writes, binary
+# bytes and pipe readiness are independent of the process library being tested.
+to write fixture bytes {string:data} to descriptor {integer:descriptor}:
+    if the build target is Windows:
+        require condition (@intrinsic("call", "libc", "_setmode", an integer, descriptor, 32768) != -1) reporting "Could not set binary output mode"
+    set offset to 0
+    loop while offset < data's length:
+        set buffer to (the data of data) + offset
+        set remaining to data's length - offset
+        set count to 0 as a word sized integer
+        if the build target is Windows:
+            set count to @intrinsic("call", "libc", "_write", an integer, descriptor, buffer, remaining as a 32 bit unsigned integer) as a word sized integer
+        else:
+            set count to @intrinsic("call", "libc", "write", a word sized integer, descriptor, buffer, remaining as a word sized unsigned integer)
+        if count < 0:
+            require condition ((the native C error number) = 4) reporting "Could not write fixture output"
+        else:
+            require condition (count > 0) reporting "Pipe write made no progress"
+            add (count as an integer) to offset
+
+to get [the size of the fixture input]:
+    set size to 0
+    loop while true:
+        read a chunk from the standard input and set chunk to it
+        require condition (chunk succeeded) reporting "Could not read fixture input"
+        add chunk's contents's length to size
+        if chunk reached the end of file:
+            return size
+
+to get a fixture buffer of {integer:size} copies of byte {integer:value}:
+    set data to a new string buffer containing size bytes
+    ignore @intrinsic("call", "libc", "memset", a pointer, the data of data, value, size as a word sized unsigned integer)
+    return data
+
+to get the fixture bytes from hex {string:hex}:
+    require condition ((hex's length mod 2) = 0) reporting "Fixture hex needs two digits per byte"
+    set data to a new string buffer containing (hex's length / 2) bytes
+    loop index from 0 to data's length:
+        set high to the URI hexadecimal value of ((the character at (index * 2) in hex) as an integer)
+        set low to the URI hexadecimal value of ((the character at (index * 2 + 1) in hex) as an integer)
+        require condition (high >= 0 and low >= 0) reporting "Invalid fixture hex digit"
+        store ((high * 16 + low) as a byte) into the data of data at index
+    return data

@@ -1,0 +1,98 @@
+import ./import_test.dl
+import ./lsp_test.dl
+
+to [check package action for] {string:input} [in] {string:root} [using] {string:compiler}:
+    set client to the test LSP client for compiler in root
+    open test LSP document input containing (the string form of "import widget/main.dl\n") using client
+    set diagnostics to the current editor report for input using client
+    check tool result ((the number of JSON items in diagnostics) > 0) reporting "Expected an unresolved package diagnostic"
+    set first to the JSON value at index 0 in diagnostics
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for input)) to params
+    add JSON-RPC member "range" containing (a copy of JSON node (the JSON member named "range" in first)) to params
+    set context to a new JSON-RPC object
+    add JSON-RPC member "diagnostics" containing (a copy of JSON node diagnostics) to context
+    add JSON-RPC member "context" containing context to params
+    set actions to the test LSP result of "textDocument/codeAction" with params using client
+    set found to false
+    loop index from 0 to (the number of JSON items in actions):
+        set action to the JSON value at index index in actions
+        if action has JSON member named "command":
+            set invocation to the JSON member named "command" in action
+            if (the JSON text named "command" in invocation) = "dynlex.addLibrary":
+                set arguments to the JSON member named "arguments" in invocation
+                if (the number of JSON items in arguments) = 1:
+                    if (the JSON text at index 0 in arguments) = "widget": set found to true
+    check tool result found reporting (the compact JSON form of actions)
+    free actions
+    finish LSP test using client
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set temporary to the test directory
+set root to temporary + "/project"
+set unrelated to temporary + "/unrelated"
+make test directory unrelated
+set package to root + "/.dynlex/packages/example"
+set helper to root + "/.dynlex/packages/helper"
+create import directory (package + "/api")
+create import directory (helper + "/api")
+make test directory (root + "/ui")
+write test file (package + "/api/main.dl") containing "import helper/main.dl\nimport ./helper.dl\nanswer means: helper\n"
+write test file (package + "/api/helper.dl") containing "helper means: shared answer\n"
+write test file (package + "/dynlex.json") containing "{\"schema\":1,\"dependencies\":{}}"
+write test file (helper + "/api/main.dl") containing "shared answer means: 42\n"
+write test file (root + "/ui/main.dl") containing "answer means: 0\n"
+set fixtures to project + "/tests/native/package_imports"
+write test file (root + "/dynlex.json") containing (the test file contents at (fixtures + "/dynlex.json"))
+set lock to the test file contents at (fixtures + "/dynlex.lock")
+set locked to root + "/dynlex.lock"
+write test file locked containing lock
+set main to root + "/main.dl"
+write test file main containing "import lib/std.dl\nimport ui/main.dl\nprint line answer\n"
+set minimal to root + "/minimal.dl"
+write test file minimal containing "import ui/main.dl\n@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", @intrinsic(\"type\", \"int\", 32), 1, \"%d\\n\", answer))\n"
+set program to root + ("/program.exe" if the build target is Windows, else "/program.out")
+for each level in ["-O0", "-O2"]:
+    for each cached in [false, true]:
+        set command to the test command for compiler in unrelated with minimal, level, "-o" and program
+        if cached:
+            add "--cache-dir" as an argument to command
+            add (root + "/minimal-cache") as an argument to command
+        else:
+            add "--no-incremental" as an argument to command
+        require successful command (the test result from command)
+        set ran to the test result from (the test command for program in unrelated)
+        require successful command ran
+        check ran printed "42\n"
+
+set command to the test command for compiler in unrelated with main, "--cache-dir", (root + "/compiler-cache"), "-o" and program
+require successful command (the test result from command)
+set ran to the test result from (the test command for program in unrelated)
+require successful command ran
+check ran printed "42\n"
+set graph to the dependency report from (the test result from (the test command for compiler in unrelated with main and "--dump-dependencies")) expecting completion true
+check dependency report graph includes (package + "/api/helper.dl") in "sources"
+free graph
+make test directory (package + "/next")
+write test file (package + "/next/main.dl") containing "answer means: 84\n"
+# Both packages expose api/*. Replace only the importing package's exports.
+set original to the string form of "\"exports\": { \"*\": \"api/*\" },\n      \"dependencies\": { \"helper\": \"helper\" }"
+set changed to original with "api/*" replaced by "next/*"
+write test file locked containing (lock with original replaced by changed)
+require successful command (the test result from command)
+set ran to the test result from (the test command for program in unrelated)
+require successful command ran
+check ran printed "84\n"
+set privateExports to original with "\"*\": \"api/*\"" replaced by "\"public.dl\": \"api/main.dl\""
+set restricted to lock with original replaced by privateExports
+write test file locked containing restricted
+for each message in ["does not export", "lockfile"]:
+    if (the string form of message) = "lockfile": remove test tree locked
+    set failed to the test result from command
+    check tool result ((failed's exit code != 0) and ((failed's standard error + failed's standard output) contains message)) reporting (failed's standard error)
+write test file locked containing restricted
+check package action for (root + "/missing.dl") in root using compiler
+remove test tree temporary

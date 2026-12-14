@@ -1,0 +1,4 @@
+dynlex options:
+    messages:
+        variable usage warning:
+            pattern argument assigned before read: "Old warning {name}"

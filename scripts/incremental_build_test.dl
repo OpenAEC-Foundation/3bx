@@ -1,0 +1,106 @@
+import ./bounded_test.dl
+import lib/json.dl
+
+class:
+    patterns:
+        [an|] incremental test build
+    members:
+        statistics as a string
+        diagnostics as a string
+        output as a string
+
+class:
+    patterns:
+        [an|] incremental test project
+    members:
+        compiler as a string
+        directory as a string
+        entry as a string
+        flags as a string
+        temporary directory as a string
+        product as a string
+
+to get [the incremental test project in] {string:root} [for] {string:compiler} [named] {a value:name} [at] {a value:flags}:
+    set entry to formatted "{root}/{name}.dl"
+    set path to root + "/program"
+    if the build target is Windows: add ".exe" to path
+    return @intrinsic("construct", an incremental test project, compiler, root, entry, the string form of flags, the string form of "", path)
+
+to get [the incremental build with errors] {string:errors} [and product] {string:output}:
+    set lines to errors split at "\n"
+    set statistics to the string form of ""
+    set diagnostics to an empty list of string
+    for each line in lines:
+        if line starts with "incremental: ":
+            check tool result (statistics is empty) reporting "Compiler emitted duplicate incremental statistics"
+            set statistics to the substring of line from 13 spanning (line's length - 13) bytes
+        else:
+            append line to diagnostics
+    free lines
+    set report to diagnostics joined with "\n"
+    free diagnostics
+    return @intrinsic("construct", an incremental test build, statistics, report, output)
+
+to get [the test build of] {an incremental test project:project} [cached] {boolean:cached} [expecting success] {boolean:success}:
+    set cache to (project's directory + "/cache") if cached, else (the string form of "")
+    return the test build of project using cache cache expecting success success
+
+to get [the test build of] {an incremental test project:project} [using cache] {string:cache} [expecting success] {boolean:success}:
+    set cached to not (cache is empty)
+    set directory to project's directory
+    set path to project's product
+    if not cached: set path to directory + ("/clean.exe" if the build target is Windows, else "/clean")
+    set command to the test command for (project's compiler) in directory with (project's entry)
+    if not (project's temporary directory is empty):
+        for each key in ["TMPDIR", "TEMP", "TMP"]:
+            set environment variable key of command to (project's temporary directory)
+    set flags to project's flags split at " "
+    for each option in flags:
+        if not (option is empty): add option as an argument to command
+    free flags
+    add "-o" as an argument to command
+    add path as an argument to command
+    if cached:
+        add "--cache-dir" as an argument to command
+        add cache as an argument to command
+        add "--incremental-stats" as an argument to command
+    else:
+        add "--no-incremental" as an argument to command
+    set compiled to the test result from command within 120 seconds
+    check compiled exited with (0 if success, else 1)
+    set output to the string form of ""
+    if success:
+        set executed to the test result from (the test command for path in directory) within 10 seconds
+        require successful command executed
+        set output to executed's standard output
+    return the incremental build with errors (compiled's standard error) and product output
+
+to [check equivalent test builds] {an incremental test build:edited} [and] {an incremental test build:clean}:
+    check tool result (edited's diagnostics = clean's diagnostics) reporting (formatted "Cached diagnostics:\n{edited's diagnostics}\nClean diagnostics:\n{clean's diagnostics}")
+    check tool result (edited's output = clean's output) reporting (formatted "Cached output:\n{edited's output}\nClean output:\n{clean's output}")
+
+to get [the checked test build of] {an incremental test project:project} [expecting success] {boolean:success}:
+    set edited to the test build of project cached true expecting success success
+    set clean to the test build of project cached false expecting success success
+    check equivalent test builds edited and clean
+    return edited
+
+to get [the statistics for test build] {an incremental test build:build}:
+    parse (build's statistics) as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting (build's statistics)
+    return the value of parsed
+
+to [check cached build] {an incremental test build:build} [printed] {a value:expected}:
+    check tool result (build's output = (the string form of expected)) reporting (formatted "Expected output:\n{expected}\nActual output:\n{build's output}")
+
+to get [the counter] {a value:name} [in test statistics] {a pointer to a JSON value:stats}:
+    return the JSON number named (the string form of name) in stats
+
+to [check frontend reuse for] {an incremental test build:build} [is] {boolean:expected}:
+    set stats to the statistics for test build build
+    check tool result ((the JSON boolean named "frontend_reused" in stats) = expected) reporting (build's statistics)
+    free stats
+
+to [check idle counters] {an array:names} [in] {a pointer to a JSON value:stats}:
+    for each name in names:
+        check tool result ((the counter name in test statistics stats) = 0) reporting (formatted "Unexpected work for {name}: {the compact JSON form of stats}")

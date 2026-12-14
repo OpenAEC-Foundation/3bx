@@ -1,0 +1,5 @@
+to warn {item}: @intrinsic("store", item, 0)
+to enclosing: warn @intrinsic("command line argument count")
+to independent {item}: @intrinsic("discard", item)
+enclosing
+independent 1

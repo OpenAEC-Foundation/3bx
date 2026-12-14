@@ -1,0 +1,22 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        a record
+    members:
+        value
+@intrinsic("store", state, @intrinsic("construct", a record, 0))
+function alpha:
+    globals:
+        state
+    execute:
+        @intrinsic("store", state, @intrinsic("construct", a record, 1))
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "alpha"))
+function beta:
+    globals:
+        state
+    execute:
+        @intrinsic("store", state, @intrinsic("construct", a record, 2))
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "beta"))
+alpha
+beta
+@intrinsic("return", @intrinsic("subtract", state's value, 2))

@@ -117,8 +117,11 @@ assert.deepEqual(publishedDiagnostics.params.diagnostics, []);
 
 const nestedImportUri = "file:///workspace/nested-import.dl";
 const nestedImportSource = "import nested/helpers.dl\n";
-assert.equal(moduleInstance.ccall("dynlex_web_set_import_sources", "number", ["string"],
-  [JSON.stringify({"nested/helpers.dl": "this deliberately unresolved fixture reports an imported diagnostic\n"})]), 0);
+const runFixture = (name) => readFile(new URL(`../integration/run_statement/${name}`, import.meta.url), "utf8");
+assert.equal(moduleInstance.ccall("dynlex_web_set_import_sources", "number", ["string"], [JSON.stringify({
+  "nested/helpers.dl": "this deliberately unresolved fixture reports an imported diagnostic\n",
+  "child.dl": await runFixture("child.dl")
+})]), 0);
 const nestedImportMessages = notifyLsp("textDocument/didOpen", {
   textDocument: {
     uri: nestedImportUri,
@@ -613,6 +616,8 @@ async function compileAndRun(source) {
   assert.equal(compiledEntryPoint(), 0, "Compiled program must return successfully");
   return output.join("");
 }
+
+assert.equal(await compileAndRun(await runFixture("main.dl")), await runFixture("expected.txt"));
 
 assert.equal(await compileAndRun(`to get pointer is null:
     @intrinsic("return", @intrinsic("equal", pointer, @intrinsic("cast", 0, @intrinsic("type", "string"))))

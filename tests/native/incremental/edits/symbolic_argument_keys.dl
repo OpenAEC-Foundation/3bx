@@ -1,0 +1,9 @@
+integer means: @intrinsic("type", "int")
+pointer means: @intrinsic("add pointer depth", @intrinsic("type", "int", 8))
+function [callback]:
+    execute: @intrinsic("return", 1)
+function [identity] {@intrinsic("fix", pointer):action}:
+    execute:
+        @intrinsic("return", action)
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", @intrinsic("cast", @intrinsic("equal", identity @intrinsic("cast", @intrinsic("function", "callback"), pointer), @intrinsic("cast", @intrinsic("function", "callback"), pointer)), integer)))
+@intrinsic("discard", 10)

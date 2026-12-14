@@ -1,13 +1,66 @@
 import lib/lsp.dl
+import ../../support/json_rpc_peer.dl
 
-to get the LSP lifecycle test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+to serve the fixture client:
+    set init to the next fixture message
+    expect fixture JSON (the JSON member named "method" in init) matching "\"initialize\""
+    expect fixture JSON (the JSON member named "rootUri" in (the JSON member named "params" in init)) matching "\"file:///workspace\""
+    expect fixture JSON (the JSON member named "clientInfo" in (the JSON member named "params" in init)) matching "{\"name\":\"DynLex\"}"
+    expect fixture JSON (the JSON member named "positionEncodings" in (the JSON member named "general" in (the JSON member named "capabilities" in (the JSON member named "params" in init)))) matching "[\"utf-16\"]"
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in init)) + ",\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":{\"includeText\":true}},\"workspace\":{\"workspaceFolders\":{\"supported\":true}}},\"serverInfo\":{\"name\":\"fake\"}}}")
+    expect fixture method "initialized"
+    set opened to the next fixture message
+    set td to the JSON member named "textDocument" in (the JSON member named "params" in opened)
+    expect fixture JSON (the JSON member named "method" in opened) matching "\"textDocument/didOpen\""
+    expect fixture JSON (the JSON member named "version" in td) matching "1"
+    expect fixture JSON (the JSON member named "text" in td) matching "\"a😀b\\nline😀\""
+    set changed to the next fixture message
+    expect fixture JSON (the JSON member named "method" in changed) matching "\"textDocument/didChange\""
+    expect fixture JSON (the JSON member named "version" in (the JSON member named "textDocument" in (the JSON member named "params" in changed))) matching "2"
+    set change to the JSON value at index 0 in (the JSON member named "contentChanges" in (the JSON member named "params" in changed))
+    expect fixture JSON (the JSON member named "range" in change) matching "{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":3}}"
+    expect fixture JSON (the JSON member named "text" in change) matching "\"X\""
+    set replaced to the next fixture message
+    expect fixture JSON (the JSON member named "method" in replaced) matching "\"textDocument/didChange\""
+    expect fixture JSON (the JSON member named "version" in (the JSON member named "textDocument" in (the JSON member named "params" in replaced))) matching "3"
+    set change to the JSON value at index 0 in (the JSON member named "contentChanges" in (the JSON member named "params" in replaced))
+    expect fixture JSON (the JSON member named "range" in change) matching "{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":1,\"character\":6}}"
+    expect fixture JSON (the JSON member named "text" in change) matching "\"final\""
+    set saved to the next fixture message
+    expect fixture JSON (the JSON member named "method" in saved) matching "\"textDocument/didSave\""
+    expect fixture JSON (the JSON member named "params" in saved) matching "{\"textDocument\":{\"uri\":\"file:///workspace/main.dl\"},\"text\":\"final\"}"
+    write fixture bytes (the string form of "first-server-stderr\n") to descriptor 2
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///workspace/main.dl\",\"version\":3,\"diagnostics\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}},\"severity\":2,\"code\":7,\"codeDescription\":{\"href\":\"https://example.invalid/7\"},\"source\":\"fake\",\"message\":\"sample\",\"tags\":[1,2],\"relatedInformation\":[{\"location\":{\"uri\":\"file:///workspace/other.dl\",\"range\":{\"start\":{\"line\":1,\"character\":2},\"end\":{\"line\":1,\"character\":3}}},\"message\":\"related\"}],\"data\":{\"value\":true}}]}}"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,\"method\":\"workspace/applyEdit\",\"params\":{\"edit\":{\"changes\":{\"file:///workspace/main.dl\":[]}}}}"
+    set reply to the next fixture message
+    expect fixture JSON (the JSON member named "id" in reply) matching "9007199254740993"
+    expect fixture JSON (the JSON member named "code" in (the JSON member named "error" in reply)) matching "-32601"
+    set closed to the next fixture message
+    expect fixture JSON (the JSON member named "method" in closed) matching "\"textDocument/didClose\""
+    expect fixture JSON (the JSON member named "uri" in (the JSON member named "textDocument" in (the JSON member named "params" in closed))) matching "\"file:///workspace/main.dl\""
+    set shutdown to the next fixture message
+    expect fixture JSON (the JSON member named "method" in shutdown) matching "\"shutdown\""
+    require condition (shutdown lacks JSON member named "params") reporting "Unexpected params member"
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in shutdown)) + ",\"result\":null}")
+    expect fixture method "exit"
+    write fixture bytes (the string form of "final-server-stderr\n") to descriptor 2
+    free changed
+    free closed
+    free init
+    free opened
+    free replaced
+    free reply
+    free saved
+    free shutdown
 
-set script to "import json,sys\ndef read():\n h={}\n while True:\n  line=sys.stdin.buffer.readline()\n  if line==b'\\r\\n': break\n  n,v=line.decode('ascii').split(':',1);h[n.lower()]=v.strip()\n return json.loads(sys.stdin.buffer.read(int(h['content-length'])))\ndef send(m):\n p=json.dumps(m,separators=(',',':'),ensure_ascii=False).encode();sys.stdout.buffer.write(b'Content-Length: '+str(len(p)).encode()+b'\\r\\n\\r\\n'+p);sys.stdout.buffer.flush()\ninit=read();assert init['method']=='initialize' and init['params']['rootUri']=='file:///workspace';assert init['params']['clientInfo']=={'name':'DynLex'};assert init['params']['capabilities']['general']['positionEncodings']==['utf-16']\nsend({'jsonrpc':'2.0','id':init['id'],'result':{'capabilities':{'positionEncoding':'utf-16','textDocumentSync':{'openClose':True,'change':2,'save':{'includeText':True}},'workspace':{'workspaceFolders':{'supported':True}}},'serverInfo':{'name':'fake'}}})\nassert read()['method']=='initialized'\nopened=read();td=opened['params']['textDocument'];assert opened['method']=='textDocument/didOpen' and td['version']==1 and td['text']=='a😀b\\nline😀'\nchanged=read();assert changed['method']=='textDocument/didChange';assert changed['params']['textDocument']['version']==2;change=changed['params']['contentChanges'][0];assert change['range']=={'start':{'line':0,'character':1},'end':{'line':0,'character':3}} and change['text']=='X'\nreplaced=read();assert replaced['method']=='textDocument/didChange';assert replaced['params']['textDocument']['version']==3;change=replaced['params']['contentChanges'][0];assert change['range']=={'start':{'line':0,'character':0},'end':{'line':1,'character':6}} and change['text']=='final'\nsaved=read();assert saved['method']=='textDocument/didSave' and saved['params']=={'textDocument':{'uri':'file:///workspace/main.dl'},'text':'final'}\nrelated={'location':{'uri':'file:///workspace/other.dl','range':{'start':{'line':1,'character':2},'end':{'line':1,'character':3}}},'message':'related'}\ndiagnostic={'range':{'start':{'line':0,'character':0},'end':{'line':0,'character':1}},'severity':2,'code':7,'codeDescription':{'href':'https://example.invalid/7'},'source':'fake','message':'sample','tags':[1,2],'relatedInformation':[related],'data':{'value':True}}\nsys.stderr.buffer.write(b'first-server-stderr\\n');sys.stderr.buffer.flush()\nsend({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':'file:///workspace/main.dl','version':3,'diagnostics':[diagnostic]}})\nsend({'jsonrpc':'2.0','id':9007199254740993,'method':'workspace/applyEdit','params':{'edit':{'changes':{'file:///workspace/main.dl':[]}}}})\nreply=read();assert reply['id']==9007199254740993 and reply['error']['code']==-32601\nclosed=read();assert closed['method']=='textDocument/didClose' and closed['params']['textDocument']['uri']=='file:///workspace/main.dl'\nshutdown=read();assert shutdown['method']=='shutdown' and 'params' not in shutdown\nsend({'jsonrpc':'2.0','id':shutdown['id'],'result':None})\nassert read()['method']=='exit'\nsys.stderr.buffer.write(b'final-server-stderr\\n');sys.stderr.buffer.flush()"
-set command to a process command for the LSP lifecycle test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add script as an argument to command
+set arguments to the command line arguments
+if arguments' length > 0:
+    set mode to the argument at 0 in arguments
+    require condition (mode = "script") reporting "Unknown child mode"
+    serve the fixture client
+    exit the program with status 0
+
+set command to the fixture child command for "script"
 
 set capabilities to the default LSP client capabilities
 set started to the result of starting an LSP client using command rooted at "file:///workspace" with capabilities waiting up to 2000 milliseconds

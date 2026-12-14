@@ -1,0 +1,3 @@
+exposed function [calculate] {integer:item}:
+    execute:
+        @intrinsic("return", @intrinsic("add", item, 1))

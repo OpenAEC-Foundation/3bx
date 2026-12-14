@@ -1,0 +1,18 @@
+import ./diagnostic_normalization.dl
+
+to [check diagnostic] {C string:raw} [from] {C string:project} [against] {C string:expected}:
+    set result to the normalized diagnostics for (the string form of raw) in (the string form of project) rejecting lines false
+    check tool result ((result's value = expected) and (result's error message is empty)) reporting (formatted "Unexpected diagnostics '{result's value}'")
+
+check diagnostic "" from "/repo" against ""
+check diagnostic "/repo/tests/example/main.dl:12:4-19: Error: failure\r\n  note: more context /repo/lib/std.dl:227:16-54  \r\n" from "/repo" against "tests/example/main.dl:4-19: Error: failure\n  note: more context lib/std.dl:16-54"
+check diagnostic "C:/repo/tests/example/main.dl:12:4-19: Error: failure\n" from "/c/repo" against "tests/example/main.dl:4-19: Error: failure"
+check diagnostic "<unknown location>: Error: syntax config C:\\repo\\tests\\example\\config.dl:3: failure\n" from "/c/repo" against "<unknown location>: Error: syntax config tests/example/config.dl:3: failure"
+check diagnostic "<unknown location>: Error: output at /repo/build/result.txt\n" from "/repo" against "<unknown location>: Error: output at build/result.txt"
+check diagnostic "x.dl:1:2), y.dl:2:7-8] z.dl:4:5abc" from "/repo" against "x.dl:2), y.dl:7-8] z.dl:4:5abc"
+set project to the string form of "/repo"
+set invalid to the normalized diagnostics for (the string form of "\nmain.dl:12:4-19: Error: failure\n") in project rejecting lines true
+check tool result (invalid's error message contains "must not contain source line numbers (expectation line 2)") reporting "Accepted numbered line"
+set valid to the normalized diagnostics for (the string form of "main.dl:4-19: Error: failure\n") in project rejecting lines true
+check tool result (valid's value = "main.dl:4-19: Error: failure") reporting (valid's error message)
+check tool result ((the normalized fixture output for (the string form of "  café\r\n\n\t\rresult  \r\n")) = "  café\n\n\tresult  \n") reporting "Changed output"

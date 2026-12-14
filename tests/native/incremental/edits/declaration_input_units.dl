@@ -1,0 +1,4 @@
+to alpha value: @intrinsic("discard", value)
+to beta item: @intrinsic("discard", item)
+to idle: @intrinsic("discard", 0)
+@intrinsic("discard", 0)

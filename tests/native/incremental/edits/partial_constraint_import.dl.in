@@ -1,0 +1,5 @@
+import partial_constraint_provider.dl
+integer means: @intrinsic("type", "int", 32)
+to healthy {integer:value}: @intrinsic("discard", value)
+to broken {broken type:value}: @intrinsic("discard", value)
+healthy 1

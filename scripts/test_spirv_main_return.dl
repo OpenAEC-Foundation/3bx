@@ -1,0 +1,24 @@
+import ./tool_test.dl
+
+set args to the command line arguments
+if args' length != 1:
+    write "Expected a compiler path.\n" to standard error
+    exit the program with status 2
+set compiler to the absolute test executable for (the argument at 0 in args)
+set directory to the test directory
+set source to directory + "/main.dl"
+set output to directory + "/main.spv"
+write test file source containing "import lib/std.dl\n\nreturn 0\n"
+set command to the test command for compiler in "." with source, "--emit-spirv", "--shader-stage=fragment", "-o" and output
+require successful command (the test result from command)
+set binary to the test file contents at output
+require condition (binary is not empty) reporting "SPIR-V compilation with an explicit return produced no output"
+
+set source to directory + "/invalid_main.dl"
+set output to directory + "/invalid_main.spv"
+write test file source containing "function return value:\n    replacement:\n        @intrinsic(\"return\", value)\n\n[an|] integer means: @intrinsic(\"type\", \"int\")\n\nclass:\n    patterns:\n        [a|] box\n    members:\n        value as an integer\n\na box containing {integer:value} means: @intrinsic(\"construct\", a box, value)\n\nreturn a box containing 1\n"
+set command to the test command for compiler in "." with source, "--emit-spirv", "--shader-stage=fragment", "-o" and output
+set result to the test result from command
+require condition (result's exit code != (0 as a 64 bit integer)) reporting "SPIR-V accepted an invalid return type"
+check tool result (result's standard error contains "Program return value must be convertible to a 32-bit integer, got a box") reporting (result's standard error)
+remove test tree directory

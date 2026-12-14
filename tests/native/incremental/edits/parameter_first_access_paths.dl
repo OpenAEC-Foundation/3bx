@@ -1,0 +1,4 @@
+flex section maybe condition:
+    replacement: @intrinsic("if", condition)
+flex section repeat while condition:
+    replacement: @intrinsic("loop while", condition)

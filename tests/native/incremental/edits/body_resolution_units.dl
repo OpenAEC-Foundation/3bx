@@ -1,0 +1,9 @@
+integer means: @intrinsic("type", "int")
+to alpha {message}: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, message))
+to beta {message}: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, message))
+to gamma {message}:
+    @intrinsic("store", local, message)
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, local))
+alpha "alpha"
+beta "beta"
+gamma "gamma"

@@ -1,0 +1,57 @@
+import ./entrypoint_graph.dl
+import ./json_output.dl
+
+set options to the tool options taking "--compiler --timeout --report" and flags ""
+set root to the repository root
+set compiler to the default compiler in root for options
+set timeout to the timeout milliseconds in options defaulting to 30
+set output to the option "--report" in options defaulting to ""
+free options
+set started to the monotonic milliseconds
+set dependencies to a new JSON value of kind the JSON object kind
+set entries to the repository entry points in root using compiler within timeout milliseconds recording dependencies
+set additional to an empty list of string
+for each path in entries:
+    if not (existing test source (the relative source path for path in root)): append path to additional
+free entries
+set tests and sources to 0
+set configs to 0
+set files to the DynLex files under root
+for each path in files:
+    if path ends with "/config.dl": increment configs
+    else:
+        increment sources
+        if existing test source (the relative source path for path in root): increment tests
+free files
+set report to a new JSON value of kind the JSON object kind
+set total to the length of additional
+set failures and index to 0
+set directory to the test directory
+for each path in additional:
+    increment index
+    set relative to the relative source path for path in root
+    set attempts to the inspected entry point path in root writing directory using compiler validating with (the string form of "spirv-val") within timeout milliseconds
+    set ok to entry attempts attempts succeeded
+    if ok:
+        print line (formatted "PASS [{index}/{total}] {relative} ({the accepted modes of attempts})")
+    else:
+        increment failures
+        print line (formatted "FAIL [{index}/{total}] {relative}")
+        loop position from 0 to (attempts' length):
+            set attempt to the JSON value at index position in attempts
+            if not (the JSON boolean named "succeeded" in attempt):
+                set mode to the JSON text named "mode" in attempt
+                set reason to the first failure line in (the JSON text named "diagnostics" in attempt)
+                print line (formatted "  {mode}: {reason}")
+    ignore @intrinsic("call", "libc", "fflush", an integer, 0 as a pointer)
+    set paths to the sorted relative dependencies of path in dependencies under root
+    set entry to a JSON object containing [(JSON flag "succeeded" is ok), (JSON child "dependencies" is paths), (JSON child "attempts" is attempts)]
+    set JSON member (JSON child relative is entry) in report
+    if output is not empty: write test file output containing ((the indented JSON form of report) + "\n")
+remove test tree directory
+free dependencies
+free report
+free additional
+set seconds to (((the monotonic milliseconds) - started) as a 64 bit floating-point number) / 1000.0
+print line (formatted "Entry-point results: {total - failures} passed, {failures} failed, {tests} files covered by existing tests; {sources} source files reachable and {configs} syntax configs selected ({seconds}s)")
+if failures > 0: exit the program with status 1

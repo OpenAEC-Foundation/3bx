@@ -1,0 +1,4 @@
+integer means: @intrinsic("type", "int")
+pointer means: @intrinsic("add pointer depth", @intrinsic("type", "int", 8))
+section if condition:
+    replacement: @intrinsic("if", condition)

@@ -1,0 +1,71 @@
+import ./lsp_test.dl
+
+to [check editor label prefix] {C string:expected} [in completions] {a pointer to a JSON value:completion}:
+    set items to the JSON member named "items" in completion
+    loop index from 0 to (the number of JSON items in items):
+        set item to the JSON value at index index in items
+        if (the JSON text named "label" in item) starts with expected: return nothing
+    check tool result false reporting (formatted "Missing completion prefix {expected}: {the compact JSON form of completion}")
+
+to [check editor message for] {string:path} [begins with] {C string:expected} [using] {a pointer to an LSP client:client}:
+    set report to the current editor report for path using client
+    check tool result ((the number of JSON items in report) = 1) reporting (the compact JSON form of report)
+    set message to the JSON text named "message" in (the JSON value at index 0 in report)
+    check tool result (message starts with expected) reporting message
+
+to [test editor message config] {string:server} [in] {string:project}:
+    set root to the test directory
+    set path to root + "/config.dl"
+    set entry to root + "/main.dl"
+    write test file entry containing "@intrinsic(\"discard\", 1)\n"
+    set header to the string form of "dynlex options:\n    messages:\n"
+    set cases to an empty list of string
+    append (header + "        ambiguous operand grouping: \"Updated {expression}\"\n") to cases
+    append (header + "        custom diagnostic:\n            message: \"Custom message\"\n            custom variant: \"\"\n") to cases
+    append (header + "        ambiguous operand grouping: \"\"\n") to cases
+    set client to the test LSP client for server in project
+    loop index from 0 to (the length of cases):
+        set content to the item at index in cases
+        write test file path containing content
+        set command to the test command for server in project with entry, "--no-incremental", "--emit-llvm", "-o" and (root + "/main.ll")
+        require successful command (the test result from command)
+        if index = 0:
+            open test LSP document path containing content using client
+        else:
+            send full test edit to path at version (index + 1) with content using client
+        set report to the current editor report for path using client
+        check tool result ((the number of JSON items in report) = 0) reporting (the compact JSON form of report)
+    free cases
+    check editor config edit (header + "        custom diagnostic:\n            detail:\n") at version 4 of path reports "config entry 'messages.custom diagnostic.detail' must define a value" using client
+
+    send full test edit to path at version 5 with (header + "        ambig") using client
+    set response to the test LSP result of "textDocument/completion" at line 2 column 13 in path using client
+    check editor label prefix "ambiguous operand grouping:" in completions response
+    free response
+    send full test edit to path at version 6 with (header + "        ambiguous single word reference:\n            ") using client
+    set response to the test LSP result of "textDocument/completion" at line 3 column 12 in path using client
+    check editor label prefix "message:" in completions response
+    check editor label prefix "related parameter:" in completions response
+    free response
+
+    set builtin to project + "/lib/config.dl"
+    set label to the string form of "editor supplied diagnostic: \"Value with \\\"quotes\\\"\""
+    open test LSP document builtin containing (header + "        " + label + "\n") using client
+    send full test edit to path at version 7 with (header + "        editor supplied") using client
+    set response to the test LSP result of "textDocument/completion" at line 2 column 23 in path using client
+    check tool result ((the number of JSON items in (the JSON member named "items" in response)) = 1) reporting (the compact JSON form of response)
+    check editor label label in completions response
+    free response
+    close test editor document builtin using client
+
+    set first to header + "        failed to import source file: \"first {path}\"\n"
+    write test file path containing first
+    send full test edit to path at version 8 with first using client
+    set contents to the string form of "import missing.dl\n"
+    write test file entry containing contents
+    open test LSP document entry containing contents using client
+    check editor message for entry begins with "first " using client
+    send full test edit to path at version 9 with (first with "\"first " replaced by "\"second ") using client
+    check editor message for entry begins with "second " using client
+    finish LSP test using client
+    remove test tree root

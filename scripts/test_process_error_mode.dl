@@ -1,0 +1,29 @@
+import ./process_watchdog.dl
+
+set args to the command line arguments
+if args' length > 0:
+    if (the argument at 0 in args) = "exit": exit the program with status 7
+    if the build target is Windows:
+        if (the argument at 0 in args) = "native":
+            set current to @intrinsic("call", "kernel32", "GetCurrentProcess", a pointer)
+            ignore @intrinsic("call", "kernel32", "TerminateProcess", an integer, current, 3221225620 as a 32 bit unsigned integer)
+        set mode to @intrinsic("call", "kernel32", "GetErrorMode", an integer)
+        require condition ((mode bitwise and 3) = 3) reporting "Windows error mode not inherited"
+    exit the program with status 0
+
+set location to the running executable path
+check tool result (location succeeded) reporting (location's error message)
+set result to the watched execution of (the test command for location's value in "." with "exit") for 5000 milliseconds
+check tool result (result's status = 7) reporting "Normal exit changed"
+if the build target is Windows:
+    set initial to @intrinsic("call", "kernel32", "GetErrorMode", an integer)
+    for each option in ["inherited", "native"]:
+        set command to the test command for location's value in "." with option
+        set result to the watched execution of command for 5000 milliseconds
+        if (the string form of option) = "native":
+            check tool result ((result's status = 125) and (result's output contains "0xC0000094")) reporting "Lost Windows exception code"
+        else:
+            check tool result (result's status = 0) reporting "Child did not inherit unattended mode"
+        check tool result (@intrinsic("call", "kernel32", "GetErrorMode", an integer) = initial) reporting "Error mode not restored"
+    set missing to the unattended launch of (a process command for "missing-test-application")
+    check tool result ((missing failed to launch) and (@intrinsic("call", "kernel32", "GetErrorMode", an integer) = initial)) reporting "Launch failure changed error mode"

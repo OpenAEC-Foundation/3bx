@@ -1,0 +1,9 @@
+word means: @intrinsic("type", "int", 8)
+class:
+    patterns:
+        box
+    members:
+        payload as word
+        spare as word
+@intrinsic("store", {item}, @intrinsic("construct", box, 1, 1))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "int"), 1, "%lld\n", @intrinsic("size of", @intrinsic("type of", item's payload))))

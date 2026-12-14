@@ -1,0 +1,15 @@
+flex section when condition:
+    replacement:
+        @intrinsic("if", condition)
+to advance value with depth:
+    @intrinsic("store", temporary, value)
+    when @intrinsic("greater than", depth, 0):
+        advance temporary with @intrinsic("subtract", depth, 1)
+    @intrinsic("store", value, @intrinsic("add", temporary, 1))
+function run:
+    globals: number
+    execute:
+        advance number with 2
+@intrinsic("store", number, 1)
+run
+@intrinsic("return", number)

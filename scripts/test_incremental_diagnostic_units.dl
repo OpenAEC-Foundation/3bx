@@ -1,0 +1,282 @@
+import ./matcher_cache_test.dl
+import lib/regex.dl
+import ./incremental_artifact_test.dl
+
+to [check persistent diagnostic units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/persistent_diagnostic_units")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set source to the test file contents at (fixtures + "/persistent_diagnostic_units.dl")
+    set direct to (the string form of "@intrinsic(\"discard\", the tested form of @intrinsic(\"command line argument count\"))\n")
+    set wrapped to (the string form of "@intrinsic(\"discard\", the wrapped form of @intrinsic(\"command line argument count\"))\n")
+    set initial to ((source + wrapped) + "stable\nedited\n")
+    write test file main containing initial
+    set cold to the cached build of main in project expecting success true
+    check tool result ((the occurrence count of "Warning:" in output (cold's diagnostics)) = 1) reporting "Persistent diagnostic units failed"
+    set changed to (initial with "integer, \"before\"" replaced by "integer, \"after\"")
+    write test file main containing changed
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for edited) < (the build counter "function_body_inference_passes" for cold)) reporting "one warning excluded every inference unit in its source file"
+    check tool result (the build flag "root_execution_reused" for edited) reporting "a retained warning forced entry-point inference"
+    check tool result ((the build counter "functions_ir_reused" for edited) >= 4) reporting (edited's statistics)
+    check tool result ((the build counter "inference_diagnostic_units_restored" for edited) >= 1) reporting (edited's statistics)
+    check tool result ((the build counter "inference_diagnostic_records_restored" for edited) >= 1) reporting (edited's statistics)
+
+    # Moving a warning's callers changes its trace, while its body remains cached.
+    for each calls in [(direct + wrapped), (wrapped + direct), direct, wrapped]:
+        write test file main containing (((the substring of changed from 0 spanning (the index of wrapped in changed) bytes) + calls) + "stable\nedited\n")
+        set moved to the checked build of main in project expecting success true
+        check tool result ((the occurrence count of "Warning:" in output (moved's diagnostics)) = 1) reporting "Persistent diagnostic units failed"
+        check tool result ((the build counter "inference_instantiations_reused" for moved) >= 2) reporting (moved's statistics)
+
+    # A previously warning-producing child can become warning-free without
+    # changing its return type. Its cached parents must drop the old warning.
+    set cleanSource to (source with "return value - 1 adjusted" replaced by "return (value - 1) adjusted")
+    write test file main containing ((cleanSource + wrapped) + "stable\nedited\n")
+    set removed to the checked build of main in project expecting success true
+    check tool result (not ((removed's diagnostics) is not empty)) reporting "an equivalent return type retained a stale diagnostic"
+    write test file main containing ((source + wrapped) + "stable\nedited\n")
+    set added to the checked build of main in project expecting success true
+    check tool result ((the occurrence count of "Warning:" in output (added's diagnostics)) = 1) reporting "Persistent diagnostic units failed"
+    write test file main containing (source + "stable\nedited\n")
+    set unused to the checked build of main in project expecting success true
+    check tool result (not ((unused's diagnostics) is not empty)) reporting "an unused cached diagnostic was published"
+
+    # Retained warnings use the current configured wording after a code edit.
+    set config to folder + "/config.dl"
+    write test file config containing "dynlex options:\n    messages:\n        ambiguous operand grouping: \"New wording for {expression}\"\n"
+    write test file main containing ((source + wrapped) + "stable\nedited\n")
+    set prepared to the cached build of main in project expecting success true
+    write test file main containing (initial with "integer, \"before\"" replaced by "integer, \"after\"")
+    set configured to the checked build of main in project expecting success true
+    check tool result ((configured's diagnostics) contains "New wording") reporting "Persistent diagnostic units failed"
+    check tool result (the build flag "root_execution_reused" for configured) reporting (configured's statistics)
+
+    # Root observations exclude later exposed-function validation. Replaying an
+    # entry warning must preserve the order and multiplicity of those warnings.
+    set exposed to the test file contents at (fixtures + "/persistent_diagnostic_units_2.dl")
+    write test file main containing (((source + exposed) + wrapped) + "stable\nedited\n")
+    set prepared to the cached build of main in project expecting success true
+    write test file main containing ((((source with "integer, \"before\"" replaced by "integer, \"after\"") + exposed) + wrapped) + "stable\nedited\n")
+    set phaseReplay to the checked build of main in project expecting success true
+    check tool result (the build flag "root_execution_reused" for phaseReplay) reporting (phaseReplay's statistics)
+    check tool result ((the occurrence count of "Warning:" in output (phaseReplay's diagnostics)) = 2) reporting "Persistent diagnostic units failed"
+    set revisedExposed to (exposed with "return value - 1 adjusted" replaced by "return (value - 1) adjusted")
+    write test file main containing ((((source with "integer, \"before\"" replaced by "integer, \"after\"") + revisedExposed) + wrapped) + "stable\nedited\n")
+    set phaseRemoved to the checked build of main in project expecting success true
+    check tool result (the build flag "root_execution_reused" for phaseRemoved) reporting (phaseRemoved's statistics)
+    check tool result ((the occurrence count of "Warning:" in output (phaseRemoved's diagnostics)) = 1) reporting "entry replay published a stale exposed-stage warning"
+
+    # Each typed unit needs its own product even when another unit's warning
+    # suppressed its publication in the preceding build.
+    set byteCall to the test file contents at (fixtures + "/persistent_diagnostic_units_3.dl")
+    write test file main containing (((source + direct) + byteCall) + "stable\nedited\n")
+    set variants to the cached build of main in project expecting success true
+    check tool result ((the occurrence count of "Warning:" in output (variants's diagnostics)) = 1) reporting "Persistent diagnostic units failed"
+    write test file main containing (((source + byteCall) + direct) + "stable\nedited\n")
+    set reordered to the checked build of main in project expecting success true
+    check tool result ((the occurrence count of "Warning:" in output (reordered's diagnostics)) = 1) reporting "Persistent diagnostic units failed"
+
+to [check preinferred diagnostic context] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set source to (the string form of "integer means: @intrinsic(\"type\", \"int\")\nfunction return value:\n    replacement: @intrinsic(\"return\", value)\nto get left - right:\n    return @intrinsic(\"subtract\", left, right)\nto get value adjusted:\n    return value\nto get the tested form of value:\n    return (value - 1) adjusted\nto get the wrapped form of value:\n    return the tested form of value\nto stable:\n    @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"stable\"))\n")
+    set direct to (the string form of "@intrinsic(\"discard\", the tested form of @intrinsic(\"command line argument count\"))\n")
+    set wrapped to (the string form of "@intrinsic(\"discard\", the wrapped form of @intrinsic(\"command line argument count\"))\n")
+    set names to [direct, wrapped, (direct + wrapped), (wrapped + direct)]
+    loop index from 0 to (the length of names):
+        set calls to the string form of (the item at index in names)
+        set main to (root + "/" + (formatted "preinferred_diagnostics_{index}.dl"))
+        set initial to ((source + calls) + "stable\n")
+        write test file main containing initial
+        check tool result (not (((the cached build of main in project expecting success true)'s diagnostics) is not empty)) reporting "Preinferred diagnostic context failed"
+        set changed to (initial with "(value - 1) adjusted" replaced by "value - 1 adjusted")
+        write test file main containing changed
+        set warned to the checked build of main in project expecting success true
+        check tool result ((the build counter "preinferred_instantiations" for warned) > 0) reporting (warned's statistics)
+        check tool result ((the build counter "preinferred_diagnostics_deferred" for warned) > 0) reporting (warned's statistics)
+        check tool result ((the build counter "deferred_inference_diagnostics_published" for warned) = 1) reporting (warned's statistics)
+        check tool result ((the occurrence count of "Warning:" in output (warned's diagnostics)) = 1) reporting "a shared diagnostic was published more than once"
+        write test file main containing initial
+        set recovered to the checked build of main in project expecting success true
+        check tool result (not ((recovered's diagnostics) is not empty)) reporting "Preinferred diagnostic context failed"
+
+    set main to root + "/preinferred_diagnostic_removed_call.dl"
+    set initial to ((source + direct) + "stable\n")
+    write test file main containing initial
+    set prepared to the cached build of main in project expecting success true
+    write test file main containing ((source with "(value - 1) adjusted" replaced by "value - 1 adjusted") + "stable\n")
+    set removed to the checked build of main in project expecting success true
+    check tool result ((the build counter "deferred_inference_diagnostics_published" for removed) = 0) reporting (removed's statistics)
+    check tool result (not ((removed's diagnostics) is not empty)) reporting "Preinferred diagnostic context failed"
+
+    set main to root + "/preinferred_diagnostic_new_variant.dl"
+    set initial to ((source + direct) + "stable\n")
+    write test file main containing initial
+    set prepared to the cached build of main in project expecting success true
+    set changed to ((initial with "(value - 1) adjusted" replaced by "value - 1 adjusted") with "the tested form of @intrinsic(\"command line argument count\")" replaced by "the tested form of @intrinsic(\"cast\", @intrinsic(\"command line argument count\"), @intrinsic(\"type\", \"int\", 8))")
+    write test file main containing changed
+    set variant to the checked build of main in project expecting success true
+    check tool result ((the occurrence count of "Warning:" in output (variant's diagnostics)) = 1) reporting "Preinferred diagnostic context failed"
+
+    set main to root + "/preinferred_diagnostic_new_child.dl"
+    set initial to (((source with "return the tested form of value" replaced by "return value") + wrapped) + "stable\n")
+    write test file main containing initial
+    set prepared to the cached build of main in project expecting success true
+    set changed to ((initial with "return (value - 1) adjusted" replaced by "return value - 1 adjusted") with "to get the wrapped form of value:\n    return value" replaced by "to get the wrapped form of value:\n    return the tested form of value")
+    write test file main containing changed
+    set verified to the checked build of main in project expecting success true
+
+    set callOrders to ["other\ntested\n", "tested\nother\n"]
+    loop index from 0 to (the length of callOrders):
+        set calls to the string form of (the item at index in callOrders)
+        set folder to (root + "/" + (formatted "preinferred_diagnostic_order_{index}"))
+        make test directory folder
+        set helper to folder + "/helper.dl"
+        set main to folder + "/main.dl"
+        write test file helper containing source
+        write test file main containing ("import helper.dl\nto get the other form of value:\n    return value - 1 adjusted\nto other: @intrinsic(\"discard\", the other form of @intrinsic(\"command line argument count\"))\nto tested: @intrinsic(\"discard\", the tested form of @intrinsic(\"command line argument count\"))\n" + calls)
+        set before to the cached build of main in project expecting success true
+        check tool result ((the occurrence count of "Warning:" in output (before's diagnostics)) = 1) reporting "Preinferred diagnostic context failed"
+        write test file helper containing (source with "(value - 1) adjusted" replaced by "value - 1 adjusted")
+        set edited to the checked build of main in project expecting success true
+        check tool result ((the build counter "preinferred_instantiations" for edited) > 0) reporting (edited's statistics)
+        check tool result ((the occurrence count of "Warning:" in output (edited's diagnostics)) = 2) reporting "Preinferred diagnostic context failed"
+
+    set callableCases to ["to get answer:\n    @intrinsic(\"return\", the tested form of @intrinsic(\"command line argument count\"))\n@intrinsic(\"store\", callback, @intrinsic(\"function\", \"answer\"))\n@intrinsic(\"discard\", @intrinsic(\"call pointer\", callback, integer))\n", "exposed function answer:\n    execute: @intrinsic(\"return\", the tested form of @intrinsic(\"command line argument count\"))\n"]
+    loop index from 0 to (the length of callableCases):
+        set suffix to the string form of (the item at index in callableCases)
+        set main to (root + "/" + (formatted "preinferred_diagnostic_callable_{index}.dl"))
+        set initial to ((source + suffix) + "stable\n")
+        write test file main containing initial
+        set prepared to the cached build of main in project expecting success true
+        write test file main containing (initial with "(value - 1) adjusted" replaced by "value - 1 adjusted")
+        set called to the checked build of main in project expecting success true
+        check tool result ((the occurrence count of "Warning:" in output (called's diagnostics)) = 1) reporting "callable validation discarded a selected body's warning"
+
+    set folder to (root + "/inference_warning_wording")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set config to folder + "/config.dl"
+    write test file main containing (((source with "(value - 1) adjusted" replaced by "value - 1 adjusted") + direct) + "stable\n")
+    set wording to (the string form of "dynlex options:\n    messages:\n        ambiguous operand grouping: \"First wording for {expression}\"\n")
+    write test file config containing wording
+    set first to the cached build of main in project expecting success true
+    check tool result ((first's diagnostics) contains "First wording") reporting "Preinferred diagnostic context failed"
+    set outputTime to the product timestamp at (project's product)
+    write test file config containing (wording with "First" replaced by "Second")
+    set renamed to the checked build of main in project expecting success true
+    check tool result (the build flag "frontend_reused" for renamed) reporting (renamed's statistics)
+    check tool result ((the build counter "function_body_inference_passes" for renamed) = 0) reporting (renamed's statistics)
+    check tool result ((the build counter "objects_built" for renamed) = 0) reporting (renamed's statistics)
+    check tool result ((the build counter "link_ms" for renamed) = 0) reporting (renamed's statistics)
+    check tool result ((the product timestamp at (project's product)) = outputTime) reporting "Diagnostic wording changed the output timestamp"
+    check tool result ((renamed's diagnostics) contains "Second wording") reporting "Preinferred diagnostic context failed"
+
+    set main to root + "/failed_preinferred_exposed.dl"
+    set valid to the test file contents at (fixtures + "/preinferred_diagnostic_context.dl")
+    write test file main containing valid
+    set prepared to the cached build of main in project expecting success true
+    write test file main containing (valid with "\"return\", 2" replaced by "\"return\", \"text\"")
+    set failed to the checked build of main in project expecting success false
+    check tool result ((failed's diagnostics) contains "but this return statement produces") reporting "Preinferred diagnostic context failed"
+    set repeated to the cached build of main in project expecting success false
+    check tool result (the build flag "frontend_reused" for repeated) reporting (repeated's statistics)
+    check equivalent test builds repeated and failed
+    write test file main containing valid
+    set recovered to the checked build of main in project expecting success true
+
+    set main to root + "/recursive_callable_context.dl"
+    set recursive to the test file contents at (fixtures + "/preinferred_diagnostic_context_2.dl")
+    write test file main containing recursive
+    set error to the checked build of main in project expecting success false
+    set lines to recursive split at "\n"
+    set found to false
+    loop index from 0 to (the length of lines):
+        set line to the item at index in lines
+        if line starts with "to get recursive":
+            set prefix to formatted "recursive_callable_context.dl:{index + 1}:"
+            set found to error's diagnostics starts with prefix
+    free lines
+    check tool result found reporting (error's diagnostics)
+    set end to the index of ": Error:" in (error's diagnostics)
+    check tool result (end > 0) reporting (error's diagnostics)
+    set location to the substring of (error's diagnostics) from 0 spanning end bytes
+    check tool result (location matches the regular expression described by "recursive_callable_context[.]dl:[0-9]+:[0-9]+-[0-9]+") reporting location
+
+to [check frontend diagnostic units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/frontend-diagnostic-units.dl"
+    set warning to (the string form of "to choose value: @intrinsic(\"discard\", value)\n")
+    set healthy to (the string form of "to consume item: @intrinsic(\"discard\", item)\n")
+    set source to ((("value means: 9\n" + warning) + healthy) + "consume 2\n@intrinsic(\"discard\", 1)\n")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check tool result ((cold's diagnostics) contains "Ambiguous single-word reference") reporting (cold's diagnostics)
+
+    set editedSource to (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    write test file main containing editedSource
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "classification_units_reused" for edited) >= 1) reporting "one body warning disabled classification reuse for its whole file"
+    check tool result ((the build counter "body_resolution_units_reused" for edited) >= 1) reporting "one body warning disabled resolution reuse for its whole file"
+    check tool result ((edited's diagnostics) contains "Ambiguous single-word reference") reporting (edited's diagnostics)
+
+    write test file main containing (editedSource with warning replaced by "to choose value: @intrinsic(\"discard\", 0)\n")
+    set removed to the checked build of main in project expecting success true
+    check tool result (not ((removed's diagnostics) contains "Ambiguous single-word reference")) reporting (removed's diagnostics)
+    check tool result ((the build counter "classification_units_reused" for removed) >= 1) reporting (removed's statistics)
+
+    write test file main containing editedSource
+    set restored to the checked build of main in project expecting success true
+    check tool result ((restored's diagnostics) contains "Ambiguous single-word reference") reporting (restored's diagnostics)
+    set healthyPath to the cached declaration starting with "consume item:" for restored
+    set projection to the payload named "all_function_projection" for build restored
+    set matcher to the JSON member named "matcher_projection" in projection
+    set units to the JSON member named "body_units" in matcher
+    set key to the JSON text named healthyPath in units
+    free projection
+
+    # A failure in a different unit must not overwrite the successful products.
+    write test file main containing (editedSource with healthy replaced by "to consume item: nonexistent call\n")
+    set failed to the checked build of main in project expecting success false
+    set records to the matcher records in failed selecting kinds 0 failed true
+    check tool result (not (records lacks JSON member named key)) reporting "A partial matcher snapshot discarded the last successful body product"
+    free records
+    write test file main containing (editedSource with "\"discard\", 2)\n" replaced by "\"discard\", 3)\n")
+    set repaired to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_units_reused" for repaired) >= 1) reporting (repaired's statistics)
+
+    # A complete build can prove a removed unit is dead and prune its product.
+    write test file main containing ((editedSource with healthy replaced by "") with "consume 2\n" replaced by "")
+    set pruned to the checked build of main in project expecting success true
+    set records to the matcher records in pruned selecting kinds 0 failed false
+    check tool result (records lacks JSON member named key) reporting "A completed matcher snapshot retained a removed body product"
+    free records
+
+    # Diagnostic ownership cannot hide a newly visible provider's parameter change.
+    write test file main containing (editedSource + "item means: 3\n")
+    set invalid to the checked build of main in project expecting success false
+
+to [check header diagnostic units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/header-diagnostic-units.dl"
+    set source to the test file contents at (fixtures + "/header_diagnostic_units.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check tool result ((cold's diagnostics) contains "Repeated pattern word") reporting (cold's diagnostics)
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "classification_units_reused" for edited) >= 1) reporting "a declaration warning was assigned to every body in its file"
+    check tool result ((the build counter "body_resolution_units_reused" for edited) >= 1) reporting (edited's statistics)
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check persistent diagnostic units in project with fixtures
+check preinferred diagnostic context in project with fixtures
+check frontend diagnostic units in project with fixtures
+check header diagnostic units in project with fixtures
+remove test tree root

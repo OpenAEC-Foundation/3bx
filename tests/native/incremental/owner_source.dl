@@ -1,0 +1,7 @@
+to report:
+    @intrinsic("discard", 0)
+    @intrinsic("discard", 0)
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int", 32), "first"))
+to unused:
+    @intrinsic("discard", 1)
+report

@@ -1,0 +1,124 @@
+import ./matcher_cache_test.dl
+
+to [check the local pattern move in] {an incremental test project:project}:
+    set main to project's directory + "/lookup_local_pattern_move.dl"
+    set helper to project's directory + "/lookup_local_patterns.dl"
+    set header to the string form of "local function:\n    patterns:\n"
+    set body to the string form of "        import lookup_local_patterns.dl\n    replacement:\n        9\nto outer value: @intrinsic(\"discard\", value)\n@intrinsic(\"discard\", 0)\n"
+    set pattern to the string form of "        [value]\n"
+    for each imported in [true, false, true]:
+        write test file main containing ((header + body) if imported, else (header + pattern + body))
+        write test file helper containing (pattern if imported, else (the string form of ""))
+        set edited to the checked build of main in project expecting success true
+        check classification of "outer value:" in edited promotes parameter imported
+
+
+to [check classification inputs] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/classification_source_origin.dl"
+    set body to root + "/classification_moved_body.dl"
+    set prefix to the test file contents at (fixtures + "/classification_inputs.dl")
+    set moved to (the string form of "        @intrinsic(\"return\", helper value)\n")
+    set suffix to the test file contents at (fixtures + "/classification_inputs_2.dl.in")
+
+    # Keep both files present in the masked source projection before the move.
+    set tail to (the string form of "        @intrinsic(\"discard\", 0)\n")
+    write test file body containing tail
+    write test file main containing ((prefix + moved) + suffix)
+    check cached build (the cached build of main in project expecting success true) printed "7\n"
+    write test file body containing (moved + tail)
+    write test file main containing (prefix + suffix)
+    set changed to the cached build of main in project expecting success true
+    set clean to the clean build of main in project expecting success true
+    check cached build clean printed "10\n"
+    check equivalent test builds changed and clean
+    write test file body containing tail
+    write test file main containing ((prefix + moved) + suffix)
+    set restored to the checked build of main in project expecting success true
+    check cached build restored printed "7\n"
+
+to [check declaration input units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/classification_declaration_units.dl"
+    set source to the test file contents at (fixtures + "/declaration_input_units.dl")
+    write test file main containing source
+    set cold to the checked build of main in project expecting success true
+    write test file main containing (source with "to idle: @intrinsic(\"discard\", 0)" replaced by "to idle: @intrinsic(\"discard\", 1)")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "classification_input_units_built" for edited) = 1) reporting (edited's statistics)
+    check tool result ((the build counter "classification_input_units_reused" for edited) = 2) reporting (edited's statistics)
+
+    write test file main containing ((the test file contents at main) + "@intrinsic(\"discard\", 2)\n")
+    set rootEdit to the checked build of main in project expecting success true
+    check tool result ((the build counter "classification_input_units_built" for rootEdit) = 0) reporting (rootEdit's statistics)
+    check tool result ((the build counter "classification_input_units_reused" for rootEdit) = 3) reporting (rootEdit's statistics)
+
+    # The bodies stay identical, but a file rule changes declaration visibility.
+    write test file main containing ((the test file contents at main) + "in this file, by default:\n    functions are local\n")
+    set locality to the checked build of main in project expecting success true
+    check tool result ((the build counter "classification_input_units_built" for locality) = 3) reporting (locality's statistics)
+    check tool result ((the build counter "classification_input_units_reused" for locality) = 0) reporting (locality's statistics)
+
+    set main to root + "/classification_ancestor_inputs.dl"
+    set nested to the test file contents at (fixtures + "/declaration_input_units_2.dl")
+    write test file main containing nested
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (nested with "    @intrinsic(\"discard\", value)" replaced by "    @intrinsic(\"discard\", @intrinsic(\"add\", value, 1))")
+    set ancestor to the checked build of main in project expecting success true
+    check tool result ((the build counter "classification_input_units_built" for ancestor) = 2) reporting (ancestor's statistics)
+    check tool result ((the build counter "classification_input_units_reused" for ancestor) = 1) reporting (ancestor's statistics)
+
+to [check generated input units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/classification_generated_inputs.dl"
+    set source to (the string form of "class sample:\n    members:\n        value\nto idle: @intrinsic(\"discard\", 0)\n@intrinsic(\"discard\", 0)\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set changed to (source with "to idle: @intrinsic(\"discard\", 0)" replaced by "to idle: @intrinsic(\"discard\", 1)")
+    write test file main containing changed
+    set unrelated to the checked build of main in project expecting success true
+    check tool result ((the build counter "classification_input_units_built" for unrelated) = 1) reporting (unrelated's statistics)
+    check tool result ((the build counter "classification_input_units_reused" for unrelated) = 2) reporting (unrelated's statistics)
+    write test file main containing (changed with "        value\n" replaced by "        item\n")
+    set producer to the checked build of main in project expecting success true
+    check tool result ((the build counter "classification_input_units_built" for producer) = 2) reporting (producer's statistics)
+    check tool result ((the build counter "classification_input_units_reused" for producer) = 1) reporting (producer's statistics)
+
+to [check reference only inputs] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/classification_reference_inputs.dl"
+    set source to the test file contents at (fixtures + "/reference_only_inputs.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "7\n"
+    set statement to (the string form of "        @intrinsic(\"discard\", 0)\n")
+    set inserted to (source with "        @intrinsic(\"discard\", value)\n" replaced by (statement + "        @intrinsic(\"discard\", value)\n"))
+    set shifted to (source with "@intrinsic(\"discard\", value)" replaced by "@intrinsic(\"discard\", @intrinsic(\"add\", 10000, value))")
+    for each current in [inserted, (inserted with "\"discard\", 0" replaced by "\"discard\", 10000"), shifted, source]:
+        write test file main containing current
+        set edited to the checked build of main in project expecting success true
+        check tool result ((the build counter "classification_units_invalidated" for edited) = 0) reporting "a statement without references invalidated declaration classification"
+        check tool result ((the build counter "classification_parameters_reused" for edited) >= 2) reporting (edited's statistics)
+        check tool result ((the build counter "classification_header_only_units_reused" for edited) = 1) reporting (edited's statistics)
+
+    # A new binding still matters even when its value has no pattern references.
+    write test file main containing (source with "        @intrinsic(\"discard\", value)\n" replaced by "        @intrinsic(\"store\", {spare}, 0)\n        @intrinsic(\"discard\", value)\n")
+    set binding to the checked build of main in project expecting success true
+    check tool result ((the build counter "classification_units_invalidated" for binding) >= 1) reporting (binding's statistics)
+
+    # Removing the last use changes the exported parameter and must reach callers.
+    write test file main containing ((source with "@intrinsic(\"discard\", value)" replaced by "@intrinsic(\"discard\", 0)") with "@intrinsic(\"return\", value)" replaced by "@intrinsic(\"return\", 0)")
+    set removed to the checked build of main in project expecting success false
+    check tool result ((the build counter "classification_units_invalidated" for removed) >= 1) reporting (removed's statistics)
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check classification inputs in project with fixtures
+check declaration input units in project with fixtures
+check generated input units in project with fixtures
+check reference only inputs in project with fixtures
+check the local pattern move in project
+remove test tree root

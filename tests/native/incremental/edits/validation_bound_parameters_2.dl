@@ -1,0 +1,7 @@
+class:
+    patterns: tracked
+    members: number
+    retain: @intrinsic("discard", 0)
+    release: @intrinsic("discard", 0)
+to overwrite {value}: @intrinsic("store", value, @intrinsic("construct", tracked, 2))
+overwrite @intrinsic("construct", tracked, 1)

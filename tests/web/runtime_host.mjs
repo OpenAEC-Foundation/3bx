@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   buildRuntimeImports,
   createRuntimeFilesystem,
-  isSupportedRuntimeImport
+  isSupportedRuntimeImport,
+  runProgramEntry
 } from "../../src/web/ide/public/compiler/runtimeImports.js";
 
 const importNames = [
@@ -94,6 +95,11 @@ assert.match(errorMessage("dynlex_host_error_message"), /executable/i);
 assert.equal(env.dynlex_host_write_standard_error(lookup.pointer, lookup.length, 8082), 0);
 assert.match(errorMessage("dynlex_host_error_message"), /standard error/i);
 assert.throws(() => env.dynlex_host_exit(7), /status 7/i);
+assert.equal(runProgramEntry(() => 17), 17);
+assert.equal(runProgramEntry(() => env.dynlex_host_exit(0)), 0);
+assert.equal(runProgramEntry(() => env.dynlex_host_exit(17)), 17);
+const trap = new WebAssembly.RuntimeError("test trap");
+assert.throws(() => runProgramEntry(() => { throw trap; }), error => error === trap);
 
 view.setUint32(8030, 99, true);
 view.setUint32(8034, 99, true);

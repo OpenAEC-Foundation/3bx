@@ -1,0 +1,199 @@
+import ./cache_graph.dl
+
+to get [the outer parameter count for] {an incremental test build:build}:
+    set projection to the payload named "all_function_projection" for build build
+    set tables to the JSON member named "initial_parameter_counts" in projection
+    set count to -1
+    loop index from 0 to (tables' length):
+        set member to the item at index in (tables' members)
+        set counts to member's value
+        if not (counts lacks JSON member named "outer"):
+            set count to (the JSON number named "value" in counts) as an integer
+    free projection
+    check tool result (count >= 0) reporting "Missing outer parameter counts"
+    return count
+
+to [check active resolution units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/active_resolution_units.dl"
+    set source to the test file contents at (fixtures + "/active_resolution_units.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "12\n"
+    check tool result ((the build counter "parameter_count_cache_ms" for cold) >= 0) reporting (cold's statistics)
+    for each value in [2, 3]:
+        write test file main containing (source with "\"discard\", 1)" replaced by (formatted "\"discard\", {value})"))
+        set edited to the checked build of main in project expecting success true
+        check tool result ((the build counter "cached_body_resolution_references_skipped" for edited) >= 2) reporting "active global reader repeated early resolution"
+        check tool result ((the build counter "body_resolution_reference_visits" for edited) < (the build counter "body_resolution_reference_visits" for cold)) reporting (edited's statistics)
+        check tool result ((the build counter "matcher_declarations_reused" for edited) > 0) reporting "unchanged matcher declarations were serialized again"
+        check tool result ((the build counter "variable_like_count_units_reused" for edited) > 0) reporting "unchanged parameter discovery counts were recomputed"
+        check tool result ((the build counter "variable_like_count_references_scanned" for edited) < (the build counter "variable_like_count_references_scanned" for cold)) reporting (edited's statistics)
+        check tool result ((the build counter "variable_like_count_references_scanned" for edited) = 0) reporting "body replay rescanned unchanged parameter counts"
+
+    write test file main containing ((the test file contents at main) with "report number 5\ntouch\n" replaced by "report number 6\ntouch\n")
+    set topLevel to the checked build of main in project expecting success true
+    check tool result ((the build counter "matcher_declarations_reused" for topLevel) > 0) reporting (topLevel's statistics)
+    check tool result ((the build counter "variable_like_count_units_reused" for topLevel) > 0) reporting (topLevel's statistics)
+    check tool result ((the build counter "variable_like_count_references_scanned" for topLevel) = 0) reporting (topLevel's statistics)
+    check cached build topLevel printed "13\n"
+
+    set main to root + "/parameter_count_cascade.dl"
+    set source to (the string form of "to use value: @intrinsic(\"discard\", value)\nto caller action: use 1\ncaller action\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"discard\", value)" replaced by "\"discard\", 0)")
+    set changed to the checked build of main in project expecting success false
+    check tool result ((the build counter "variable_like_count_units_reused" for changed) > 0) reporting (changed's statistics)
+    write test file main containing ((the test file contents at main) with "to caller action: use 1" replaced by "to caller action: @intrinsic(\"discard\", 1)")
+    set verified to the checked build of main in project expecting success true
+
+    set main to root + "/nested_parameter_counts.dl"
+    set source to the test file contents at (fixtures + "/active_resolution_units_2.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set count to the outer parameter count for initial
+    check tool result (count > 0) reporting "Active resolution units failed"
+    write test file main containing (source with "\"discard\", value)" replaced by "\"discard\", 0)")
+    set nested to the checked build of main in project expecting success true
+    check tool result ((the outer parameter count for nested) < count) reporting "Nested edit retained its ancestor's counts"
+
+to [check implicit parameter classification cascade] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/implicit_classification_cascade.dl"
+    set caller to (the string form of "to wrapper thing:\n    use thing\n    @intrinsic(\"discard\", thing)\nwrapper 1\n")
+    set parameterBody to (the string form of "    @intrinsic(\"discard\", thing)\n")
+    set literalBody to (the string form of "    @intrinsic(\"discard\", 1)\n")
+    write test file main containing (("to use thing:\n" + parameterBody) + caller)
+    set initial to the cached build of main in project expecting success true
+    set before to the payload named "all_function_projection" for build initial
+    set callerPath to the cached declaration starting with "wrapper thing:" for initial
+    write test file main containing (("to use thing:\n" + literalBody) + caller)
+    set edited to the cached build of main in project expecting success true
+    set after to the payload named "all_function_projection" for build edited
+    check tool result ((the build counter "declaration_projection_units_built" for edited) = 1) reporting "implicit parameter reclassification did not isolate its changed declaration"
+    check tool result ((the build counter "declaration_projection_units_reused" for edited) >= 1) reporting "an unchanged caller declaration was rebuilt with its changed matches"
+    check tool result ((the build counter "variable_like_count_units_reused" for edited) >= 1) reporting "unchanged wrapper recomputed its parameter counts"
+    check tool result ((the build counter "variable_like_count_references_scanned" for edited) = 0) reporting "parameter removal rescanned an unchanged body"
+    check tool result (not (same cache field "declarations" in before and after)) reporting "Implicit parameter removal kept the old declaration dependency"
+    set oldKeys to the JSON member named "declaration_fingerprints" in before
+    set newKeys to the JSON member named "declaration_fingerprints" in after
+    check tool result ((the changed field count from oldKeys to newKeys) = 1) reporting "Body edit did not isolate the reclassified declaration"
+    set prior to the JSON member named "matches" in before
+    set current to the JSON member named "matches" in after
+    check tool result (not (same cache field callerPath in prior and current)) reporting "Caller matches ignored reclassified pattern"
+    free before
+    free after
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+
+    set nested to root + "/nested_body_implicit_classification.dl"
+    set nestedSource to (the string form of "function use thing:\n    execute:\n        @intrinsic(\"discard\", thing)\n")
+    write test file nested containing nestedSource
+    set initial to the cached build of nested in project expecting success true
+    set nestedBefore to the payload named "all_function_projection" for build initial
+    write test file nested containing (nestedSource with "\"discard\", thing" replaced by "\"discard\", 1")
+    set nestedEdit to the cached build of nested in project expecting success true
+    set nestedAfter to the payload named "all_function_projection" for build nestedEdit
+    check tool result (not (same cache field "declarations" in nestedBefore and nestedAfter)) reporting "Nested body reference did not affect its ancestor's implicit parameter"
+    free nestedBefore
+    free nestedAfter
+    check equivalent test builds nestedEdit and (the clean build of nested in project expecting success true)
+
+to [check definition resolution units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/flex_resolution_units.dl"
+    set source to the test file contents at (fixtures + "/definition_resolution_units.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    for each value in [2, 3]:
+        write test file main containing (source with "\"discard\", 1)" replaced by (formatted "\"discard\", {value})"))
+        set edited to the checked build of main in project expecting success true
+        check tool result ((the build counter "body_resolution_references_restored" for edited) = 2) reporting "flex references bypassed resolution-unit reuse"
+        check tool result ((the build counter "body_resolution_units_deferred" for edited) = 1) reporting "unchanged caller replayed its cached body"
+        check tool result ((the build counter "body_resolution_reference_visits" for edited) = 0) reporting "unchanged flex bodies repeated resolution"
+        check tool result ((the build counter "body_resolution_reference_visits" for edited) < (the build counter "body_resolution_reference_visits" for cold)) reporting (edited's statistics)
+
+    # Removing the last implicit-parameter use changes a flex's signature and
+    # invalidates its caller, including a preceding failed literal lookup.
+    set source to the test file contents at (fixtures + "/definition_resolution_units_2.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"add\", value, 1" replaced by "\"add\", 1, 1")
+    set changed to the checked build of main in project expecting success false
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+
+    set main to root + "/section_resolution_units.dl"
+    set source to the test file contents at (fixtures + "/definition_resolution_units_3.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "hello\nbody\n"
+    write test file main containing (source with "\"discard\", 1)" replaced by "\"discard\", 2)")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_references_restored" for edited) >= 1) reporting "section definition repeated resolution"
+    check tool result ((the build counter "body_resolution_reference_visits" for edited) = 0) reporting (edited's statistics)
+
+    set main to root + "/class_resolution_units.dl"
+    set source to the test file contents at (fixtures + "/definition_resolution_units_4.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "cleanup\n"
+    write test file main containing (source with "\"discard\", 1)" replaced by "\"discard\", 2)")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_references_restored" for edited) >= 2) reporting "class lifecycle repeated resolution"
+    check tool result ((the build counter "body_resolution_reference_visits" for edited) = 0) reporting (edited's statistics)
+
+    set main to root + "/flex_negative_lookup.dl"
+    set source to the test file contents at (fixtures + "/definition_resolution_units_5.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "7\n"
+    write test file main containing (source + "value means: 9\n")
+    set changed to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_references_restored" for changed) = 0) reporting "new literal reused a failed flex lookup"
+    check cached build changed printed "9\n"
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+
+    set main to root + "/flex_root_binding.dl"
+    set source to the test file contents at (fixtures + "/definition_resolution_units_6.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "3\n"
+    set bindingSource to (source with "@intrinsic(\"discard\", 0)" replaced by "@intrinsic(\"store\", {some value}, 7)")
+    write test file main containing bindingSource
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_references_restored" for edited) = 0) reporting "root declaration reused an earlier flex binding"
+    check cached build edited printed "7\n"
+    write test file main containing (bindingSource with "{some value}, 7)" replaced by "{some value}, 8)")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_references_restored" for edited) >= 1) reporting "unchanged root binding prevented flex replay"
+    check cached build edited printed "8\n"
+
+    set main to root + "/recursive_flex_classification.dl"
+    set source to the test file contents at (fixtures + "/definition_resolution_units_7.dl")
+    write test file main containing source
+    set cycle to the cached build of main in project expecting success true
+    set beforeProjection to the payload named "all_function_projection" for build cycle
+    set before to the JSON member named "declaration_digests" in (the JSON member named "matcher_projection" in beforeProjection)
+    check tool result ((the build counter "classification_parameters_recorded" for cycle) = 2) reporting (cycle's statistics)
+    write test file main containing (source with "        @intrinsic(\"discard\", value)\n" replaced by "")
+    set edited to the checked build of main in project expecting success true
+    set afterProjection to the payload named "all_function_projection" for build edited
+    set after to the JSON member named "declaration_digests" in (the JSON member named "matcher_projection" in afterProjection)
+    check tool result ((the build counter "classification_parameters_recorded" for edited) = 0) reporting (edited's statistics)
+    check tool result ((before's length = 2) and (after's length = 2)) reporting "Expected two digests"
+    check tool result ((the changed field count from before to after) = 2) reporting "Flex cycle kept a removed parameter"
+    free beforeProjection
+    free afterProjection
+    write test file main containing ((the test file contents at main) + "alpha 7\n")
+    set verified to the checked build of main in project expecting success false
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check active resolution units in project with fixtures
+check implicit parameter classification cascade in project with fixtures
+check definition resolution units in project with fixtures
+remove test tree root

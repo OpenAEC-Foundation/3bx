@@ -1,0 +1,8 @@
+function:
+    patterns:
+        mix {zeta} with {alpha}
+        blend {zeta} and {alpha}
+    execute:
+        @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d:%d\n", zeta, alpha)
+to relay: blend 7 and 2
+relay

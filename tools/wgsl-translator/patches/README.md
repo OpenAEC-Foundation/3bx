@@ -7,12 +7,12 @@ The translator uses published Naga 30.0.1 with the source correction in
 `metadata/SHADER_TRANSLATOR`. Its MIT and Apache licenses remain in the prepared
 source package.
 
-Run `python3 scripts/prepare_shader_translator.py` from the compiler checkout
+Run `dynlex 'run scripts/prepare_shader_translator.dl'` from the compiler checkout
 before invoking Cargo directly. `scripts/build_web.sh` runs this preparation
 automatically. Cargo uses the corrected source in `.cache/shader-translator/naga`;
 the shared Cargo registry is never modified. Preparation verifies the archive,
 applies the patch without fuzzy matching, and records every prepared file's hash.
-`--check` verifies that the prepared source matches both its inputs and receipt.
+Pass `-- --check` after the statement to verify that the prepared source matches both its inputs and receipt.
 
 The published SPIR-V parser assigns a non-merge block to the body of its first
 incoming edge, assuming there can be no second incoming branch. SPIR-V permits

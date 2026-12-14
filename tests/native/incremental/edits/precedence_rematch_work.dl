@@ -1,0 +1,6 @@
+integer means: @intrinsic("type", "int")
+function {integer:left} plus {integer:right}:
+    replacement: @intrinsic("add", left, right)
+function {integer:left} times {integer:right}:
+    before: $ plus $
+    replacement: @intrinsic("multiply", left, right)

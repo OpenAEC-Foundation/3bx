@@ -7,7 +7,9 @@
 #include "pattern/pattern_tree/matchProgress.h"
 #include "pattern/pattern_tree/patternElement.h"
 #include "patternTreeNode.h"
+#include "runProgram.h"
 #include "sourceIdentity.h"
+#include "sourceTransform.h"
 #include "syntaxConfig.h"
 #include "variable.h"
 #include <algorithm>
@@ -59,12 +61,14 @@ std::string normalizeCompletionWhitespace(std::string_view text) {
 	return normalized;
 }
 
-bool startsWithImportKeyword(std::string_view prefix, std::string_view importKeyword) {
-	std::string_view trimmed = prefix;
-	while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.front()))) {
-		trimmed.remove_prefix(1);
-	}
-	return extractDirectiveArgument(trimmed, importKeyword).has_value();
+std::optional<std::string_view> completionPathPrefix(std::string_view text, std::string_view keyword) {
+	if (!text.starts_with(keyword))
+		return std::nullopt;
+	text.remove_prefix(keyword.size());
+	if (text.empty() || !std::isspace(static_cast<unsigned char>(text.front())))
+		return std::nullopt;
+	auto start = text.find_first_not_of(" \t");
+	return start == text.npos ? std::string_view{} : text.substr(start);
 }
 
 bool hasCompilationStage(const ParseContext *context, ParseContext::CompilationStage stage) {
@@ -497,17 +501,11 @@ void addImportPathCandidate(
 	}
 }
 
-CompletionList collectImportPathCompletions(const CompletionContext &context) {
-	CompletionList result;
-	std::vector<CompletionItem> items;
-	std::set<std::string> seenLabels;
+void addSourcePathCompletions(
+	const CompletionContext &context, const SyntaxConfig &syntax, std::string_view requestedPrefix, std::string_view detail,
+	std::vector<CompletionItem> &items, std::set<std::string> &seenLabels
+) {
 	std::set<std::string> candidates;
-
-	std::string trimmed = trimLeft(context.linePrefix);
-	const SyntaxConfig &syntax =
-		context.parseContext ? syntaxConfigForSourcePath(*context.parseContext, context.uri) : SyntaxConfig{};
-	std::optional<std::string_view> requestedPrefixView = extractDirectiveArgument(trimmed, syntax.importKeyword);
-	std::string requestedPrefix = requestedPrefixView ? std::string(*requestedPrefixView) : "";
 	std::filesystem::path currentFile = pathutil::toFilesystemPath(context.uri);
 	std::filesystem::path currentDir = currentFile.parent_path();
 	std::filesystem::path workspaceRoot =
@@ -540,7 +538,9 @@ CompletionList collectImportPathCompletions(const CompletionContext &context) {
 				std::string trimmedLine = trimLeft(fileLine);
 				if (std::optional<std::string_view> importTarget =
 						extractDirectiveArgument(trimmedLine, syntax.importKeyword)) {
-					candidates.insert(std::string(*importTarget));
+					candidates.emplace(*importTarget);
+				} else if (auto target = findRunDirective(trimmedLine, syntax)) {
+					candidates.emplace(target->filePath());
 				}
 			}
 		}
@@ -555,12 +555,9 @@ CompletionList collectImportPathCompletions(const CompletionContext &context) {
 			makeRange(context.line, context.character - static_cast<int>(requestedPrefix.size()), context.character);
 		textEdit.newText = candidate;
 		addCompletionItem(
-			items, seenLabels, candidate, CompletionItemKind::File, "import path", candidate, "0_" + candidate, textEdit
+			items, seenLabels, candidate, CompletionItemKind::File, std::string(detail), candidate, "0_" + candidate, textEdit
 		);
 	}
-
-	result.items = std::move(items);
-	return result;
 }
 
 void addKeywordCompletions(
@@ -575,6 +572,7 @@ void addKeywordCompletions(
 		context.parseContext ? syntaxConfigForSourcePath(*context.parseContext, context.uri) : SyntaxConfig{};
 	const std::vector<std::pair<std::string, std::string>> keywordSuggestions = {
 		{syntax.importKeyword + " ", "import another file"},
+		{syntax.runKeyword + " ", "run another program"},
 		{syntax.functionName + " ", "define a function"},
 		{syntax.conversionName + " ", "define an explicit conversion"},
 		{syntax.implicitName + " " + syntax.conversionName + " ", "define an implicit conversion"},
@@ -634,18 +632,31 @@ std::string getLinePrefixFromFile(const std::string &path, int zeroBasedLine, in
 CompletionList collectCompletions(const CompletionContext &context) {
 	const SyntaxConfig &syntax =
 		context.parseContext ? syntaxConfigForSourcePath(*context.parseContext, context.uri) : SyntaxConfig{};
-	if (startsWithImportKeyword(context.linePrefix, syntax.importKeyword)) {
-		return collectImportPathCompletions(context);
-	}
-
 	CompletionList result;
-	std::vector<CompletionItem> items;
+	std::vector<CompletionItem> &items = result.items;
 	std::set<std::string> seenLabels;
+	const auto trimmed = trimLeft(context.linePrefix);
+	if (auto prefix = completionPathPrefix(trimmed, syntax.importKeyword)) {
+		addSourcePathCompletions(context, syntax, *prefix, "import path", items, seenLabels);
+		return result;
+	}
+	std::string_view statement = trimmed;
+	while (!statement.empty()) {
+		if (auto prefix = completionPathPrefix(statement, syntax.runKeyword)) {
+			if (prefix->starts_with('"'))
+				prefix->remove_prefix(1);
+			addSourcePathCompletions(context, syntax, *prefix, "run path", items, seenLabels);
+			break;
+		}
+		auto opener = findTopLevelSectionOpener(statement, syntax.sectionOpener);
+		if (!opener)
+			break;
+		statement.remove_prefix(opener->bodyOffset);
+	}
 
 	addKeywordCompletions(items, seenLabels, context);
 
 	if (!hasCompilationStage(context.parseContext, ParseContext::CompilationStage::ResolvedPatterns)) {
-		result.items = std::move(items);
 		return result;
 	}
 
@@ -653,7 +664,6 @@ CompletionList collectCompletions(const CompletionContext &context) {
 	collectMatcherFrontierCompletions(SectionType::Function, "function pattern", context, matchPrefix, items, seenLabels);
 	collectMatcherFrontierCompletions(SectionType::Section, "section pattern", context, matchPrefix, items, seenLabels);
 
-	result.items = std::move(items);
 	return result;
 }
 

@@ -1,0 +1,17 @@
+nothing means: @intrinsic("type", "nothing")
+flex function {nothing:left} then {nothing:right}:
+    replacement:
+        @intrinsic("discard", left)
+        @intrinsic("discard", right)
+flex section maybe condition:
+    replacement: @intrinsic("if", condition)
+flex section alternatively:
+    replacement: @intrinsic("else")
+flex section repeat while condition:
+    replacement: @intrinsic("loop while", condition)
+flex section select value:
+    replacement: @intrinsic("switch", value)
+flex section option value:
+    replacement: @intrinsic("case", value)
+flex section other option:
+    replacement: @intrinsic("default case")

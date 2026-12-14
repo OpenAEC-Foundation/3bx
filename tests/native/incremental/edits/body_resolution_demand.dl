@@ -1,0 +1,9 @@
+integer means: @intrinsic("type", "int")
+to report {text}: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, text))
+to spare {integer:seed}:
+    @intrinsic("store", {answer}, @intrinsic("add", seed, 1))
+    report "spare"
+    @intrinsic("discard", answer)
+to idle: report "idle"
+to runner: report "before"
+runner

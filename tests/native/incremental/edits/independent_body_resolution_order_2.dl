@@ -1,0 +1,4 @@
+function [the negative of |-]value:
+    execute:
+        @intrinsic("return", @intrinsic("negate", value))
+@intrinsic("discard", the negative of 1)

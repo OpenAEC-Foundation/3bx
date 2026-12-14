@@ -1,0 +1,6 @@
+stable type means: @intrinsic("type", "float", 64)
+changing type means: @intrinsic("type", "int", 32)
+to consume stable {stable type:value}: @intrinsic("discard", value)
+to consume edited {changing type:value}: @intrinsic("discard", value)
+consume stable 1.0
+consume edited 1

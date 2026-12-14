@@ -1,0 +1,12 @@
+integer means: @intrinsic("type", "int")
+section if condition:
+    replacement: @intrinsic("if", condition)
+function [compute] {value}:
+    execute:
+        if @intrinsic("equal", value, 4):
+            @intrinsic("return", 1)
+        @intrinsic("return", 2)
+to retained caller:
+    @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", compute 4))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", compute @intrinsic("command line argument count")))
+retained caller

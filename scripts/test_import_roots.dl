@@ -1,0 +1,110 @@
+import ./import_test.dl
+import lib/path.dl
+
+to get [the compiler relocated from] {string:compiler} [to] {string:prefix}:
+    set bin to prefix + "/bin"
+    create import directory bin
+    set style to the native path style
+    check tool result (style succeeded) reporting (style's error message)
+    set name to the filename of compiler using style's value
+    check tool result (name succeeded) reporting (name's error message)
+    set target to bin + "/" + name's value
+    require successful command (the test result from (the test command for "cmake" in bin with "-E", "copy", compiler and target))
+    set directory to the parent path of compiler using style's value
+    check tool result (directory succeeded) reporting (directory's error message)
+    open the directory at directory's value and set entries to it
+    check tool result (entries succeeded) reporting (entries' error message)
+    loop while true:
+        read the next directory entry from entries and set file to it
+        check tool result (file lookup succeeded) reporting (file's error message)
+        if file was absent: return target
+        if file's name ends with ".dll":
+            require successful command (the test result from (the test command for "cmake" in bin with "-E", "copy", (directory's value + "/" + file's name) and bin))
+
+to get [the import graph of] {string:main} [using] {string:compiler} [in] {string:directory}:
+    return the test result from (the test command for compiler in directory with main and "--dump-dependencies") within 10 seconds
+
+to [build import fixture] {string:main} [as] {string:program} [using] {string:compiler} [in] {string:directory}:
+    require successful command (the test result from (the test command for compiler in directory with main, "--no-incremental", "-o" and program) within 120 seconds)
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set checkout to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set prefix to root + "/installation with spaces"
+set relocated to the compiler relocated from compiler to prefix
+set lib to prefix + "/share/dynlex/lib"
+set project to root + "/project"
+set work to root + "/unrelated"
+create import directory lib
+make test directory project
+create import directory (work + "/lib")
+set config to lib + "/config.dl"
+set localConfig to project + "/config.dl"
+write test file config containing "dynlex options:\n    import: \"include\"\n"
+write test file (lib + "/entry.dl") containing "include lib/helper.dl\n"
+write test file (lib + "/helper.dl") containing "probe means: 42\n"
+write test file localConfig containing "dynlex options:\n    import: \"use\"\n"
+write test file (work + "/lib/helper.dl") containing "wrong working-directory source\n"
+set main to project + "/main.dl"
+for each path in ["entry.dl", "lib/entry.dl"]:
+    write test file main containing ("use " + (the string form of path) + "\n")
+    set report to the dependency report from (the import graph of main using relocated in work) expecting completion true
+    check tool result ((the number of JSON items in (the JSON member named "sources" in report)) = 3) reporting "Expected three source files"
+    check tool result ((the number of JSON items in (the JSON member named "configurations" in report)) = 2) reporting "Expected two syntax configurations"
+    for each source in [main, (lib + "/entry.dl"), (lib + "/helper.dl")]:
+        check dependency report report includes source in "sources"
+    for each file in [config, localConfig]:
+        check dependency report report includes file in "configurations"
+    free report
+remove test tree (prefix + "/share")
+set independent to root + "/main.dl"
+write test file independent containing "import std.dl\n"
+set missing to the import graph of independent using relocated in root
+set incomplete to the dependency report from missing expecting completion false
+free incomplete
+check tool result (missing's standard error contains "failed to import source file: std.dl") reporting (missing's standard error)
+remove test tree prefix
+
+write test file localConfig containing "dynlex options:\n    import: \"include\"\n"
+write test file main containing "function [run]:\n    execute:\n        include body.dl\n"
+set body to project + "/body.dl"
+write test file body containing "        @intrinsic(\"discard\", 0)\n"
+set report to the dependency report from (the import graph of main using compiler in project) expecting completion true
+check dependency report report includes body in "sources"
+free report
+remove test tree body
+set missing to the import graph of main using compiler in project
+set incomplete to the dependency report from missing expecting completion false
+free incomplete
+check tool result (missing's standard error contains "main.dl:3:16-24:") reporting (missing's standard error)
+
+set program to root + ("/program.exe" if the build target is Windows, else "/program.out")
+write test file localConfig containing "dynlex options:\n    import: \"importeer\"\n    function: \"functie\"\n    child sections:\n        execute: \"doe\"\n"
+make test directory (project + "/lib")
+write test file (project + "/lib/helper.dl") containing "functie say hello:\n    doe:\n        print line \"ok\"\n"
+set linked to the test result from (the test command for "cmake" in project with "-E", "create_symlink", (checkout + "/lib/std.dl") and (project + "/builtin.dl"))
+if linked's exit code = 0:
+    write test file main containing "importeer builtin.dl\nimporteer lib/helper.dl\nsay hello\n"
+    build import fixture main as program using compiler in project
+    set ran to the test result from (the test command for program in project) within 30 seconds
+    require successful command ran
+    check ran printed "ok\n"
+else:
+    print line ("Skipping source symlink test: " + linked's standard error)
+remove test tree localConfig
+write test file independent containing "import std.dl\nprint line \"ok\"\n"
+write test file (work + "/lib/string.dl") containing "this is not valid dynlex $$$\n"
+build import fixture independent as program using compiler in work
+set ran to the test result from (the test command for program in work) within 30 seconds
+require successful command ran
+check ran printed "ok\n"
+make test directory (project + "/pkg")
+make test directory (work + "/pkg")
+write test file main containing "import pkg/entry.dl\n"
+write test file (project + "/pkg/entry.dl") containing "import pkg/nested.dl\n"
+write test file (project + "/pkg/nested.dl") containing ""
+write test file (work + "/pkg/nested.dl") containing "conflicting working-directory source $$$\n"
+build import fixture main as program using compiler in work
+remove test tree root

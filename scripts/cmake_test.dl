@@ -1,0 +1,9 @@
+import ./tool_test.dl
+
+to [configure test project in] {string:root}:
+    set command to the test command for "cmake" in root with "-S", ".", "-B", "build", "-G" and "Ninja"
+    require successful command (the test result from command)
+
+to [build test project in] {string:root}:
+    set command to the test command for "cmake" in root with "--build" and "build"
+    require successful command (the test result from command)

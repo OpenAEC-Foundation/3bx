@@ -55,7 +55,16 @@ jobs:
         run: ./scripts/build.sh --lint=false
         shell: bash
 
+      - name: Build trace comparison tool
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p trace
+          ./build/dynlex scripts/compare_specificity_traces.dl -o trace/compare-traces
+
       - name: Run traced compile
+        env:
+          SOURCE_FILE: ${{ inputs.source_file }}
+          TRACE_ENV: ${{ inputs.trace_env }}
         shell: bash
         run: |
           set -euo pipefail
@@ -64,9 +73,6 @@ jobs:
           if [ -x ./build/dynlex.exe ]; then
             COMPILER=./build/dynlex.exe
           fi
-
-          SOURCE_FILE="${{ inputs.source_file }}"
-          TRACE_ENV="${{ inputs.trace_env }}"
 
           set +e
           if [ -n "$TRACE_ENV" ]; then
@@ -97,52 +103,5 @@ jobs:
       - name: Compare traces
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import pathlib
-          import sys
-
-          root = pathlib.Path("traces")
-          targets = {
-              "linux": root / "trace-linux",
-              "macos": root / "trace-macos",
-              "windows": root / "trace-windows",
-          }
-
-          missing = [name for name, d in targets.items() if not d.exists()]
-          if missing:
-              print("Missing artifacts:", ", ".join(missing))
-              sys.exit(1)
-
-          exit_codes = {}
-          traces = {}
-          for name, d in targets.items():
-              exit_codes[name] = (d / "exit_code.txt").read_text(encoding="utf-8").strip()
-              traces[name] = (d / "resolution.log").read_text(encoding="utf-8").splitlines()
-
-          print("Exit codes:", exit_codes)
-          code_set = set(exit_codes.values())
-          if len(code_set) != 1:
-              print("Exit code mismatch across platforms.")
-              sys.exit(1)
-
-          names = ["linux", "macos", "windows"]
-          max_len = max(len(traces[n]) for n in names)
-          mismatch = None
-          for i in range(max_len):
-              row = []
-              for n in names:
-                  t = traces[n]
-                  row.append(t[i] if i < len(t) else "<EOF>")
-              if row.count(row[0]) != len(row):
-                  mismatch = (i, row)
-                  break
-
-          if mismatch:
-              i, row = mismatch
-              print(f"First trace divergence at line {i + 1}:")
-              for n, val in zip(names, row):
-                  print(f"  {n}: {val}")
-              sys.exit(1)
-
-          print("No cross-platform trace divergence detected for specificity.")
-          PY
+          chmod +x traces/trace-linux/compare-traces
+          traces/trace-linux/compare-traces

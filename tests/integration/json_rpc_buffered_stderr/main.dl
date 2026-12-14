@@ -1,17 +1,19 @@
 import lib/json_rpc.dl
+import ../../support/process_peer_io.dl
 
-to get the buffered error test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "peer") reporting "Unknown child mode"
+    write fixture bytes (the string form of "notice\n") to descriptor 2
+    write fixture bytes (the string form of "ready") to descriptor 1
+    exit the program with status 0
 
 to check buffered error {boolean:condition}:
     if condition = false:
         @intrinsic("call", "libc", "exit", nothing, 1)
 
 to check buffered errors with limit {integer:maximum}:
-    set command to a process command for the buffered error test interpreter
-    add "-u" as an argument to command
-    add "-c" as an argument to command
-    add "import sys;sys.stderr.buffer.write(b'notice\\n');sys.stderr.buffer.flush();sys.stdout.buffer.write(b'ready');sys.stdout.buffer.flush()" as an argument to command
+    set command to the fixture child command for "peer"
     launch command and set child to it
     check buffered error (child was launched)
     # Windows captures the streams on independent threads. Process completion

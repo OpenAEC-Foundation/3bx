@@ -1,0 +1,4 @@
+integer means: @intrinsic("type", "int")
+to idle: @intrinsic("discard", 1)
+to active: @intrinsic("discard", 0)
+active

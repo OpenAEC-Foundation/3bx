@@ -1,0 +1,5 @@
+to core value: @intrinsic("discard", value)
+to outer value: core value
+to final value: outer value
+[neighbor] other means: @intrinsic("add", other, 1)
+@intrinsic("discard", 0)

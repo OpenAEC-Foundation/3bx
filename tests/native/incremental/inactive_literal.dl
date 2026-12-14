@@ -1,0 +1,4 @@
+to [the] [idle]:
+    the active
+to [the] [active]: @intrinsic("discard", 1)
+the active

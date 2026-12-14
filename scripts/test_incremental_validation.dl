@@ -1,0 +1,283 @@
+import ./incremental_edit_test.dl
+
+to get [the exposed validation program with] {string:prefix} [and] {string:initializer} [selecting] {a value:selector}:
+    set source to prefix + initializer + "exposed function warn:\n    execute:\n        initialize {scratch} using "
+    return source + selector + " then @intrinsic(\"discard\", scratch)\nto stable: @intrinsic(\"discard\", 0)\nstable\n"
+
+to [check diagnostic stage reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/diagnostic_stage_reuse.dl"
+    set source to the test file contents at (fixtures + "/diagnostic_stage_reuse.dl")
+    write test file main containing source
+    set first to the cached build of main in project expecting success true
+    check tool result ((first's diagnostics) contains "assigned before being read") reporting "Diagnostic stage reuse failed"
+    write test file main containing (source with "\"discard\", 0" replaced by "\"discard\", 1")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "classification_units_reused" for edited) >= 2) reporting (edited's statistics)
+    check tool result ((the build counter "body_resolution_units_reused" for edited) >= 2) reporting (edited's statistics)
+    check tool result ((the build counter "body_resolution_reference_visits" for edited) < (the build counter "body_resolution_reference_visits" for first)) reporting (edited's statistics)
+
+    # Resolver warnings must remain visible after an unrelated edit too.
+    set main to root + "/resolution_warning_stage.dl"
+    set source to the test file contents at (fixtures + "/diagnostic_stage_reuse_2.dl")
+    write test file main containing source
+    check tool result (((the cached build of main in project expecting success true)'s diagnostics) contains "Ambiguous single-word reference") reporting "Diagnostic stage reuse failed"
+    write test file main containing (source with "\"discard\", 0" replaced by "\"discard\", 1")
+    set resolver to the checked build of main in project expecting success true
+    check tool result ((resolver's diagnostics) contains "Ambiguous single-word reference") reporting "Diagnostic stage reuse failed"
+
+to [check capture note wording] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/capture_note_wording")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set config to folder + "/config.dl"
+    write test file main containing "to use {thing}:\n    to inner: @intrinsic(\"discard\", thing)\n    inner\nuse 1\n"
+    set wording to the test file contents at (fixtures + "/capture_note_wording.dl")
+    write test file config containing wording
+    check tool result (((the cached build of main in project expecting success false)'s diagnostics) contains "Old capture note") reporting "Capture note wording failed"
+    write test file config containing (wording with "Old capture note" replaced by "New capture note")
+    set changed to the checked build of main in project expecting success false
+    check tool result (the build flag "frontend_reused" for changed) reporting (changed's statistics)
+    check tool result ((changed's diagnostics) contains "New capture note") reporting "Capture note wording failed"
+    check tool result (not ((changed's diagnostics) contains "Old capture note")) reporting "Capture note wording failed"
+
+to [check validation units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/validation_units")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set config to folder + "/config.dl"
+    write test file config containing (the test file contents at (fixtures + "/validation_units.dl"))
+    set source to the test file contents at (fixtures + "/validation_units_2.dl")
+    write test file main containing source
+    set cold to the checked build of main in project expecting success true
+    check tool result ((cold's diagnostics) contains "assigned before being read") reporting "Validation units failed"
+    set edited to (source with "\"discard\", item)" replaced by "\"discard\", @intrinsic(\"add\", item, 0))")
+    write test file main containing edited
+    set reused to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_diagnostic_units_restored" for reused) > 0) reporting (reused's statistics)
+    check tool result ((the build counter "inference_diagnostic_records_restored" for reused) > 0) reporting (reused's statistics)
+    check tool result ((the build counter "function_body_inference_passes" for reused) < (the build counter "function_body_inference_passes" for cold)) reporting (reused's statistics)
+
+    # The warning depends on the flex body, although the warning's own line is unchanged.
+    set read to (edited with "\"store\", destination, 0" replaced by "\"discard\", destination")
+    write test file main containing read
+    set removed to the checked build of main in project expecting success true
+    check tool result (not ((removed's diagnostics) is not empty)) reporting "Validation units failed"
+    write test file main containing edited
+    set added to the checked build of main in project expecting success true
+    check tool result ((added's diagnostics) contains "assigned before being read") reporting "Validation units failed"
+
+    # A new literal overload changes the unchanged caller's resolved expression.
+    write test file main containing (edited + "function write item:\n    replacement: @intrinsic(\"discard\", 0)\n")
+    set overload to the checked build of main in project expecting success true
+    check tool result (not ((overload's diagnostics) is not empty)) reporting "Validation units failed"
+    write test file main containing edited
+    set initial to the cached build of main in project expecting success true
+    write test file config containing (the test file contents at (fixtures + "/validation_units_3.dl"))
+    write test file main containing ("# Moved source\n" + (edited with "\"add\", item, 0" replaced by "\"add\", item, 1"))
+    set configured to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_diagnostic_records_restored" for configured) > 0) reporting (configured's statistics)
+    check tool result ((configured's diagnostics) contains "Updated warning") reporting "Validation units failed"
+    check tool result ((configured's diagnostics) contains "Updated definition") reporting "Validation units failed"
+
+    # An unused-body edit may reuse all inference while wording is rerendered.
+    set separate to (root + "/configured_inactive_validation")
+    make test directory separate
+    set helper to separate + "/helper.dl"
+    write test file helper containing (the substring of source from 0 spanning (the index of "to stable" in source) bytes)
+    set entry to separate + "/main.dl"
+    set program to (the string form of "import helper.dl\nto unused: @intrinsic(\"discard\", 0)\nwarn @intrinsic(\"command line argument count\")\n")
+    write test file entry containing program
+    set settings to separate + "/config.dl"
+    set wording to the test file contents at (fixtures + "/validation_units_4.dl")
+    write test file settings containing wording
+    check tool result (((the cached build of entry in project expecting success true)'s diagnostics) contains "Old warning") reporting "Validation units failed"
+    write test file settings containing (wording with "Old warning" replaced by "New warning")
+    write test file entry containing (program with "\"discard\", 0" replaced by "\"discard\", 1")
+    set refreshed to the checked build of entry in project expecting success true
+    check tool result (the build flag "type_inference_reused" for refreshed) reporting (refreshed's statistics)
+    check tool result ((refreshed's diagnostics) contains "New warning") reporting "Validation units failed"
+    check tool result (not ((refreshed's diagnostics) contains "Old warning")) reporting "Validation units failed"
+
+    # Reusing an enclosing call must retain an untraced declaration warning
+    # produced by a nested callee, even when that callee is never called again.
+    set nested to root + "/nested_usage_warning.dl"
+    set program to the test file contents at (fixtures + "/validation_units_5.dl")
+    write test file nested containing program
+    set first to the cached build of nested in project expecting success true
+    check tool result ((first's diagnostics) contains "assigned before being read") reporting "Validation units failed"
+    write test file nested containing (program with "independent 1" replaced by "independent 2")
+    set retained to the checked build of nested in project expecting success true
+    check tool result ((the build counter "inference_diagnostic_records_restored" for retained) > 0) reporting (retained's statistics)
+    write test file nested containing (program with "\nenclosing\n" replaced by "\n")
+    set unreachable to the checked build of nested in project expecting success true
+    check tool result (not ((unreachable's diagnostics) is not empty)) reporting "Validation units failed"
+
+to [check failed validation units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/failed_validation_units")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set source to the test file contents at (fixtures + "/failed_validation_units.dl")
+    write test file main containing source
+    set cold to the checked build of main in project expecting success false
+    set changed to (source with "\"discard\", value)" replaced by "\"discard\", @intrinsic(\"add\", value, 0))")
+    write test file main containing changed
+    set reused to the checked build of main in project expecting success false
+    check tool result ((the build counter "validation_units_reused" for reused) > 0) reporting (reused's statistics)
+    check tool result ((the build counter "validation_diagnostics_restored" for reused) > 0) reporting (reused's statistics)
+    check tool result ((the build counter "validation_capture_references_visited" for reused) < (the build counter "validation_capture_references_visited" for cold)) reporting (reused's statistics)
+
+    # Binding identities alone cannot prove that a cached diagnostic's source
+    # anchor still exists after editing the line that produced it.
+    write test file main containing (changed with "\"discard\", thing)" replaced by "\"discard\", @intrinsic(\"add\", thing, 0))")
+    set relocated to the checked build of main in project expecting success false
+    check tool result ((the build counter "validation_units_evaluated" for relocated) = 1) reporting (relocated's statistics)
+    write test file main containing changed
+    set initial to the cached build of main in project expecting success false
+
+    # An earlier-stage failure must retain completed validation products for the next edit.
+    write test file main containing (changed + "@intrinsic(\n")
+    set initial to the cached build of main in project expecting success false
+    write test file main containing changed
+    set recovered to the checked build of main in project expecting success false
+    check tool result ((the build counter "validation_units_evaluated" for recovered) = 0) reporting (recovered's statistics)
+    check tool result ((the build counter "validation_units_reused" for recovered) > 0) reporting (recovered's statistics)
+    set repaired to (changed with "to inner: @intrinsic(\"discard\", thing)\n    inner" replaced by "to inner {copy}: @intrinsic(\"discard\", copy)\n    inner thing")
+    write test file main containing repaired
+    set corrected to the checked build of main in project expecting success true
+    check tool result (not ((corrected's diagnostics) is not empty)) reporting "Failed validation units failed"
+
+to [check capture scope queries] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/capture_scope_queries.dl"
+    set source to the test file contents at (fixtures + "/capture_scope_queries.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check tool result ((the build counter "validation_units_evaluated" for cold) = 2) reporting (cold's statistics)
+    write test file main containing (source with "left, 1" replaced by "left, 3")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "validation_units_evaluated" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "validation_units_reused" for edited) = 2) reporting (edited's statistics)
+
+    # Multiple invalid captures report the first source reference, independently
+    # of hash-table insertion order and cache replay.
+    set main to root + "/capture_source_order.dl"
+    set source to the test file contents at (fixtures + "/capture_scope_queries_2.dl")
+    write test file main containing source
+    set first to the cached build of main in project expecting success false
+    check tool result ((first's diagnostics) contains "'zulu'") reporting "Capture scope queries failed"
+    set reordered to (source with "        @intrinsic(\"discard\", zulu)\n        @intrinsic(\"discard\", alpha)" replaced by "        @intrinsic(\"discard\", alpha)\n        @intrinsic(\"discard\", zulu)")
+    write test file main containing reordered
+    set second to the checked build of main in project expecting success false
+    check tool result ((second's diagnostics) contains "'alpha'") reporting "Capture scope queries failed"
+    check tool result (not ((second's diagnostics) contains "'zulu'")) reporting "Capture scope queries failed"
+
+to [check validation flow] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/validation_flow")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set prefix to the test file contents at (fixtures + "/validation_flow.dl")
+    set source to (prefix + "@intrinsic(\"store\", {number}, 1) then @intrinsic(\"store\", number, @intrinsic(\"add\", number, 2))\n")
+    write test file main containing source
+    check tool result (not (((the cached build of main in project expecting success true)'s diagnostics) is not empty)) reporting "Validation flow failed"
+    set source to (prefix + "to warn {value}: @intrinsic(\"store\", value, 0) then @intrinsic(\"discard\", value)\nwarn @intrinsic(\"command line argument count\")\n")
+    write test file main containing source
+    check tool result (((the cached build of main in project expecting success true)'s diagnostics) contains "assigned before being read") reporting "Validation flow failed"
+
+    set initializer to the test file contents at (fixtures + "/validation_flow_2.dl")
+    set selector to (the string form of "@intrinsic(\"equal\", @intrinsic(\"command line argument count\"), 1)")
+    set source to (the exposed validation program with prefix and initializer selecting selector)
+    write test file main containing source
+    set cold to the checked build of main in project expecting success true
+    check tool result ((cold's diagnostics) contains "read before being assigned") reporting "Validation flow failed"
+    write test file main containing (source with "to stable: @intrinsic(\"discard\", 0)" replaced by "to stable: @intrinsic(\"discard\", 1)")
+    set reused to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_diagnostic_records_restored" for reused) > 0) reporting (reused's statistics)
+    set covered to (initializer with "        @intrinsic(\"discard\", 0)" replaced by "        alternatively:\n            @intrinsic(\"store\", destination, 2)\n        @intrinsic(\"discard\", 0)")
+    write test file main containing (the exposed validation program with prefix and covered selecting selector)
+    set both to the cached build of main in project expecting success true
+    check equivalent test builds both and (the clean build of main in project expecting success true)
+    check tool result (not ((both's diagnostics) is not empty)) reporting "Validation flow failed"
+    write test file main containing (the exposed validation program with prefix and (initializer with "maybe condition:" replaced by "repeat while condition:") selecting selector)
+    set loop to the checked build of main in project expecting success true
+    check tool result ((loop's diagnostics) contains "read before being assigned") reporting "Validation flow failed"
+    set selected to the test file contents at (fixtures + "/validation_flow_3.dl")
+    write test file main containing (the exposed validation program with prefix and selected selecting "@intrinsic(\"command line argument count\")")
+    set switched to the cached build of main in project expecting success true
+    check equivalent test builds switched and (the clean build of main in project expecting success true)
+    check tool result (not ((switched's diagnostics) is not empty)) reporting "Validation flow failed"
+
+to [check parameter first access paths] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/parameter_first_access_paths.dl"
+    set prefix to the test file contents at (fixtures + "/parameter_first_access_paths.dl")
+    set header to (the string form of "to get adjusted {value} when {condition}:\n")
+    set call to the test file contents at (fixtures + "/parameter_first_access_paths_2.dl")
+    set conditional to (((prefix + header) + "    maybe condition:\n        @intrinsic(\"store\", value, 1)\n    @intrinsic(\"return\", value)\n") + call)
+    set loop to (((prefix + header) + "    repeat while condition:\n        @intrinsic(\"store\", value, 1)\n        @intrinsic(\"store\", condition, @intrinsic(\"equal\", 1, 0))\n    @intrinsic(\"return\", value)\n") + call)
+    for each source in [conditional, (conditional with "value, 1" replaced by "value, 2"), loop]:
+        write test file main containing source
+        set result to the checked build of main in project expecting success true
+        check tool result (not ((result's diagnostics) is not empty)) reporting "An incoming value remains readable on paths that skip its conditional write"
+    set unconditional to (((prefix + header) + "    @intrinsic(\"store\", value, 1)\n    @intrinsic(\"return\", value)\n") + call)
+    write test file main containing unconditional
+    set overwritten to the checked build of main in project expecting success true
+    check tool result ((overwritten's diagnostics) contains "assigned before being read") reporting "Parameter first access paths failed"
+    write test file main containing conditional
+    set restored to the cached build of main in project expecting success true
+    check equivalent test builds restored and (the clean build of main in project expecting success true)
+    check tool result (not ((restored's diagnostics) is not empty)) reporting "Parameter first access paths failed"
+
+to [check validation bound parameters] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/validation_bound_parameters")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set setter to (the string form of "function assign {target} to {value}:\n    replacement: @intrinsic(\"store\", target, value)\n")
+    set source to (setter + "to inspect [validation] of {text}:\n    assign validation to 1\n    @intrinsic(\"discard\", text)\ninspect validation of \"text\"\n")
+    write test file main containing source
+    check tool result (not (((the cached build of main in project expecting success true)'s diagnostics) is not empty)) reporting "A literal header word was treated as an argument"
+    set source to (setter + "@intrinsic(\"store\", result, 0)\nfunction change [result]:\n    globals: result\n    execute: assign result to 1\nchange result\n")
+    write test file main containing source
+    check tool result (not (((the cached build of main in project expecting success true)'s diagnostics) is not empty)) reporting "A global was treated as an argument"
+    set source to the test file contents at (fixtures + "/validation_bound_parameters.dl")
+    write test file main containing source
+    check tool result (not (((the cached build of main in project expecting success true)'s diagnostics) is not empty)) reporting "An omitted choice parameter has no incoming value"
+    write test file main containing (source + "initialize with 2\n")
+    set bound to the checked build of main in project expecting success true
+    check tool result ((bound's diagnostics) contains "assigned before being read") reporting "Validation bound parameters failed"
+    write test file main containing source
+    set omitted to the cached build of main in project expecting success true
+    check equivalent test builds omitted and (the clean build of main in project expecting success true)
+    check tool result (not ((omitted's diagnostics) is not empty)) reporting "Validation bound parameters failed"
+    set source to the test file contents at (fixtures + "/validation_bound_parameters_2.dl")
+    set plain to (source with "    retain: @intrinsic(\"discard\", 0)\n    release: @intrinsic(\"discard\", 0)\n" replaced by "")
+    write test file main containing plain
+    check tool result (((the cached build of main in project expecting success true)'s diagnostics) contains "assigned before being read") reporting "Validation bound parameters failed"
+    write test file main containing source
+    set managed to the cached build of main in project expecting success true
+    check equivalent test builds managed and (the clean build of main in project expecting success true)
+    check tool result (not ((managed's diagnostics) is not empty)) reporting "Replacement releases the incoming managed value"
+    write test file main containing plain
+    set restored to the checked build of main in project expecting success true
+    check tool result ((restored's diagnostics) contains "assigned before being read") reporting "Validation bound parameters failed"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check diagnostic stage reuse in project with fixtures
+check capture note wording in project with fixtures
+check validation units in project with fixtures
+check failed validation units in project with fixtures
+check capture scope queries in project with fixtures
+check validation flow in project with fixtures
+check parameter first access paths in project with fixtures
+check validation bound parameters in project with fixtures
+remove test tree root

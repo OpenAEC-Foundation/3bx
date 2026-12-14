@@ -1,0 +1,81 @@
+import lib/atomic.dl
+
+exposed function increment {a pointer to a 64 bit unsigned integer:value}:
+    execute:
+        return @intrinsic("atomic fetch add", value, 1 as a 64 bit unsigned integer, "acq_rel")
+
+exposed function load count {a pointer to a 64 bit unsigned integer:value}:
+    execute:
+        return @intrinsic("atomic load", value, "acquire")
+
+exposed function publish {a pointer to a boolean:ready}:
+    execute:
+        @intrinsic("atomic store", ready, true, "release")
+
+exposed function is ready {a pointer to a boolean:ready}:
+    execute:
+        return @intrinsic("atomic load", ready, "acquire")
+
+exposed function exchange boolean {a pointer to a boolean:slot} with {boolean:value}:
+    execute:
+        return @intrinsic("atomic exchange", slot, value, "seq_cst")
+
+exposed function add signed octet {a pointer to a 8 bit integer:slot}:
+    execute:
+        return @intrinsic("atomic fetch add", slot, 1 as a 8 bit integer, "relaxed")
+
+exposed function subtract unsigned octet {a pointer to a 8 bit unsigned integer:slot}:
+    execute:
+        return @intrinsic("atomic fetch sub", slot, 1 as a 8 bit unsigned integer, "seq_cst")
+
+exposed function exchange float {a pointer to a 32 bit floating-point number:slot} with {32 bit floating-point number:value}:
+    execute:
+        return @intrinsic("atomic exchange", slot, value, "seq_cst")
+
+exposed function store float64 {a pointer to a 64 bit floating-point number:slot} with {64 bit floating-point number:value}:
+    execute:
+        @intrinsic("atomic store", slot, value, "relaxed")
+
+exposed function exchange pointer {a pointer to a pointer to a byte:slot} with {a pointer to a byte:value}:
+    execute:
+        return @intrinsic("atomic exchange", slot, value, "seq_cst")
+
+exposed function exchange boolean pointer {a pointer to a pointer to a boolean:slot} with {a pointer to a boolean:value}:
+    execute:
+        return @intrinsic("atomic exchange", slot, value, "seq_cst")
+
+exposed function add signed halfword {a pointer to a 16 bit integer:slot}:
+    execute:
+        return @intrinsic("atomic fetch add", slot, 1 as a 16 bit integer, "relaxed")
+
+exposed function subtract unsigned halfword {a pointer to a 16 bit unsigned integer:slot}:
+    execute:
+        return @intrinsic("atomic fetch sub", slot, 1 as a 16 bit unsigned integer, "seq_cst")
+
+exposed function add signed word {a pointer to a 32 bit integer:slot}:
+    execute:
+        return @intrinsic("atomic fetch add", slot, 1 as a 32 bit integer, "acquire")
+
+exposed function subtract unsigned word {a pointer to a 32 bit unsigned integer:slot}:
+    execute:
+        return @intrinsic("atomic fetch sub", slot, 1 as a 32 bit unsigned integer, "release")
+
+exposed function add signed doubleword {a pointer to a 64 bit integer:slot}:
+    execute:
+        return @intrinsic("atomic fetch add", slot, 1 as a 64 bit integer, "seq_cst")
+
+exposed function wrapped exchange {a pointer to a 32 bit unsigned integer:slot} with {32 bit unsigned integer:value}:
+    execute:
+        return atomically exchange value at slot
+
+exposed function wrapped increment {a pointer to a 32 bit unsigned integer:slot}:
+    execute:
+        return atomically add acquire release (1 as a 32 bit unsigned integer) at slot
+
+exposed function wrapped load {a pointer to a 32 bit unsigned integer:slot}:
+    execute:
+        return atomically load acquire slot
+
+exposed function wrapped store {a pointer to a 32 bit unsigned integer:slot} with {32 bit unsigned integer:value}:
+    execute:
+        atomically store release value at slot

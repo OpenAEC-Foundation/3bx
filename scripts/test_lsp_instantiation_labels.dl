@@ -1,0 +1,19 @@
+import ./lsp_test.dl
+
+to [test editor instantiation labels] {string:server} [in] {string:project}:
+    set source to project + "/tests/lsp/instantiation_labels/main.dl"
+    set client to the test LSP client for server in project
+    open test LSP document source containing (the test file contents at source) using client
+    set document to an LSP text document identifier for (the test URI for source)
+    set entries to the test LSP result of "dynlex/instantiationsInDocument" with document using client
+    set found to false
+    loop index from 0 to (the number of JSON items in entries):
+        set entry to the JSON value at index index in entries
+        set options to the JSON member named "options" in entry
+        loop optionIndex from 0 to (the number of JSON items in options):
+            set option to the JSON value at index optionIndex in options
+            if (the JSON text named "label" in option) = "send {string:message} to {user record:recipient}":
+                set found to true
+    check tool result found reporting (the compact JSON form of entries)
+    free entries
+    finish LSP test using client

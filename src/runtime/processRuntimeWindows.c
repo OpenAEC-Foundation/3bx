@@ -23,6 +23,7 @@ typedef struct {
 struct DynlexWindowsProcess {
 	DynlexProcess *owner;
 	HANDLE process;
+	HANDLE job;
 	HANDLE standard_input;
 	HANDLE standard_output;
 	HANDLE standard_error;
@@ -528,6 +529,41 @@ int dynlex_platform_process_launch(
 		goto failure;
 	}
 
+	if (command->input_file.data != NULL) {
+		wchar_t *path = utf8_to_wide(command->input_file.data, command->input_file.length, "Invalid process input path");
+		if (path == NULL)
+			goto failure;
+		SECURITY_ATTRIBUTES security = {sizeof(security), NULL, TRUE};
+		close_handle(&child_input);
+		child_input = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, &security, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+		DWORD error = GetLastError();
+		free(path);
+		if (child_input == INVALID_HANDLE_VALUE) {
+			child_input = NULL;
+			dynlex_runtime_set_windows_error("Could not open process input", error);
+			goto failure;
+		}
+	}
+	if (command->inherit_output) {
+		close_handle(&child_output);
+		if (!DuplicateHandle(
+				GetCurrentProcess(), GetStdHandle(STD_OUTPUT_HANDLE), GetCurrentProcess(), &child_output, 0, TRUE,
+				DUPLICATE_SAME_ACCESS
+			)) {
+			dynlex_runtime_set_windows_error("Could not inherit standard output", GetLastError());
+			goto failure;
+		}
+	}
+	if (command->isolate) {
+		platform->job = CreateJobObjectW(NULL, NULL);
+		JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
+		limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+		if (platform->job == NULL ||
+			!SetInformationJobObject(platform->job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+			dynlex_runtime_set_windows_error("Could not configure child process job", GetLastError());
+			goto failure;
+		}
+	}
 	SIZE_T attribute_size = 0;
 	(void)InitializeProcThreadAttributeList(NULL, 1, 0, &attribute_size);
 	attributes = HeapAlloc(GetProcessHeap(), 0, attribute_size);
@@ -542,7 +578,8 @@ int dynlex_platform_process_launch(
 	attributes_initialized = true;
 	HANDLE inherited_handles[3] = {child_input, child_output, child_error};
 	if (!UpdateProcThreadAttribute(
-			attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited_handles, sizeof(inherited_handles), NULL, NULL
+			attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited_handles,
+			(command->merge_error ? 2 : 3) * sizeof(HANDLE), NULL, NULL
 		)) {
 		dynlex_runtime_set_windows_error("Could not restrict inherited Windows process handles", GetLastError());
 		goto failure;
@@ -552,16 +589,26 @@ int dynlex_platform_process_launch(
 	startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
 	startup.StartupInfo.hStdInput = child_input;
 	startup.StartupInfo.hStdOutput = child_output;
-	startup.StartupInfo.hStdError = child_error;
+	startup.StartupInfo.hStdError = command->merge_error ? child_output : child_error;
 	startup.lpAttributeList = attributes;
 	if (!CreateProcessW(
-			executable, command_line, NULL, NULL, TRUE, CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, environment,
+			executable, command_line, NULL, NULL, TRUE,
+			CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | (command->isolate ? CREATE_SUSPENDED : 0), environment,
 			working_directory, &startup.StartupInfo, &process_information
 		)) {
 		dynlex_runtime_set_windows_error("Could not launch process", GetLastError());
 		goto failure;
 	}
 	platform->process = process_information.hProcess;
+	process->identifier = process_information.dwProcessId;
+	if (command->isolate && (!AssignProcessToJobObject(platform->job, platform->process) ||
+							 ResumeThread(process_information.hThread) == (DWORD)-1)) {
+		dynlex_runtime_set_windows_error("Could not start child in process job", GetLastError());
+		CloseHandle(process_information.hThread);
+		TerminateProcess(platform->process, 1);
+		WaitForSingleObject(platform->process, INFINITE);
+		goto failure;
+	}
 	CloseHandle(process_information.hThread);
 	process_information.hThread = NULL;
 	close_handle(&child_input);
@@ -616,6 +663,7 @@ failure:
 	close_handle(&platform->standard_error);
 	close_handle(&platform->activity_event);
 	close_handle(&platform->process);
+	close_handle(&platform->job);
 	DeleteCriticalSection(&platform->output_lock);
 	free(platform);
 	free(working_directory);
@@ -806,7 +854,7 @@ int dynlex_platform_process_terminate(DynlexProcess *process) {
 	DynlexWindowsProcess *platform = process->platform;
 	if (process->termination_requested)
 		return 0;
-	if (TerminateProcess(platform->process, 1))
+	if (platform->job != NULL ? TerminateJobObject(platform->job, 1) : TerminateProcess(platform->process, 1))
 		return 0;
 	DWORD error_number = GetLastError();
 	if (error_number == ERROR_ACCESS_DENIED) {
@@ -857,6 +905,7 @@ void dynlex_platform_process_destroy(DynlexProcess *process) {
 	cancel_reader(platform, &platform->output_thread, &platform->standard_output);
 	cancel_reader(platform, &platform->error_thread, &platform->standard_error);
 	close_handle(&platform->process);
+	close_handle(&platform->job);
 	close_handle(&platform->activity_event);
 	DeleteCriticalSection(&platform->output_lock);
 	free(platform);

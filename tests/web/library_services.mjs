@@ -5,11 +5,12 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {spawn, execFileSync} from 'node:child_process';
-import {packageFromFolder} from '../../packages/manager.mjs';
+import {catalogFixture} from '../../packages/tests/catalog-fixture.mjs';
 
 execFileSync('google-chrome', ['--version'], {stdio: 'ignore'});
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dynlex-library-browser-'));
-const packages = [], encoder = new TextEncoder();
+const packages = await Promise.all([catalogFixture(0), catalogFixture(1)]);
+const encoder = new TextEncoder();
 let version = 0, resolveResult, rejectResult, chrome, stderr = '';
 const result = new Promise((resolve, reject) => { resolveResult = resolve; rejectResult = reject; });
 const timer = setTimeout(() => rejectResult(new Error('Browser library services timed out\n' + stderr)), 45000);
@@ -24,9 +25,9 @@ const server = http.createServer(async (request, response) => {
     else if (url.pathname === '/catalog.json') {
       response.setHeader('Content-Type', 'application/json');
       response.end(JSON.stringify({schema: 1, libraries: [{name: 'example', alias: 'ui', title: 'Example',
-        source: {url: `/package-${version}.zip`, contentHash: packages[version].manifest.contentHash}}]}));
+        source: {url: `/package-${version}.zip`, contentHash: packages[version].contentHash}}]}));
     } else if (/^\/package-[01]\.zip$/.test(url.pathname)) {
-      response.end(await fs.readFile(path.join(directory, url.pathname.slice(1))));
+      response.end(packages[url.pathname === '/package-0.zip' ? 0 : 1].archive);
     } else if (/^\/packages\/(archive|manager|browser)\.mjs$/.test(url.pathname)) {
       response.setHeader('Content-Type', 'text/javascript');
       response.end(await fs.readFile(new URL('../..' + url.pathname, import.meta.url)));
@@ -76,18 +77,6 @@ const server = http.createServer(async (request, response) => {
   }
 });
 try {
-  for (const [index, answer] of [42, 84].entries()) {
-    const folder = path.join(directory, `source-${index}`); await fs.mkdir(folder);
-    const package_ = await packageFromFolder(new Map([
-      ['dynlex-package.json', encoder.encode(JSON.stringify({schema: 1, name: 'example', files: ['src', 'assets'], exports: {'*': 'src/*'}}))],
-      ['src/main.dl', encoder.encode(`answer means: ${answer}`)], ['assets/pixels.bin', new Uint8Array([0, 255])]
-    ]), `revision-${index}`);
-    packages.push(package_);
-    for (const [name, bytes] of package_.files) {
-      const filename = path.join(folder, name); await fs.mkdir(path.dirname(filename), {recursive: true}); await fs.writeFile(filename, bytes);
-    }
-    execFileSync('python3', ['-c', 'import pathlib,sys,zipfile\nroot=pathlib.Path(sys.argv[1])\nwith zipfile.ZipFile(sys.argv[2],"w",compression=zipfile.ZIP_DEFLATED) as archive:\n for file in sorted(root.rglob("*")):\n  if file.is_file(): archive.write(file,file.relative_to(root).as_posix())', folder, path.join(directory, `package-${index}.zip`)]);
-  }
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   chrome = spawn('google-chrome', ['--headless', '--disable-gpu', '--mute-audio', '--disable-extensions', '--no-first-run',
     '--disable-background-networking', `--user-data-dir=${path.join(directory, 'profile')}`, `http://127.0.0.1:${server.address().port}/`],

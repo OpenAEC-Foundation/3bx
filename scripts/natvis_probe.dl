@@ -1,0 +1,120 @@
+# Headless OpenDebugAD7 probe for Natvis-rendered C++ locals.
+import ./dap_client.dl
+import ./tool_options.dl
+
+to get [the probe adapter under] {string:home}:
+    set base to home + "/.vscode/extensions"
+    open the directory at base and set listing to it
+    check tool result (listing succeeded) reporting (listing's error message)
+    set best to the string form of ""
+    loop while true:
+        read the next directory entry from listing and set entry to it
+        check tool result (entry lookup succeeded) reporting (entry's error message)
+        if entry was absent:
+            check tool result (best is not empty) reporting "OpenDebugAD7 not found. Install the VS Code C/C++ extension or pass --adapter-path."
+            return best
+        if (entry's name starts with "ms-vscode.cpptools-") and (entry's name ends with "-linux-x64"):
+            set path to base + "/" + (entry's name) + "/debugAdapters/bin/OpenDebugAD7"
+            if (path is a regular file) and ((the bytewise comparison of path with best) > 0): set best to path
+
+to get [the probe array] {C string:field} [from] {C string:operation} [with] {a pointer to a JSON value:params} [using] {a pointer to a DAP client:client}:
+    set reply to the DAP reply to operation with params using client
+    set result to a copy of JSON node (the JSON member named field in (the JSON member named "body" in reply))
+    free reply
+    return result
+
+to get [the probe variables at] {integer:reference} [using] {a pointer to a DAP client:client}:
+    set params to a JSON object containing [(JSON number "variablesReference" is reference)]
+    return the probe array "variables" from "variables" with params using client
+
+to [print probe variable] {a pointer to a JSON value:variable}:
+    set name to the JSON text named "name" in variable
+    set value to the JSON text named "value" in variable
+    print line (formatted "  {name}: {value}")
+
+set options to the tool options taking "--workspace --adapter-path --program --dl-file --extra-arg --source --line --hit-condition --natvis --vars --expand --timeout" and flags "--natvis-diagnostics"
+set home to the environment variable named "HOME"
+set workspace to the option "--workspace" in options defaulting to "."
+if workspace starts with "~/": set workspace to home's value + (the substring of workspace from 1 spanning (workspace's length - 1) bytes)
+set cwd to the test result from (a process command for "pwd")
+require successful command cwd
+set root to the resolved tool path for workspace relative to (cwd's standard output trimmed)
+set adapter to the option "--adapter-path" in options defaulting to ""
+if adapter starts with "~/": set adapter to home's value + (the substring of adapter from 1 spanning (adapter's length - 1) bytes)
+if adapter is empty: set adapter to the probe adapter under (home's value)
+set program to the resolved tool path for (the option "--program" in options defaulting to "build/dynlex") relative to root
+set input to the resolved tool path for (the option "--dl-file" in options defaulting to "tests/required/simple/main.dl") relative to root
+set source to the resolved tool path for (the option "--source" in options defaulting to "src/cpp/compiler/parseContext.cpp") relative to root
+set line to the integer option "--line" in options defaulting to 129
+set condition to the option "--hit-condition" in options defaulting to ""
+set natvis to the resolved tool path for (the option "--natvis" in options defaulting to ".vscode/dynlex.natvis") relative to root
+set timeout to the timeout milliseconds in options defaulting to 120
+set wanted to (the option "--vars" in options defaulting to "currentProgress,reference,queue") split at ","
+set expand to the option "--expand" in options defaulting to "currentProgress"
+set command to a process command for adapter
+if options has JSON member named "--natvis-diagnostics": add "--natvisDiagnostics" as an argument to command
+set state to the DAP client for command
+set client to the address of state
+parse "{\"adapterID\":\"cppdbg\",\"linesStartAt1\":true,\"columnsStartAt1\":true,\"pathFormat\":\"path\",\"supportsVariableType\":true,\"supportsVariablePaging\":true,\"supportsRunInTerminalRequest\":false,\"supportsInvalidatedEvent\":true}" as JSON and set initialization to it
+send DAP request "initialize" with (the value of initialization) using client
+set args to a new JSON value of kind the JSON array kind
+set file to a new JSON value of kind the JSON text kind
+set file's text to input
+add file to the JSON array args
+if options has JSON member named "--extra-arg":
+    set extra to the JSON member named "--extra-arg" in options
+    loop index from 0 to (extra's length):
+        add (a copy of JSON node (the JSON value at index index in extra)) to the JSON array args
+parse "{\"name\":\"Natvis Probe\",\"type\":\"cppdbg\",\"request\":\"launch\",\"externalConsole\":false,\"MIMode\":\"gdb\",\"miDebuggerPath\":\"/usr/bin/gdb\",\"stopAtEntry\":false,\"showDisplayString\":true}" as JSON and set configuration to it
+set launch to the value of configuration
+set JSON member (JSON text "program" is program) in launch
+set JSON member (JSON text "cwd" is root) in launch
+set JSON member (JSON child "args" is args) in launch
+if (natvis is a regular file) or (options has JSON member named "--natvis"): set JSON member (JSON text "visualizerFile" is natvis) in launch
+send DAP request "launch" with launch using client
+set points to the DAP breakpoints for source at line on condition using client
+print line ("breakpoints: " + (the compact JSON form of points))
+free points
+send DAP request "setExceptionBreakpoints" with (a JSON object containing [(JSON child "filters" is (a new JSON value of kind the JSON array kind))]) using client
+send DAP request "configurationDone" with (a new JSON value of kind the JSON object kind) using client
+set stopped to the DAP stop for client within timeout milliseconds
+set body to the JSON member named "body" in stopped
+print line ("stopped: " + (the compact JSON form of body))
+set thread to (the JSON number named "threadId" in body) as an integer
+free stopped
+send DAP request "threads" with (a new JSON value of kind the JSON object kind) using client
+set frames to the probe array "stackFrames" from "stackTrace" with (a JSON object containing [(JSON number "threadId" is thread), (JSON number "startFrame" is 0), (JSON number "levels" is 5)]) using client
+check tool result (frames' length > 0) reporting "stackTrace returned no frames"
+set top to the JSON value at index 0 in frames
+set name to the JSON text named "name" in top
+set current to (the JSON number named "line" in top) as an integer
+print line (formatted "top-frame: {name} line {current}")
+set scopes to the probe array "scopes" from "scopes" with (a JSON object containing [(JSON number "frameId" is (the JSON number named "id" in top))]) using client
+free frames
+check tool result (scopes' length > 0) reporting "scopes returned no scopes"
+set selected to 0
+loop index from (scopes' length) down through 1:
+    set scope to the JSON value at index (index - 1) in scopes
+    if (the lowercase form of (the JSON text named "name" in scope)) starts with "local": set selected to index - 1
+set variables to the probe variables at ((the JSON number named "variablesReference" in (the JSON value at index selected in scopes)) as an integer) using client
+free scopes
+print line "locals:"
+set reference to 0
+loop index from 0 to (variables' length):
+    set variable to the JSON value at index index in variables
+    set localName to the JSON text named "name" in variable
+    for each option in wanted:
+        if localName = (option trimmed):
+            print probe variable variable
+            if localName = expand: set reference to (the JSON number named "variablesReference" in variable) as an integer
+free variables
+free wanted
+if reference > 0:
+    set children to the probe variables at reference using client
+    print line (formatted "{expand} children:")
+    loop index from 0 to (children's length):
+        print probe variable (the JSON value at index index in children)
+    free children
+send DAP request "disconnect" with (a JSON object containing [(JSON flag "terminateDebuggee" is true)]) using client
+close DAP client client
+free options

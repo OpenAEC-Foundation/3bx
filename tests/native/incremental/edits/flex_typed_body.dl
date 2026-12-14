@@ -1,0 +1,14 @@
+integer means: @intrinsic("type", "int")
+flex section add private seed to target:
+    replacement:
+        @intrinsic("store", saved, seed)
+        @intrinsic("execute body")
+        @intrinsic("store", target, @intrinsic("add", target, saved))
+function [calculate] {integer:seed}:
+    execute:
+        @intrinsic("store", total, 0)
+        add private seed to total:
+            add private saved to total:
+                @intrinsic("discard", 0)
+        @intrinsic("return", total)
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", calculate 1))

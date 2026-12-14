@@ -1,0 +1,139 @@
+import ./cache_graph.dl
+
+to [check inferred section dependencies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/inferred_section_dependencies.dl"
+    set printWidth to (the string form of "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", @intrinsic(\"type\", \"int\"), 1, \"%lld\\n\", @intrinsic(\"size of\", @intrinsic(\"function return type\", @intrinsic(\"function\", \"callback value\")))))")
+    set source to (formatted "to get callback value:\n    @intrinsic(\"return\", 1)\nsection through wrapper:\n    replacement:\n        {printWidth}\n        @intrinsic(\"execute body\")\nto use wrapper:\n    through wrapper:\n        @intrinsic(\"discard\", 0)\nuse wrapper\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    check cached build initial printed "4\n"
+    set callback to the cached declaration starting with "callback value:" for initial
+    set wrapper to the cached declaration starting with "use wrapper:" for initial
+    set manifest to the manifest for build initial
+    set functions to the JSON member named "function_sections" in manifest
+    set found to false
+    loop index from 0 to (functions' length):
+        set member to the item at index in (functions' members)
+        if member's value's text = wrapper: set found to true
+    check tool result found reporting "No function emitted for wrapper"
+    free manifest
+    check dependency from wrapper to callback in initial
+    check reverse dependencies of initial
+    write test file main containing (source with "\"return\", 1)" replaced by "\"return\", 1.0)")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "8\n"
+
+    # An unrelated definition must not discard the saved edges of surviving sections.
+    write test file main containing (source + "to unrelated: @intrinsic(\"discard\", 0)\n")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "4\n"
+
+    # A callable selected in top-level execution also owns an inferred edge.
+    write test file main containing (source with "use wrapper\n" replaced by (printWidth + "\n"))
+    set top to the cached build of main in project expecting success true
+    check cached build top printed "4\n"
+    check dependency from "root" to callback in top
+
+    # A new typed overload can make the textual callable lookup ambiguous
+    # without changing an ordinary pattern call or the existing candidate.
+    set main to root + "/inferred_callable_candidates.dl"
+    set typed to ("integer means: @intrinsic(\"type\", \"int\")\ndecimal means: @intrinsic(\"type\", \"float\")\n" + (((source with "callback value:" replaced by "callback {integer:value}:") with "\"return\", 1)" replaced by "\"return\", value)") with "\"callback value\"" replaced by "\"callback $\""))
+    write test file main containing typed
+    check cached build (the cached build of main in project expecting success true) printed "4\n"
+    write test file main containing (typed + "to get callback {decimal:value}:\n    @intrinsic(\"return\", value)\n")
+    set ambiguous to the checked build of main in project expecting success false
+    check tool result ((ambiguous's diagnostics) contains "Ambiguous function reference") reporting "Inferred section dependencies failed"
+    write test file main containing typed
+    check cached build (the cached build of main in project expecting success true) printed "4\n"
+
+to [check callable trial dependencies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/inferred_callable_trial.dl"
+    set hidden to root + "/inferred_callable_hidden.dl"
+    write test file hidden containing "\n"
+    set source to the test file contents at (fixtures + "/callable_trial_dependencies.dl.in")
+    write test file main containing source
+    set missing to the cached build of main in project expecting success true
+    check cached build missing printed "1\n"
+    check tool result ((the build counter "failed_callable_lookups_observed" for missing) > 0) reporting (missing's statistics)
+    add "@intrinsic(\"discard\", 0)\n" to source
+    write test file main containing source
+    set reused to the cached build of main in project expecting success true
+    check cached build reused printed "1\n"
+    check tool result ((the build counter "functions_ir_reused" for reused) >= 1) reporting (reused's statistics)
+
+    # A candidate in another file's local scope does not change this lookup.
+    write test file hidden containing "local function special callback {decimal:value}:\n    execute:\n        @intrinsic(\"discard\", value)\n"
+    set invisible to the cached build of main in project expecting success true
+    check cached build invisible printed "1\n"
+    check tool result ((the build counter "functions_ir_reused" for invisible) >= 1) reporting (invisible's statistics)
+    check tool result ((the build counter "callable_lookups_checked" for invisible) > 0) reporting (invisible's statistics)
+    check tool result ((the build counter "callable_lookups_changed" for invisible) = 0) reporting (invisible's statistics)
+
+    # Adding a visible candidate changes the outcome of the rejected trial.
+    write test file main containing (source + "to special callback {integer:value}: @intrinsic(\"discard\", value)\n")
+    set available to the checked build of main in project expecting success true
+    check cached build available printed "2\n"
+    check tool result ((the build counter "callable_lookups_changed" for available) = 1) reporting (available's statistics)
+    write test file hidden containing "\n"
+    set stillAvailable to the cached build of main in project expecting success true
+    check cached build stillAvailable printed "2\n"
+    check tool result ((the build counter "functions_ir_reused" for stillAvailable) >= 1) reporting (stillAvailable's statistics)
+    check tool result ((the build counter "callable_lookups_checked" for stillAvailable) > 0) reporting (stillAvailable's statistics)
+    check tool result ((the build counter "callable_lookups_changed" for stillAvailable) = 0) reporting (stillAvailable's statistics)
+    write test file main containing source
+    set removed to the checked build of main in project expecting success true
+    check cached build removed printed "1\n"
+
+    # A conversion that produced the wrong type also remains a dependency.
+    set main to root + "/inferred_conversion_trial.dl"
+    set conversion to (source with "import inferred_callable_hidden.dl\n" replaced by "")
+    set conversion to (conversion with "        @intrinsic(\"discard\", @intrinsic(\"function\", \"special callback $\"))\n        @intrinsic(\"construct\", box, 2)\n" replaced by "        0\n")
+    write test file main containing conversion
+    check cached build (the cached build of main in project expecting success true) printed "1\n"
+    write test file main containing (conversion with "        0\n" replaced by "        @intrinsic(\"construct\", box, 2)\n")
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "2\n"
+
+    # A callable body can be read by a failed trial without leaving an
+    # instantiation. Fixing the body must still invalidate that trial.
+    set main to root + "/inferred_callable_trial_body.dl"
+    set callback to ((source with "import inferred_callable_hidden.dl\n" replaced by "") + "to special callback {integer:value}: @intrinsic(\"discard\", value)\n")
+    write test file main containing (callback with "callback {integer:value}: @intrinsic(\"discard\", value)" replaced by "callback {integer:value}: @intrinsic(\"add\", value, \"x\")")
+    check cached build (the cached build of main in project expecting success true) printed "1\n"
+    write test file main containing callback
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "2\n"
+
+    # A function consumed by a restored type constraint remains active even
+    # when it has neither a current instantiation nor generated LLVM code.
+    set main to root + "/inferred_callable_constraint.dl"
+    set constraintSource to the test file contents at (fixtures + "/callable_trial_dependencies_2.dl")
+    write test file main containing constraintSource
+    set initial to the cached build of main in project expecting success true
+    add "@intrinsic(\"discard\", 0)\n" to constraintSource
+    write test file main containing constraintSource
+    set restored to the cached build of main in project expecting success true
+    check tool result ((the build counter "constraint_values_reused" for restored) >= 1) reporting (restored's statistics)
+    set projection to the payload named "all_function_projection" for build restored
+    set schedule to the JSON member named "constraint_probe_schedule" in projection
+    set keys to the JSON member named "callable_lookups" in schedule
+    set found to false
+    loop index from 0 to (keys' length):
+        set lookups to the JSON value at index index in keys
+        if lookups' length > 0: set found to true
+    check tool result found reporting (the compact JSON form of keys)
+    free projection
+    write test file main containing (constraintSource with "\"return\", 1)" replaced by "\"return\", 1.0)")
+    set changed to the checked build of main in project expecting success false
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check inferred section dependencies in project with fixtures
+check callable trial dependencies in project with fixtures
+remove test tree root

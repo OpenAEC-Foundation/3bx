@@ -1,0 +1,1 @@
+@intrinsic("discard", adjusted @intrinsic("command line argument count") when @intrinsic("equal", @intrinsic("command line argument count"), 0))

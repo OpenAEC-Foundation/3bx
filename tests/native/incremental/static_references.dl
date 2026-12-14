@@ -1,0 +1,7 @@
+function first: execute: @intrinsic("return", @intrinsic("static reference", 7))
+function second: execute: @intrinsic("return", @intrinsic("static reference", 9))
+function third: execute: @intrinsic("return", @intrinsic("static reference", 7))
+@intrinsic("store", a, first)
+@intrinsic("store", b, second)
+@intrinsic("store", c, third)
+@intrinsic("return", @intrinsic("select", @intrinsic("or", @intrinsic("not equal", a, first), @intrinsic("equal", a, c)), 1, 0))

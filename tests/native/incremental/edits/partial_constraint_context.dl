@@ -1,0 +1,4 @@
+integer means: @intrinsic("type", "int", 32)
+broken type means: 0
+to healthy {integer:value}: @intrinsic("discard", value)
+to broken {broken type:value}: @intrinsic("discard", value)

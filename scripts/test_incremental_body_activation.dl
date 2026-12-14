@@ -1,0 +1,42 @@
+import ./incremental_edit_test.dl
+
+to [check inactive body activation] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/inactive_callback_activation.dl"
+    set source to the test file contents at (fixtures + "/inactive_body_activation.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "before\n"
+    set changed to (source with "    @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"before\"))" replaced by "    @intrinsic(\"call pointer\", @intrinsic(\"function\", \"spare\"), @intrinsic(\"type\", \"nothing\"))")
+    write test file main containing changed
+    set activated to the checked build of main in project expecting success true
+    check cached build activated printed "spare\n"
+    check tool result ((the build counter "cached_body_resolution_references_skipped" for activated) > 0) reporting (activated's statistics)
+    check tool result ((the build counter "body_references_matched_on_demand" for activated) > 0) reporting (activated's statistics)
+    write test file main containing (changed with "integer, \"spare\"" replaced by "integer, \"updated spare\"")
+    set updated to the checked build of main in project expecting success true
+    check cached build updated printed "updated spare\n"
+    for each text in [source, changed]:
+        write test file main containing text
+        set edited to the checked build of main in project expecting success true
+        check cached build edited printed ("spare\n" if (text = changed), else "before\n")
+
+    # The cached body carries lexical variable bindings before inference,
+    # including a parameter, a local, and a declared root global.
+    set main to root + "/inactive_callback_bindings.dl"
+    set source to the test file contents at (fixtures + "/inactive_body_activation_2.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed ""
+    write test file main containing (source with "to runner: @intrinsic(\"discard\", 0)" replaced by "to runner: @intrinsic(\"call pointer\", @intrinsic(\"function\", \"spare $\"), @intrinsic(\"type\", \"nothing\"), 5)")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "12\n"
+    check tool result ((the build counter "cached_body_resolution_references_skipped" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "body_resolution_references_restored" for edited) > 0) reporting (edited's statistics)
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check inactive body activation in project with fixtures
+remove test tree root

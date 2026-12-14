@@ -1,0 +1,5 @@
+to get next value:
+    @intrinsic("return", @intrinsic("add", value, 1))
+to report {value}:
+    @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", next value)
+report @intrinsic("command line argument count")

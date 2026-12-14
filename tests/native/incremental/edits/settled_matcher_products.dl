@@ -1,0 +1,6 @@
+to get [scaled] input:
+    @intrinsic("return", @intrinsic("add", input, 1))
+to get [doubled] input:
+    @intrinsic("return", scaled input)
+@intrinsic("discard", "before")
+@intrinsic("return", @intrinsic("subtract", doubled 5, 6))

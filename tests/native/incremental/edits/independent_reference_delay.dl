@@ -1,0 +1,6 @@
+to use it:
+    @intrinsic("discard", print)
+print means: 1
+to helper:
+    @intrinsic("discard", 1)
+use it

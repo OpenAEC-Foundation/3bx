@@ -1,0 +1,13 @@
+type means: @intrinsic("type", "type")
+integer means: @intrinsic("type", "int")
+boolean means: @intrinsic("type", "bool")
+to get value as {type:destination}:
+    @intrinsic("return", @intrinsic("cast", value, destination))
+to use conversions:
+    @intrinsic("store", number, @intrinsic("call", "libc", "puts", integer, "input"))
+    @intrinsic("discard", number as integer)
+    @intrinsic("discard", number as boolean)
+to unrelated:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))
+use conversions
+unrelated

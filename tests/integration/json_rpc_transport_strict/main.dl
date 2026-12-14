@@ -1,14 +1,17 @@
 import lib/json_rpc.dl
+import ../../support/process_peer_io.dl
 
-to get [the|] strict transport test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "peer") reporting "Unknown child mode"
+    write fixture bytes (the argument at 3 in arguments) to descriptor 2
+    write fixture bytes (the fixture bytes from hex (the argument at 1 in arguments)) to descriptor 1
+    if (the argument at 2 in arguments) = "1":
+        sleep for 10000 milliseconds
+    exit the program with status 0
 
 to get the strict transport test command for {C string:bytes} hanging {boolean:hang} with {C string:error}:
-    set script to "import sys,time\nsys.stderr.write(sys.argv[3]);sys.stderr.flush()\nsys.stdout.buffer.write(bytes.fromhex(sys.argv[1]));sys.stdout.buffer.flush()\nif sys.argv[2]=='1': time.sleep(10)"
-    set result to a process command for the strict transport test interpreter
-    add "-u" as an argument to result
-    add "-c" as an argument to result
-    add script as an argument to result
+    set result to the fixture child command for "peer"
     add bytes as an argument to result
     add ("1" if hang, else "0") as an argument to result
     add error as an argument to result

@@ -1,0 +1,6 @@
+integer means: @intrinsic("type", "int")
+function compute {integer:item}:
+    execute:
+        @intrinsic("return", @intrinsic("add", item, 10))
+to idle: @intrinsic("discard", 1)
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", compute 2))

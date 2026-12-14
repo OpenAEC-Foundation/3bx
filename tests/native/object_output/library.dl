@@ -1,0 +1,54 @@
+import lib/std.dl
+
+exposed function sum {a 32 bit integer:left} and {a 32 bit integer:right}:
+    execute:
+        return left + right
+
+exposed function increment {a pointer to a 32 bit integer:value}:
+    execute:
+        @intrinsic("store at", value, @intrinsic("add", @intrinsic("dereference", value), 1))
+
+exposed function predicate {32 bit floating-point number:left} above {32 bit floating-point number:right} minimum {32 bit floating-point number:minimum}:
+    execute:
+        return (left > (0.0 as a 32 bit floating-point number)) and ((left - right) >= minimum)
+
+exposed function negate {boolean:flag}:
+    execute:
+        return not flag
+
+exposed function foreign predicate {32 bit floating-point number:left} above {32 bit floating-point number:right} minimum {32 bit floating-point number:minimum}:
+    execute:
+        set result to predicate left above right minimum minimum
+        return @intrinsic("call", "", "bool_value", a 32 bit integer, result)
+
+exposed function signed octet {8 bit integer:value}:
+    execute:
+        return value
+
+exposed function signed halfword {16 bit integer:value}:
+    execute:
+        return value
+
+exposed function foreign signed octet {8 bit integer:value}:
+    execute:
+        return @intrinsic("call", "", "octet_value", a 32 bit integer, value)
+
+exposed function unsigned octet {8 bit unsigned integer:value}:
+    execute:
+        return value
+
+exposed function unsigned halfword {16 bit unsigned integer:value}:
+    execute:
+        return value
+
+exposed function foreign unsigned octet {8 bit unsigned integer:value}:
+    execute:
+        return @intrinsic("call", "", "unsigned_octet_value", a 32 bit unsigned integer, value)
+
+exposed function foreign unsigned halfword {16 bit unsigned integer:value}:
+    execute:
+        return @intrinsic("call", "", "unsigned_halfword_value", a 32 bit unsigned integer, value)
+
+exposed function foreign unsigned result:
+    execute:
+        return @intrinsic("call", "", "unsigned_halfword_result", a 16 bit unsigned integer)

@@ -1,0 +1,340 @@
+import ./matcher_cache_test.dl
+
+to [check matcher byte count for] {an incremental test build:build}:
+    set index to the matcher index for build failed false
+    set payload to the cache entry bytes at index
+    set total to payload's length
+    set segments to the matcher segments for build failed false
+    for each path in segments:
+        set bytes to the cache entry bytes at path
+        add (bytes' length) to total
+    free segments
+    check tool result ((the build counter "matcher_snapshot_bytes" for build) = total) reporting (build's statistics)
+
+to [check body mode] {a value:mode} [for] {string:main} [in] {an incremental test project:project} [with local errors] {boolean:localErrors} [and library errors] {boolean:libraryErrors} [fresh] {boolean:fresh}:
+    set selected to project
+    set selected's entry to main
+    set selected's flags to formatted "-O0 --check={mode}"
+    set success to not (localErrors or libraryErrors)
+    set cache to project's directory + "/cache"
+    if fresh: set cache to project's directory + "/fresh-body-check-cache"
+    set result to the test build of selected using cache cache expecting success success
+    check equivalent test builds result and (the test build of selected using cache cache expecting success success)
+    check equivalent test builds result and (the test build of selected cached false expecting success success)
+    set lines to result's diagnostics split at "\n"
+    set hasLocal to false
+    set hasLibrary to false
+    for each line in lines:
+        if line contains ": Error:":
+            if line contains "local.dl:": set hasLocal to true
+            if line contains "helper.dl:": set hasLibrary to true
+    free lines
+    check tool result ((hasLocal = localErrors) and (hasLibrary = libraryErrors)) reporting (result's diagnostics)
+
+to get [the execution check of] {string:text} [at] {string:main} [in] {an incremental test project:project} [mode] {a value:mode} [expecting success] {boolean:success}:
+    set selected to project
+    set selected's flags to formatted "-O0 --check={mode}"
+    write test file main containing text
+    set changed to the checked build of main in selected expecting success success
+    check equivalent test builds changed and (the cached build of main in selected expecting success success)
+    if not success: check tool result (changed's diagnostics contains "This pattern couldn't be resolved") reporting (changed's diagnostics)
+    return changed
+
+to [check matcher fingerprint work] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set nameCases to ["single", "sorted"]
+    set spellingCases to ["announce", "zulu alpha middle"]
+    set limitCases to [1, 10]
+    loop caseIndex from 0 to 2:
+        set name to the string form of (the item at caseIndex in nameCases)
+        set spelling to the string form of (the item at caseIndex in spellingCases)
+        set limit to (the item at caseIndex in limitCases)
+        set main to (root + "/" + (formatted "matcher_fingerprint_{name}.dl"))
+        set declaration to (formatted "to {spelling}: @intrinsic(\"discard\", 0)\n")
+        write test file main containing (declaration + spelling)
+        set cold to the cached build of main in project expecting success true
+        check matcher byte count for cold
+        set repeated to the cached build of main in project expecting success true
+        check tool result (the build flag "frontend_reused" for repeated) reporting (repeated's statistics)
+        check tool result ((the build counter "matcher_snapshot_bytes" for repeated) = 0) reporting (repeated's statistics)
+        check tool result ((the build counter "matcher_key_computations" for cold) = 1) reporting "recording a matcher result recomputed its input fingerprint"
+        check tool result ((0 < (the build counter "matcher_signature_lookups" for cold)) and ((the build counter "matcher_signature_lookups" for cold) <= limit)) reporting "signature traversal revisited earlier literals"
+        check equivalent test builds cold and (the clean build of main in project expecting success true)
+        write test file main containing ((declaration + "to elsewhere: @intrinsic(\"discard\", 1)\n") + spelling)
+        set edited to the checked build of main in project expecting success true
+        check tool result ((the build counter "matcher_cache_hits" for edited) >= 1) reporting "unrelated definition changed the reference's candidate fingerprint"
+
+to [check settled matcher products] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/settled_matcher_products.dl"
+    set source to the test file contents at (fixtures + "/settled_matcher_products.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    set failures to the matcher records in cold selecting kinds 1 failed false
+    check tool result (failures' length = 0) reporting "Signature discovery persisted a provisional missing lookup"
+    free failures
+
+    write test file main containing (source with "\"before\"" replaced by "\"after\"")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "classification_units_reused" for edited) >= 2) reporting (edited's statistics)
+    check tool result ((the build counter "body_resolution_match_computations" for edited) = 0) reporting (edited's statistics)
+
+    set main to root + "/settled_missing_lookup.dl"
+    set missing to (the string form of "unresolved 1\n@intrinsic(\"discard\", \"before\")\n")
+    write test file main containing missing
+    set failed to the cached build of main in project expecting success false
+    set failures to the matcher records in failed selecting kinds 1 failed true
+    check tool result (failures' length = 1) reporting "Expected one settled miss"
+    set member to the item at 0 in (failures' members)
+    set bytes to member's value's text
+    check tool result ((bytes' length = 1) and ((the character at 0 in bytes) = 0)) reporting "Settled miss persisted search observations"
+    free failures
+    set revision to (missing with "\"before\"" replaced by "\"after\"")
+    write test file main containing revision
+    set reused to the checked build of main in project expecting success false
+    check tool result ((the build counter "matcher_cache_hits" for reused) = 1) reporting "Unrelated edit discarded a settled miss"
+    write test file main containing (revision + "to unresolved {value}: @intrinsic(\"discard\", value)\n")
+    set verified to the checked build of main in project expecting success true
+
+to [check mixed body resolution reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/mixed_body_resolution_reuse.dl"
+    set source to the test file contents at (fixtures + "/mixed_body_resolution_reuse.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_match_computations" for cold) > 0) reporting (cold's statistics)
+
+    set edited to (source with "\"before\"" replaced by "\"after\"")
+    write test file main containing edited
+    set warm to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_match_computations" for warm) = 0) reporting "unchanged early body matches were recomputed"
+
+    write test file main containing (edited + "mixed 5\n")
+    set demanded to the checked build of main in project expecting success false
+    check tool result ((demanded's diagnostics) contains "mixed_body_resolution_reuse.dl:5:5-19:") reporting "Mixed body resolution reuse failed"
+
+    set repaired to (edited + "to delayed action: @intrinsic(\"discard\", 0)\nmixed 5\n")
+    write test file main containing repaired
+    set verified to the checked build of main in project expecting success true
+    write test file main containing (repaired + "to get [normalized] [input]:\n    @intrinsic(\"return\", 0)\n")
+    set changed to the checked build of main in project expecting success false
+    check tool result ((changed's diagnostics) contains "'input' isn't a parameter") reporting "Mixed body resolution reuse failed"
+
+to [check precedence rematch work] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/precedence_rematch_work.dl"
+    set declarations to the test file contents at (fixtures + "/precedence_rematch_work.dl")
+    write test file main containing (declarations + "@intrinsic(\"return\", @intrinsic(\"subtract\", 3 times 4, 12))\n")
+    set cold to the checked build of main in project expecting success true
+    check tool result ((the build counter "precedence_rematches" for cold) = 0) reporting "an operator with atomic operands repeated its syntax search"
+    write test file main containing (declarations + "to elsewhere: @intrinsic(\"discard\", 1)\n@intrinsic(\"return\", @intrinsic(\"subtract\", 3 times 4, 12))\n")
+    set replayed to the checked build of main in project expecting success true
+    check tool result ((the build counter "matcher_cache_hits" for replayed) > 0) reporting (replayed's statistics)
+    check tool result ((the build counter "precedence_rematches" for replayed) = 0) reporting "replayed atomic operands repeated their syntax search"
+
+    write test file main containing (declarations + "@intrinsic(\"return\", @intrinsic(\"subtract\", 2 plus 3 times 4, 14))\n")
+    set ordinary to the checked build of main in project expecting success true
+
+    set reversedPrecedence to (declarations with "    before: $ plus $\n" replaced by "    after: $ plus $\n")
+    write test file main containing (reversedPrecedence + "@intrinsic(\"return\", @intrinsic(\"subtract\", 2 plus 3 times 4, 20))\n")
+    set edited to the checked build of main in project expecting success true
+    check tool result (((the build counter "precedence_rematches" for ordinary) + (the build counter "precedence_rematches" for edited)) > 0) reporting "no syntax rematch repaired the operand rejected by precedence"
+
+to [check body matching on demand] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/body_matching_on_demand.dl"
+    set declarations to the test file contents at (fixtures + "/body_matching_on_demand.dl")
+    set runScaled to (the string form of "@intrinsic(\"return\", @intrinsic(\"subtract\", scaled 6, 12))\n")
+    write test file main containing (declarations + runScaled)
+    set cold to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_references_deferred_to_inference" for cold) > 0) reporting (cold's statistics)
+    check tool result ((0 < (the build counter "body_references_matched_on_demand" for cold)) and ((the build counter "body_references_matched_on_demand" for cold) < (the build counter "body_references_deferred_to_inference" for cold))) reporting (cold's statistics)
+    check equivalent test builds cold and (the cached build of main in project expecting success true)
+
+    write test file main containing ((declarations + "unused operation\n") + runScaled)
+    set demanded to the checked build of main in project expecting success false
+    check tool result ((demanded's diagnostics) contains "This pattern couldn't be resolved") reporting "Body matching on demand failed"
+
+    write test file main containing (((declarations with "this expression has no matching pattern" replaced by "@intrinsic(\"discard\", 0)") + "unused operation\n") + runScaled)
+    set repaired to the checked build of main in project expecting success true
+
+    set signature to root + "/body_matching_implicit_parameter.dl"
+    write test file signature containing "to [unused signature] input:\n    there is no pattern consuming input\n"
+    set implicit to the checked build of signature in project expecting success false
+    check tool result ((implicit's diagnostics) contains "This pattern couldn't be resolved") reporting "Body matching on demand failed"
+
+    write test file signature containing ((the test file contents at signature) with "] input:" replaced by "] {input}:")
+    set explicit to the checked build of signature in project expecting success true
+    check tool result ((the build counter "body_references_deferred_to_inference" for explicit) = 1) reporting (explicit's statistics)
+    check tool result ((the build counter "body_references_matched_on_demand" for explicit) = 0) reporting (explicit's statistics)
+
+to [check body check modes] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/body_check_modes")
+    set library to (folder + "/.dynlex/packages/sample")
+    make test directory folder
+    make test directory (folder + "/.dynlex")
+    make test directory (folder + "/.dynlex/packages")
+    make test directory library
+    write test file (folder + "/dynlex.json") containing "{\"schema\":1,\"dependencies\":{\"sample\":{\"path\":\"../sample\"}}}"
+    write test file (folder + "/dynlex.lock") containing "{\"schema\":1,\"requests\":{\"sample\":{\"path\":\"../sample\"}},\"dependencies\":{\"sample\":\"sample\"},\"packages\":{\"sample\":{\"root\":\".dynlex/packages/sample\",\"exports\":{\"index.dl\":\"index.dl\"},\"dependencies\":{}}}}"
+    write test file (library + "/index.dl") containing "import ./helper.dl\n"
+    set helper to library + "/helper.dl"
+    set local to folder + "/local.dl"
+    set main to folder + "/main.dl"
+    set imports to (the string form of "import sample\nimport ./local.dl\n")
+    write test file main containing imports
+    set libraryGood to (the string form of "to [unused library helper] {item}: @intrinsic(\"discard\", item)\n")
+    set libraryBad to (the string form of "to [unused library helper] {item}: missing library operation on item\n")
+    set localBad to (the string form of "to [unused local helper] {item}: missing local operation on item\n")
+    write test file helper containing libraryBad
+    write test file local containing localBad
+
+    check body mode "needed" for main in project with local errors false and library errors false fresh false
+    check body mode "project" for main in project with local errors true and library errors false fresh false
+    check body mode "all" for main in project with local errors true and library errors true fresh false
+    check body mode "needed" for main in project with local errors false and library errors false fresh false
+
+    write test file local containing (localBad with "missing local operation on item" replaced by "@intrinsic(\"discard\", item)")
+    check body mode "project" for main in project with local errors false and library errors false fresh false
+    check body mode "all" for main in project with local errors false and library errors true fresh false
+    write test file main containing (imports + "unused library helper 1\n")
+    check body mode "needed" for main in project with local errors false and library errors true fresh false
+    check body mode "project" for main in project with local errors false and library errors true fresh false
+
+    write test file helper containing libraryGood
+    check body mode "needed" for main in project with local errors false and library errors false fresh false
+    write test file helper containing libraryBad
+    write test file main containing imports
+    check body mode "needed" for main in project with local errors false and library errors false fresh false
+    check body mode "needed" for main in project with local errors false and library errors false fresh true
+    check body mode "project" for main in project with local errors false and library errors false fresh false
+    check body mode "all" for main in project with local errors false and library errors true fresh false
+    write test file helper containing (libraryBad with "{item}" replaced by "item")
+    check body mode "needed" for main in project with local errors false and library errors true fresh false
+    check body mode "project" for main in project with local errors false and library errors true fresh false
+
+to [check execution matching on demand] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/execution_matching_on_demand.dl"
+    set header to (the string form of "flex section whenever condition:\n    replacement: @intrinsic(\"if\", condition)\n")
+    set dead to (the string form of "@intrinsic(\"equal\", 1, 0)")
+    set live to (the string form of "@intrinsic(\"equal\", 1, 1)")
+    set bad to (the string form of "there is no matching pattern here")
+
+    for each source in [(formatted "whenever CONDITION:\n    {bad}\n"), (formatted "to run:\n    whenever CONDITION:\n        {bad}\nrun\n"), (formatted "to run:\n    whenever {live}:\n        whenever CONDITION:\n            {bad}\nrun\n")]:
+        set result to the execution check of (header + (source with "CONDITION" replaced by dead)) at main in project mode "needed" expecting success true
+        set result to the execution check of (header + (source with "CONDITION" replaced by dead)) at main in project mode "project" expecting success false
+        set result to the execution check of (header + (source with "CONDITION" replaced by dead)) at main in project mode "all" expecting success false
+        set result to the execution check of (header + (source with "CONDITION" replaced by live)) at main in project mode "needed" expecting success false
+        set result to the execution check of (header + (source with "CONDITION" replaced by "@intrinsic(\"equal\", @intrinsic(\"command line argument count\"), 1)")) at main in project mode "needed" expecting success false
+        set result to the execution check of (header + (source with "CONDITION" replaced by dead)) at main in project mode "needed" expecting success true
+
+    set result to the execution check of (header + ("to run:\n    @intrinsic(\"store\", {guard}, " + (the string form of dead) + ")\n    whenever guard:\n        " + (the string form of bad) + "\nrun\n")) at main in project mode "needed" expecting success true
+    check tool result ((the build counter "execution_references_left_unmatched" for result) > 0) reporting (result's statistics)
+
+    set result to the execution check of (header + (formatted "to run:\n    whenever {live}:\n        @intrinsic(\"store\", item, 1)\n        @intrinsic(\"discard\", item)\nrun\n")) at main in project mode "needed" expecting success true
+
+    # The outer branch can settle bindings for the inner branch without
+    # constructing an instantiated body for the unselected inner branch.
+    set result to the execution check of (header + (formatted "to run:\n    whenever {live}:\n        @intrinsic(\"store\", shared, 0)\n        whenever {dead}:\n            @intrinsic(\"store\", item, 1)\n            @intrinsic(\"store\", shared, item)\n        @intrinsic(\"discard\", shared)\nrun\n")) at main in project mode "needed" expecting success true
+
+    # A later build can request the cached typed body for a constant call.
+    # Its unentered branch stays unmaterialized across that round trip.
+    set select to ("to get pick {item}:\n    whenever " + (the string form of dead) + ":\n        " + (the string form of bad) + "\n    @intrinsic(\"return\", item)\n")
+    set result to the execution check of (header + (select + "@intrinsic(\"discard\", pick @intrinsic(\"command line argument count\"))\n")) at main in project mode "needed" expecting success true
+    set result to the execution check of (header + (select + "@intrinsic(\"return\", @intrinsic(\"subtract\", pick 7, 7))\n")) at main in project mode "needed" expecting success true
+
+    # A branch reference can contribute the identity of an enclosing implicit
+    # binding, so a change in branch reachability cannot remove that reference.
+    set result to the execution check of (header + (formatted "to run:\n    whenever {dead}:\n        @intrinsic(\"store\", item, 1)\n        {bad}\n    @intrinsic(\"discard\", item)\nrun\n")) at main in project mode "needed" expecting success false
+
+to [check matcher segment reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/matcher_segments.dl"
+    set source to the test file contents at (fixtures + "/matcher_segment_reuse.dl")
+
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    set before to the matcher segments for cold failed false
+    check tool result (((the build counter "matcher_segments_built" for cold) = (the length of before)) and ((the length of before) > 1)) reporting (cold's statistics)
+    check tool result ((the build counter "matcher_segments_reused" for cold) = 0) reporting (cold's statistics)
+    check matcher byte count for cold
+    set originals to an empty list of a cache snapshot
+    for each path in before:
+        append (the cache snapshot at path) to originals
+    free before
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 4")
+    set edited to the cached build of main in project expecting success true
+    set after to the matcher segments for edited failed false
+    check tool result ((the build counter "matcher_segments_reused" for edited) > 0) reporting "body edit rewrote every matcher segment"
+    check tool result ((the build counter "matcher_segments_built" for edited) < (the length of after)) reporting (edited's statistics)
+    for each snapshot in originals:
+        if after contains (snapshot's path): check unchanged cache snapshot snapshot
+    free originals
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+
+    # Segment filenames are content hashes. Arbitrarily deleting half can
+    # remove every lookup while retaining only metadata, depending on paths.
+    set retained to the string form of ""
+    for each path in after:
+        set records to a new JSON value of kind the JSON object kind
+        read matcher segment path selecting kinds 3 into records
+        if (records' length > 0) and ((retained is empty) or (path precedes retained in byte order)): set retained to path
+        free records
+    check tool result (retained is not empty) reporting "Expected cached matcher results"
+    for each path in after:
+        if path != retained: remove test file path
+    free after
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 5")
+    set evicted to the checked build of main in project expecting success true
+    check tool result ((the build counter "matcher_segments_missing" for evicted) > 0) reporting (evicted's statistics)
+    check tool result ((the build counter "matcher_cache_hits" for evicted) > 0) reporting "partial eviction discarded other matcher segments"
+    set final to the matcher segments for evicted failed false
+    for each path in final:
+        toggle corruption of cache entry path
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 6")
+    set failed to the cached build of main in project expecting success false
+    check tool result (failed's diagnostics contains "corrupt cache entry") reporting (failed's diagnostics)
+    for each path in final:
+        toggle corruption of cache entry path
+    free final
+
+to [check classification segment eviction] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/classification_segment_eviction.dl"
+    set source to (the string form of "to consume {input}: @intrinsic(\"discard\", input)\nconsume 1\n")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    set projection to the payload named "all_function_projection" for build cold
+    set matcher to the JSON member named "matcher_projection" in projection
+    set topology to the JSON text named "classifications" in matcher
+    free projection
+    set index to the cache document at (the matcher index for cold failed false)
+    check tool result (index's length > 1) reporting "Expected multiple segments"
+    set prefix to the cache records of kind "matcher-segment" for build cold
+    loop i from 0 to (index's length):
+        set member to the item at i in (index's members)
+        if member's name != (the substring of topology from 0 spanning 2 bytes):
+            remove test file (the record at prefix referenced by (member's value))
+    free index
+    write test file main containing (source with "\"discard\", input" replaced by "\"discard\", @intrinsic(\"add\", input, 1)")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "matcher_segments_missing" for edited) > 0) reporting (edited's statistics)
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check matcher fingerprint work in project with fixtures
+check settled matcher products in project with fixtures
+check mixed body resolution reuse in project with fixtures
+check precedence rematch work in project with fixtures
+check body matching on demand in project with fixtures
+check body check modes in project with fixtures
+check execution matching on demand in project with fixtures
+check matcher segment reuse in project with fixtures
+check classification segment eviction in project with fixtures
+remove test tree root

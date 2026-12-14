@@ -1,0 +1,4 @@
+import classification_local_helper.dl
+integer means: @intrinsic("type", "int")
+[first] value means: @intrinsic("add", value, 1)
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", first 7))

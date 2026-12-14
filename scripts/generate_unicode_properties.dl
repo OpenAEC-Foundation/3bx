@@ -1,0 +1,155 @@
+import ./tool_support.dl
+import lib/text.dl
+import lib/filesystem.dl
+import lib/uri_bytes.dl
+
+to get [the Unicode input at] {string:path} [with SHA256] {C string:checksum}:
+    set command to a process command for "cmake"
+    add "-E" as an argument to command
+    add "sha256sum" as an argument to command
+    add path as an argument to command
+    run command and set result to it
+    require successful command result
+    check tool result (result's standard output starts with checksum) reporting (formatted "The pinned Unicode input changed: {path}")
+    read the file at path and set reading to it
+    check tool result (reading succeeded) reporting (reading's error message)
+    return (reading's contents) with "\r\n" replaced by "\n"
+
+to get [the Unicode data fields in] {string:line}:
+    set comments to line split at "#"
+    set record to (the item at 0 in comments) trimmed
+    free comments
+    return record split at ";"
+
+to get [the scalar in] {string:hex}:
+    set value to 0
+    loop index from 0 to (the length of hex):
+        set digit to the URI hexadecimal value of ((the character at index in hex) as an integer)
+        check tool result (digit >= 0) reporting (formatted "Invalid scalar: {hex}")
+        set value to value * 16 + digit
+    return value
+
+to get [the fold pairs from] {string:contents}:
+    set pairs to an empty list of integer
+    set lines to contents split at "\n"
+    loop index from 0 to (the length of lines):
+        set fields to the Unicode data fields in (the item at index in lines)
+        if (the length of fields) > 1:
+            set kind to (the item at 1 in fields) trimmed
+            if (kind = "C") or (kind = "S"):
+                set code to the scalar in ((the item at 0 in fields) trimmed)
+                set fold to the scalar in ((the item at 2 in fields) trimmed)
+                append code to pairs
+                append fold to pairs
+        free fields
+    free lines
+    return pairs
+
+to get [the word ranges from] {string:contents}:
+    set limit to 1114112
+    set flags to a new string buffer containing limit bytes
+    ignore @intrinsic("call", "libc", "memset", a pointer, the data of flags, 0, limit as a word sized unsigned integer)
+    # Include the two join controls U+200C and U+200D.
+    store (1 as a byte) into the data of flags at 8204
+    store (1 as a byte) into the data of flags at 8205
+    set lines to contents split at "\n"
+    loop index from 0 to (the length of lines):
+        set fields to the Unicode data fields in (the item at index in lines)
+        if (the length of fields) > 1:
+            set category to (the item at 1 in fields) trimmed
+            set initial to the character at 0 in category
+            if (initial is one of 76, 77 and 78) or (category = "Pc"):
+                set bounds to ((the item at 0 in fields) trimmed) split at ".."
+                set first to the scalar in (the item at 0 in bounds)
+                set last to the scalar in (the last item of bounds)
+                free bounds
+                ignore @intrinsic("call", "libc", "memset", a pointer, (the data of flags) + first, 1, ((last - first) + 1) as a word sized unsigned integer)
+        free fields
+    free lines
+    set pairs to an empty list of integer
+    set cursor to 0
+    loop while cursor < limit:
+        if (the character at cursor in flags) = 0:
+            increment cursor
+        else:
+            append cursor to pairs
+            increment cursor
+            loop while cursor < limit and (the character at cursor in flags != 0):
+                increment cursor
+            append (cursor - 1) to pairs
+    return pairs
+
+to [add Unicode data] {a pointer to a list:pairs} [named] {C string:name} [to] {a pointer to a list:lines}:
+    append (formatted "local function {name}:") to lines
+    append (the string form of "    replacement:") to lines
+    append (the string form of "        (a static reference to [") to lines
+    set row to the string form of ""
+    set size to the length of pairs
+    loop index from 0 to size:
+        if (index mod 12) = 0:
+            set row to the string form of "            "
+        set row to row + (the string form of (the item at index in pairs))
+        if index + 1 < size:
+            set row to row + ","
+        if ((index mod 12) = 11) or (index + 1 = size):
+            append row to lines
+        else:
+            set row to row + " "
+    append (the string form of "        ]) as a pointer to integer") to lines
+
+set arguments to the command line arguments
+set checking to false
+set project to the string form of "."
+set cursor to 0
+loop while cursor < arguments' length:
+    set option to the argument at cursor in arguments
+    if option = "--check":
+        set checking to true
+    else if option = "--project" and cursor + 1 < arguments' length:
+        increment cursor
+        set project to the argument at cursor in arguments
+    else:
+        write "Usage: generate_unicode_properties.dl [--check] [--project DIR]\n" to standard error
+        exit the program with status (0 if option = "--help", else 2)
+    increment cursor
+set directory to project + "/data/unicode/17.0.0/"
+set folding to the Unicode input at (directory + "CaseFolding.txt") with SHA256 "ff8d8fefbf123574205085d6714c36149eb946d717a0c585c27f0f4ef58c4183"
+set categories to the Unicode input at (directory + "DerivedGeneralCategory.txt") with SHA256 "d62e5bab70ca74f099343f71224fa051cb1fdd61a1ab45c0488c44cfc0b6102e"
+set license to the Unicode input at (directory + "LICENSE.txt") with SHA256 "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+set folds to the fold pairs from folding
+set words to the word ranges from categories
+set mappings to (the length of folds) / 2
+set ranges to (the length of words) / 2
+set lines to an empty list of string
+append (the string form of "# Generated by scripts/generate_unicode_properties.dl; Unicode 17.0.0.") to lines
+append (the string form of "# Sources: data/unicode/17.0.0; do not edit these tables.") to lines
+set notices to license split at "\n"
+set count to the length of notices
+if license ends with "\n":
+    decrement count
+loop index from 0 to count:
+    append ("# " + (the item at index in notices)) to lines
+free notices
+append (the string form of "\nimport lib/sections.dl\n") to lines
+append (formatted "local function [Unicode simple fold count]:\n    replacement:\n        {mappings}\n") to lines
+append (formatted "local function [Unicode word range count]:\n    replacement:\n        {ranges}\n") to lines
+add Unicode data folds named "Unicode simple fold data" to lines
+append (the string form of "") to lines
+add Unicode data words named "Unicode word range data" to lines
+free folds
+free words
+append (the string form of "") to lines
+read the file at (project + "/scripts/unicode_property_lookup.dl.in") and set lookup to it
+check tool result (lookup succeeded) reporting (lookup's error message)
+append (lookup's contents) to lines
+set output to lines joined with "\n"
+free lines
+set target to project + "/lib/unicode_properties.dl"
+if checking:
+    read the file at target and set existing to it
+    check tool result (existing succeeded) reporting (existing's error message)
+    check tool result (existing's contents = output) reporting (formatted "Regenerate {target}")
+else:
+    write output to the file at target and set written to it
+    check tool result (written succeeded) reporting (written's error message)
+print line (formatted "Unicode 17.0.0: {mappings} simple folds, {ranges} word ranges")

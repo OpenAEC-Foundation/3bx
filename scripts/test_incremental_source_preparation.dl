@@ -1,0 +1,186 @@
+import ./incremental_edit_test.dl
+import lib/utf8.dl
+
+to [check source preparation] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/prepared-sources")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set value to folder + "/value.dl"
+    set unused to folder + "/unused.dl"
+    set source to the test file contents at (fixtures + "/source_preparation.dl.in")
+    write test file main containing source
+    write test file value containing "formatted part means: part\nvalue means: formatted \"first\"\n"
+    write test file unused containing "to unused: @intrinsic(\"discard\", 0)\n"
+    set first to the cached build of main in project expecting success true
+    check cached build first printed "first\n"
+    check tool result ((the build counter "section_lexical_lines_reused" for first) = 0) reporting (first's statistics)
+    check tool result ((the build counter "section_lexical_lines_evaluated" for first) > 0) reporting (first's statistics)
+    check tool result ((the build counter "source_preparation_files_processed" for first) = 3) reporting (first's statistics)
+    check tool result ((the build counter "source_preparation_files_reused" for first) = 0) reporting (first's statistics)
+    write test file value containing "formatted part means: part\nvalue means: formatted \"second\"\n"
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "second\n"
+    check tool result ((the build counter "source_preparation_files_processed" for edited) = 1) reporting (edited's statistics)
+    check tool result ((the build counter "source_preparation_files_reused" for edited) = 2) reporting (edited's statistics)
+    check tool result ((the build counter "source_preparation_lines_reused" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "section_lexical_lines_reused" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "section_lexical_lines_evaluated" for edited) > 0) reporting (edited's statistics)
+    write test file unused containing "to unused: @intrinsic(\"discard\", 1)\n"
+    set formatted to the checked build of main in project expecting success true
+    check cached build formatted printed "second\n"
+    check tool result ((the build counter "source_preparation_files_processed" for formatted) = 1) reporting (formatted's statistics)
+    check tool result ((the build counter "source_preparation_files_reused" for formatted) = 2) reporting (formatted's statistics)
+
+    # A section-syntax edit belongs to a later producer, not file preparation.
+    set config to folder + "/config.dl"
+    write test file config containing "dynlex options:\n    open section: \";\"\n"
+    set failure to the checked build of main in project expecting success false
+    check tool result ((the build counter "source_preparation_files_processed" for failure) = 0) reporting (failure's statistics)
+    check tool result ((the build counter "source_preparation_files_reused" for failure) = 3) reporting (failure's statistics)
+    remove test file config
+    check equivalent test builds (the cached build of main in project expecting success true) and edited
+
+    # A lexical input must invalidate preparation even if the resulting code agrees.
+    write test file config containing "dynlex options:\n    comment: \"//\"\n"
+    set lexical to the checked build of main in project expecting success true
+    check tool result ((the build counter "source_preparation_files_processed" for lexical) = 3) reporting (lexical's statistics)
+    check tool result ((the build counter "source_preparation_files_reused" for lexical) = 0) reporting (lexical's statistics)
+    remove test file config
+
+    # Import lookup is live even when its importing source product is reusable.
+    set nested to (folder + "/nested")
+    make test directory nested
+    set helper to nested + "/helper.dl"
+    write test file helper containing "import value.dl\n"
+    write test file main containing (source with "import value.dl" replaced by "import nested/helper.dl")
+    set initial to the cached build of main in project expecting success true
+    set shadow to nested + "/value.dl"
+    write test file shadow containing "value means: \"shadow\"\n"
+    set shadowed to the checked build of main in project expecting success true
+    check cached build shadowed printed "shadow\n"
+    check tool result ((the build counter "source_preparation_files_reused" for shadowed) >= 2) reporting (shadowed's statistics)
+    remove test file shadow
+
+    # Do not scan a later parent error ahead of an earlier imported-file error.
+    write test file main containing (source + "@intrinsic(\"discard\", formatted \"{unterminated\")\n")
+    write test file value containing ("@intrinsic(\"discard\", " + (UTF8 text for code point 7) + ")\n")
+    set importedError to the checked build of main in project expecting success false
+    check tool result ((importedError's diagnostics) contains "U+0007") reporting "Source preparation failed"
+    check tool result (not ((importedError's diagnostics) contains "Invalid formatted string")) reporting "Source preparation failed"
+    write test file value containing "value means: \"repaired\"\n"
+    set parentError to the checked build of main in project expecting success false
+    check tool result ((parentError's diagnostics) contains "Invalid formatted string") reporting "Source preparation failed"
+    check tool result ((the build counter "source_preparation_files_reused" for parentError) > 0) reporting (parentError's statistics)
+    write test file main containing source
+    set repaired to the checked build of main in project expecting success true
+    check cached build repaired printed "repaired\n"
+
+to [check source line endings] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set labelCases to ["cr", "crlf"]
+    set endingCases to ["\r", "\r\n"]
+    loop caseIndex from 0 to 2:
+        set label to the string form of (the item at caseIndex in labelCases)
+        set ending to the string form of (the item at caseIndex in endingCases)
+        set folder to (root + "/" + ("prepared-" + label))
+        make test directory folder
+        set main to folder + "/main.dl"
+        set helper to folder + "/helper.dl"
+        write test file (folder + "/empty.dl") containing ""
+        set source to the test file contents at (fixtures + "/source_line_endings.dl.in")
+        write test file main containing (source with (the string form of "\n") replaced by ending)
+        write test file helper containing ((("# Header" + ending) + "value means: \"first\"") + ending)
+        set initial to the cached build of main in project expecting success true
+        write test file main containing ((source + "@intrinsic(\"discard\", 1)\n") with (the string form of "\n") replaced by ending)
+        set edited to the checked build of main in project expecting success true
+        check tool result ((the build counter "source_preparation_files_processed" for edited) = 1) reporting (edited's statistics)
+        check tool result ((the build counter "source_preparation_files_reused" for edited) = 2) reporting (edited's statistics)
+        write test file helper containing ((("# Header" + ending) + "value means: \"second\"") + ending)
+        set changed to the checked build of main in project expecting success true
+        check cached build changed printed "second\n"
+        check tool result (not (the build flag "frontend_reused" for changed)) reporting (changed's statistics)
+        write test file helper containing ((("# Edited header" + ending) + "value means: \"second\"") + ending)
+        set commented to the cached build of main in project expecting success true
+        check tool result (the build flag "frontend_reused" for commented) reporting (commented's statistics)
+        check equivalent test builds commented and changed
+
+to [check source projection line boundaries] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set entry to root + "/mixed-source-projection.dl"
+    set source to (the string form of "to ignored:\n    @intrinsic(\"discard\", 0)\r@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", @intrinsic(\"type\", \"int\"), \"first\"))\r")
+    write test file entry containing source
+    check cached build (the cached build of entry in project expecting success true) printed "first\n"
+    write test file entry containing (source with "\"first\"" replaced by "\"second\"")
+    set edited to the checked build of entry in project expecting success true
+    check cached build edited printed "second\n"
+
+to [check diagnostic physical lines] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set entry to root + "/physical-diagnostic-lines.dl"
+    set source to (the string form of "integer means: @intrinsic(\"type\", \"int\")\rvalue means: 1\rto show {integer:value}: @intrinsic(\"discard\", value)\rshow 2\r")
+    write test file entry containing source
+    set original to the cached build of entry in project expecting success true
+    check tool result ((original's diagnostics) contains "physical-diagnostic-lines.dl:3:") reporting "Diagnostic physical lines failed"
+    write test file entry containing ("# Shift warnings and notes\r" + source)
+    set shifted to the checked build of entry in project expecting success true
+    check tool result (the build flag "frontend_reused" for shifted) reporting (shifted's statistics)
+    check tool result ((the build counter "codegen_and_link_ms" for shifted) = 0) reporting (shifted's statistics)
+    check tool result ((shifted's diagnostics) contains "physical-diagnostic-lines.dl:4:") reporting "Diagnostic physical lines failed"
+
+to [check lexical observation in comment] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set entry to root + "/invalid-comment-character.dl"
+    set source to (the string form of "# Header\n@intrinsic(\"discard\", 0)\n")
+    write test file entry containing source
+    set initial to the cached build of entry in project expecting success true
+    write test file entry containing (source with (the string form of "Header") replaced by ("Header" + (UTF8 text for code point 7)))
+    set failed to the checked build of entry in project expecting success false
+    check tool result ((failed's diagnostics) contains "U+0007") reporting "Lexical observation in comment failed"
+    write test file entry containing source
+    set verified to the checked build of entry in project expecting success true
+
+to [check transformed source chunks] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/transformed-source-chunks")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set helper to folder + "/helper.dl"
+    set tail to folder + "/tail.dl"
+    write test file helper containing "to unused: @intrinsic(\"discard\", 1)\n"
+
+    # Import expansion places this unfinished expression before the parent's
+    # import directive. Its complete expression consequently spans both files.
+    write test file tail containing "@intrinsic(\"discard\",\n"
+    write test file main containing (the test file contents at (fixtures + "/transformed_source_chunks.dl.in"))
+    set original to the cached build of main in project expecting success true
+    check cached build original printed "cross\n"
+    write test file helper containing ((the test file contents at helper) with "\"discard\", 1" replaced by "\"discard\", 2")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "source_transform_chunks_processed" for edited) = 1) reporting (edited's statistics)
+    check tool result ((the build counter "source_transform_chunks_reused" for edited) >= 2) reporting (edited's statistics)
+    check tool result ((the build counter "source_transform_input_lines_reused" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "section_lexical_lines_reused" for edited) > 0) reporting (edited's statistics)
+
+    # Changing a later dependency invalidates the multi-file chunk as well.
+    write test file main containing ((the test file contents at main) with "\n3)\n" replaced by "\n4)\n")
+    set changed to the checked build of main in project expecting success true
+    check tool result ((the build counter "source_transform_chunks_processed" for changed) > 0) reporting (changed's statistics)
+
+    # Restored source slices preserve diagnostics in the parent source file.
+    write test file main containing ((the test file contents at main) with "\n4)\n" replaced by "\nmissing)\n")
+    set failure to the checked build of main in project expecting success false
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check source preparation in project with fixtures
+check source line endings in project with fixtures
+check source projection line boundaries in project with fixtures
+check diagnostic physical lines in project with fixtures
+check lexical observation in comment in project with fixtures
+check transformed source chunks in project with fixtures
+remove test tree root

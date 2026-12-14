@@ -1,0 +1,7 @@
+import ./resource.dl
+to get produce resource:
+    @intrinsic("return", @intrinsic("construct", a resource, 1))
+function ignore {a resource:value}:
+    replacement:
+        @intrinsic("discard", 1)
+ignore produce resource

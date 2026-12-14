@@ -1,0 +1,7 @@
+[a|] floating-point number means: @intrinsic("type", "float")
+
+function set the fragment color with a red channel of {floating-point number:red}, a green channel of {floating-point number:green}, a blue channel of {floating-point number:blue} and an alpha channel of {floating-point number:alpha}:
+    replacement:
+        @intrinsic("shader output", @intrinsic("construct", @intrinsic("vector", 4), red, green, blue, alpha))
+
+set the fragment color with a red channel of 0.1, a green channel of 0.2, a blue channel of 0.3 and an alpha channel of 1.0

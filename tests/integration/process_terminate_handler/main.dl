@@ -1,8 +1,20 @@
-import lib/process.dl
+import ../../support/process_peer_io.dl
 import lib/text.dl
 
-to get the test interpreter for termination handlers:
-    return "python" if the process platform is Windows, else "python3"
+exposed function finish on signal {integer:number}:
+    execute:
+        @intrinsic("call", "libc", "_exit", nothing, 0)
+
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "wait") reporting "Unknown child mode"
+    if not (the build target is Windows):
+        set handler to the function named "finish on signal $"
+        set previous to @intrinsic("call", "libc", "signal", a pointer, 15, handler)
+        require condition (previous != (((-1) as a word sized integer) as a pointer)) reporting "Could not install termination handler"
+    write fixture bytes (the string form of "ready\n") to descriptor 1
+    sleep for 30000 milliseconds
+    exit the program with status 0
 
 class:
     patterns:
@@ -22,10 +34,7 @@ class:
 
 {reading state:state} should continue means: (state succeeded) and ((state is incomplete) and (state awaits the stream ending))
 
-set command to a process command for the test interpreter for termination handlers
-add "-u" as an argument to command
-add "-c" as an argument to command
-add "import os,signal,sys,time\nif os.name != 'nt': signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\nsys.stdout.buffer.write(b'ready\\n'); sys.stdout.buffer.flush()\ntime.sleep(30)" as an argument to command
+set command to the fixture child command for "wait"
 launch command and set child to it
 
 set contents to the string form of ""

@@ -1,0 +1,2 @@
+to old message: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "old"))
+to new message: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "new"))

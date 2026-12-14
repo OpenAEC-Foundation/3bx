@@ -1,0 +1,2 @@
+import bodies.dl
+@intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), "before"))

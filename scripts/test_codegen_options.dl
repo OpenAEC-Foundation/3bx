@@ -1,0 +1,157 @@
+import ./tool_test.dl
+
+class:
+    patterns: [a|] codegen option test
+    members:
+        compiler as a string
+        directory as a string
+        fixtures as a string
+
+to get [the codegen command for] {a value:fixture} [with options] {a value:flags} [in] {codegen option test:suite}:
+    set source to formatted "{suite's fixtures}/{fixture}.dl"
+    set command to the test command for suite's compiler in suite's directory with source
+    set options to flags split at " "
+    for each option in options:
+        if option is not empty: add option as an argument to command
+    free options
+    add "-o" as an argument to command
+    add (suite's directory + "/output.ll") as an argument to command
+    return command
+
+to get [the IR for] {a value:fixture} [using options] {a value:flags} [in] {codegen option test:suite}:
+    set options to "--emit-llvm " + (the string form of flags)
+    require successful command (the test result from (the codegen command for fixture with options options in suite))
+    return the test file contents at (suite's directory + "/output.ll")
+
+to get [the multiply instruction in] {string:ir}:
+    set lines to ir split at "\n"
+    set result to the string form of ""
+    for each line in lines:
+        if (result is empty) and (line contains " fmul "): set result to line
+    free lines
+    check tool result (result is not empty) reporting ir
+    return result
+
+to get [the quoted LLVM value following] {a value:prefix} [in] {string:ir}:
+    set start to the index of prefix in ir
+    if start < 0: return the string form of ""
+    add (the length of prefix) to start
+    set end to the index of "\"" in ir starting at start
+    check tool result (end >= start) reporting ir
+    return the substring of ir from start spanning (end - start) bytes
+
+to get [the vector memory instructions in] {string:ir}:
+    set found to false
+    set lines to ir split at "\n"
+    for each line in lines:
+        for each opcode in [" load <", " store <"]:
+            set start to the index of opcode in line
+            if start >= 0:
+                add (the length of opcode) to start
+                set cursor to start
+                loop while (cursor < line's length) and ((the character at cursor in line) is between 48 and 57):
+                    increment cursor
+                if (cursor > start) and (line has " x i64>" at offset cursor): set found to true
+    free lines
+    return found
+
+to [reject codegen options] {a value:options} [with message] {a value:detail} [in] {codegen option test:suite}:
+    set rejected to the test result from (the codegen command for "blend" with options options in suite)
+    set log to rejected's standard output + rejected's standard error
+    check tool result (rejected's exit code != (0 as a 64 bit integer)) reporting (formatted "Unexpected success for {options}")
+    check tool result (log contains detail) reporting log
+    check tool result (not ((log contains "ignoring processor") or (log contains "ignoring feature"))) reporting log
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the compiler and fixture directory"
+set compiler to the absolute test executable for (the argument at 0 in args)
+set directory to the test directory
+set suite to @intrinsic("construct", a codegen option test, compiler, directory, the argument at 1 in args)
+set help to the test result from (the test command for compiler in directory with "--help")
+require successful command help
+for each flag in ["-Ofast", "-ffast-math", "-ffp-contract=fast|off", "-march=native", "-mcpu=<cpu>", "-mtune=<cpu>", "-mattr=<features>", "-fvectorize", "-fslp-vectorize", "-funroll-loops"]:
+    check tool result (help's standard output contains flag) reporting (formatted "Missing {flag} from --help")
+
+set optimized to the IR for "blend" using options "" in suite
+check tool result (optimized = (the IR for "blend" using options "-O0 -O2" in suite)) reporting "Default output differs from -O2"
+set unoptimized to the IR for "blend" using options "-O0" in suite
+check tool result (unoptimized != optimized) reporting "Expected different -O0 and -O2 output"
+for each ir in [optimized, unoptimized]:
+    set operation to the multiply instruction in ir
+    check tool result (not ((operation contains " fast ") or (operation contains " contract "))) reporting operation
+check tool result (unoptimized contains "\"target-cpu\"=\"generic\"") reporting unoptimized
+
+set fast to the IR for "blend" using options "-O0 -ffast-math" in suite
+check tool result ((the multiply instruction in fast) contains " fast ") reporting fast
+for each attribute in ["approx-func-fp-math", "no-infs-fp-math", "no-nans-fp-math", "no-signed-zeros-fp-math", "no-trapping-math", "unsafe-fp-math"]:
+    check tool result (fast contains (formatted "\"{attribute}\"=\"true\"")) reporting fast
+set reset to the IR for "blend" using options "-O0 -ffast-math -fno-fast-math" in suite
+check tool result (not ((the multiply instruction in reset) contains " fast ")) reporting reset
+set aggressive to the IR for "blend" using options "-O0 -Ofast -O0" in suite
+check tool result ((the multiply instruction in aggressive) contains " fast ") reporting aggressive
+for each flags in ["-O0 -ffp-contract=fast", "-O0 -ffp-contract=fast -fno-fast-math", "-O0 -fno-fast-math -ffp-contract=fast"]:
+    set ir to the IR for "blend" using options flags in suite
+    check tool result ((the multiply instruction in ir) contains " contract ") reporting ir
+set strict to the IR for "blend" using options "-O0 -ffast-math -ffp-contract=off" in suite
+set operation to the multiply instruction in strict
+check tool result ((operation contains " reassoc ") and (not (operation contains " contract "))) reporting operation
+
+set native to the IR for "blend" using options "-O0 -march=native" in suite
+set cpu to the quoted LLVM value following "\"target-cpu\"=\"" in native
+check tool result ((cpu is not empty) and (cpu != "native")) reporting native
+set triple to the quoted LLVM value following "target triple = \"" in native
+check tool result (triple is not empty) reporting native
+set featureList to the quoted LLVM value following "\"target-features\"=\"" in native
+set detected to the string form of ""
+if featureList is not empty:
+    set members to featureList split at ","
+    set detected to the item at 0 in members
+    free members
+else if (triple starts with "aarch64-") or (triple starts with "arm64-"):
+    set detected to the string form of "+neon"
+else if triple starts with "x86_64-":
+    set detected to the string form of "+sse2"
+check tool result (detected is not empty) reporting (formatted "Missing target feature for {triple}")
+set name to the substring of detected from 1 spanning (detected's length - 1) bytes
+set opposite to (the string form of ("-" if detected starts with "+", else "+")) + name
+set changed to the IR for "blend" using options (formatted "-O0 -march=native -mattr={opposite}") in suite
+set featureList to the quoted LLVM value following "\"target-features\"=\"" in changed
+set members to featureList split at ","
+set last to the string form of ""
+for each feature in members:
+    if (feature = detected) or (feature = opposite): set last to feature
+free members
+check tool result (last = opposite) reporting changed
+for each flags in ["-O0 -march=generic", "-O0 -march=native -mcpu=generic", "-O0 -mcpu=generic -mtune=native"]:
+    set ir to the IR for "blend" using options flags in suite
+    check tool result (ir contains "\"target-cpu\"=\"generic\"") reporting ir
+    if (the string form of flags) contains "-mtune":
+        set tuning to the quoted LLVM value following "\"tune-cpu\"=\"" in ir
+        check tool result ((tuning is not empty) and (tuning != "native")) reporting ir
+
+set size to the IR for "blend" using options "-O0 -Os -fno-vectorize -fno-slp-vectorize -fno-unroll-loops" in suite
+check tool result ((size contains " optsize ") and (not (size contains " minsize "))) reporting size
+set smallest to the IR for "blend" using options "-O0 -Oz -fvectorize -fslp-vectorize -funroll-loops" in suite
+check tool result ((smallest contains " optsize ") and (smallest contains " minsize ")) reporting smallest
+
+set vectors to the IR for "loop_vectorization" using options "-O0 -O3 -march=native -fvectorize -fno-slp-vectorize" in suite
+check tool result (the vector memory instructions in vectors) reporting vectors
+set scalar to the IR for "loop_vectorization" using options "-O0 -O3 -march=native -fno-vectorize -fno-slp-vectorize" in suite
+check tool result (not (the vector memory instructions in scalar)) reporting scalar
+set vectors to the IR for "slp_vectorization" using options "-O0 -O3 -march=native -fno-vectorize -fslp-vectorize -fno-unroll-loops" in suite
+check tool result (the vector memory instructions in vectors) reporting vectors
+set scalar to the IR for "slp_vectorization" using options "-O0 -O3 -march=native -fno-vectorize -fno-slp-vectorize -fno-unroll-loops" in suite
+check tool result (not (the vector memory instructions in scalar)) reporting scalar
+set unrolled to the IR for "loop_unrolling" using options "-O0 -O3 -funroll-loops -fno-vectorize -fno-slp-vectorize" in suite
+set rolled to the IR for "loop_unrolling" using options "-O0 -O3 -fno-unroll-loops -fno-vectorize -fno-slp-vectorize" in suite
+set many to unrolled split at "store i64"
+set few to rolled split at "store i64"
+check tool result ((the length of many) > (the length of few)) reporting "Expected more stores after unrolling"
+free many
+free few
+
+reject codegen options "--emit-llvm -mcpu=dynlex-invalid-cpu" with message "unknown target CPU 'dynlex-invalid-cpu'" in suite
+reject codegen options "--emit-llvm -mattr=+dynlex-invalid-feature" with message "unknown target feature '+dynlex-invalid-feature'" in suite
+reject codegen options "--emit-llvm -march=dynlex-invalid-architecture" with message "unknown target CPU 'dynlex-invalid-architecture'" in suite
+reject codegen options "--emit-wasm -mcpu=generic" with message "CPU target options require native or LLVM output" in suite
+remove test tree directory

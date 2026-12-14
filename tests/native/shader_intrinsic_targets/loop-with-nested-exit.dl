@@ -1,0 +1,17 @@
+import lib/shader.dl
+
+set shade to the fragment x coordinate
+set iteration to 0
+set marching to true
+set travel to 0.0
+while iteration < 52 and marching:
+    set sample to shade + travel
+    if sample < 0.0:
+        set marching to false
+    else:
+        set travel to travel + 1.0
+        if travel > 44.0:
+            set iteration to 52
+    set iteration to iteration + 1
+
+set the fragment color with a red channel of shade, a green channel of shade, a blue channel of shade and an alpha channel of 1.0

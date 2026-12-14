@@ -1,0 +1,80 @@
+import ./lsp_test.dl
+
+to [check file definition] {a pointer to a JSON value:target} [with URI] {string:expected} [matching suffix] {boolean:suffix}:
+    set uri to the JSON text named "uri" in target
+    set report to the compact JSON form of target
+    if suffix:
+        check tool result (uri ends with expected) reporting report
+    else:
+        check tool result (uri = expected) reporting report
+        check tool result ((the number of JSON members in target) = 2) reporting report
+    set span to the JSON member named "range" in target
+    check tool result ((the number of JSON members in span) = 2) reporting report
+    loop index from 0 to 2:
+        set name to "start" if index = 0, else "end"
+        set position to the JSON member named name in span
+        check tool result ((the number of JSON members in position) = 2) reporting report
+        check tool result ((the JSON number named "line" in position) = 0) reporting report
+        check tool result ((the JSON number named "character" in position) = 0) reporting report
+    free target
+
+to [test editor file definitions] {string:server} [in] {string:project}:
+    set root to the test directory
+    set nested to root + "/nested"
+    make test directory nested
+    set helper to nested + "/helper.dl"
+    set sibling to nested + "/café.dl"
+    write test file sibling containing "# sibling\n"
+    write test file (root + "/café.dl") containing "# other file with the same name\n"
+    set contents to the string form of "import café.dl\r\n"
+    write test file helper containing contents
+    set separate to nested + "/child.dl"
+    set privateSource to nested + "/private.dl"
+    write test file separate containing "import private.dl\n"
+    write test file privateSource containing "value means: 1\n"
+    set source to root + "/main.dl"
+    set program to the string form of "import std.dl  # standard library\nimport nested/helper.dl\nimport nested/helper.dl\nrun nested/helper.dl\nrun nested/helper.dl\nrun nested/child.dl\nif true: run \"nested/child.dl\"\n"
+    write test file source containing program
+    set client to the test LSP client for server in root
+    open test LSP document source containing program using client
+    set params to an LSP text document identifier for (the test URI for source)
+    set tagged to the test LSP result of "dynlex/renderSemanticTokens" with params using client
+    check tool result ((the text of tagged) contains "<string>\"nested/child.dl\"</string>") reporting (the text of tagged)
+    free tagged
+    set target to the test LSP result of "textDocument/definition" at line 0 column 7 in source using client
+    check file definition target with URI (the string form of "/lib/std.dl") matching suffix true
+    loop row from 1 through 4:
+        set column to 18 if row < 3, else 12
+        set target to the test LSP result of "textDocument/definition" at line row column column in source using client
+        check file definition target with URI (the test URI for helper) matching suffix false
+    set target to the test LSP result of "textDocument/definition" at line 5 column 12 in source using client
+    check file definition target with URI (the test URI for separate) matching suffix false
+    loop index from 0 to 2:
+        set path to separate if index = 0, else privateSource
+        set doc to an LSP text document identifier for (the test URI for path)
+        set result to the test LSP result of "dynlex/readDocument" with doc using client
+        check tool result (result's kind = the JSON text kind) reporting (formatted "No readDocument result for {path}")
+        check tool result ((the text of result) = (the test file contents at path)) reporting path
+        free result
+    set changed to the string form of "value means: 2 # refreshed on disk\n"
+    write test file privateSource containing changed
+    set edit to the result of replacing LSP document uri (the test URI for source) with text (program + "# refresh\n") using client
+    check tool result (edit succeeded) reporting (edit's error message)
+    set doc to an LSP text document identifier for (the test URI for privateSource)
+    set updated to the test LSP result of "dynlex/readDocument" with doc using client
+    check tool result ((the text of updated) = changed) reporting "The editor reused an old run dependency"
+    free updated
+    set id to an LSP text document identifier for (the test URI for helper)
+    set read to the test LSP result of "dynlex/readDocument" with id using client
+    check tool result ((the text of read) = contents) reporting "The editor changed the CRLF source contents"
+    open test LSP document helper containing (the text of read) using client
+    free read
+    set target to the test LSP result of "textDocument/definition" at line 0 column 11 in helper using client
+    check file definition target with URI (the test URI for sibling) matching suffix false
+    loop index from 0 to 2:
+        set column to 15 if index = 0, else 13
+        set target to the test LSP result of "textDocument/definition" at line 0 column column in source using client
+        check tool result (target's kind = the JSON null kind) reporting "A comment or whitespace offered an import destination"
+        free target
+    finish LSP test using client
+    remove test tree root

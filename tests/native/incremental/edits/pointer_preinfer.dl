@@ -1,0 +1,9 @@
+integer means: @intrinsic("type", "int")
+pointer to kind means: @intrinsic("add pointer depth", kind)
+to alpha {pointer to integer:value}:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "alpha"))
+to beta {pointer to integer:value}:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "beta"))
+@intrinsic("store", number, 1)
+alpha @intrinsic("address of", number)
+beta @intrinsic("address of", number)

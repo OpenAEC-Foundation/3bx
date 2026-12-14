@@ -1,0 +1,4 @@
+integer means: @intrinsic("type", "int")
+to live: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "live"))
+to spare: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "spare"))
+live

@@ -1,0 +1,17 @@
+integer means: @intrinsic("type", "int")
+@intrinsic("store", counter, 0)
+function alpha:
+    globals:
+        counter
+    execute:
+        @intrinsic("store", counter, 1)
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "alpha"))
+function beta:
+    globals:
+        counter
+    execute:
+        @intrinsic("store", counter, 2)
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "beta"))
+alpha
+beta
+@intrinsic("return", @intrinsic("subtract", counter, 2))

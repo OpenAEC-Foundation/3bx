@@ -1,0 +1,8 @@
+import lib/shader.dl
+
+set red to the fragment x coordinate
+set green to the fragment y coordinate
+set blue to the shader time
+if red > 10.0:
+    set red to green
+set the fragment color with a red channel of red, a green channel of green, a blue channel of blue and an alpha channel of 1.0

@@ -1,0 +1,62 @@
+import ./shader_assembly.dl
+import lib/file_uri.dl
+import lib/json.dl
+
+to [check shader integer type] {string:identifier} [for sign] {integer:expected} [in lines] {a pointer to a list:lines}:
+    set kind to the shader definition of identifier in lines lines
+    if kind starts with "OpTypeVector ":
+        set kind to the shader definition of (shader word 1 of kind) in lines lines
+    check tool result ((kind starts with "OpTypeInt ") and (kind ends with (formatted " {expected}"))) reporting (formatted "Expected SPIR-V integer signedness {expected}, got {kind}")
+
+to [check shader arithmetic in] {string:assembly}:
+    set lines to assembly split at "\n"
+    loop index from 0 to (the length of lines):
+        set line to (the item at index in lines) trimmed
+        if line contains " = Op":
+            set operation to shader word 2 of line
+            check tool result (operation != "OpSRem") reporting "Signed remainder must use division, multiplication and subtraction"
+            if operation is one of "OpConvertFToS", "OpSConvert", "OpSNegate", "OpSDiv", "OpSMod" and "OpShiftRightArithmetic":
+                check shader integer type (shader word 3 of line) for sign 1 in lines lines
+            if operation is one of "OpConvertFToU", "OpUConvert", "OpUDiv", "OpUMod" and "OpShiftRightLogical":
+                check shader integer type (shader word 3 of line) for sign 0 in lines lines
+            if operation is one of "OpConvertSToF", "OpConvertUToF", "OpSConvert", "OpSNegate", "OpSDiv", "OpSMod", "OpSGreaterThan", "OpSGreaterThanEqual", "OpSLessThan", "OpSLessThanEqual" and "OpShiftRightArithmetic":
+                set definition to the shader definition of (shader word 4 of line) in lines lines
+                set sign to 0 if operation = "OpConvertUToF", else 1
+                check shader integer type (shader word 1 of definition) for sign sign in lines lines
+    free lines
+
+set suite to the shader test using the command line arguments
+set folder to suite's root + "/shader arithmetic cases"
+make test directory folder
+for each name in ["shader_arithmetic_cases.mjs", "shader_arithmetic_cases.json", "shader_arithmetic_cases_cli.mjs"]:
+    set original to formatted "{suite's project}/tests/web/{name}"
+    copy the filesystem entry at original to (formatted "{folder}/{name}") and set copied to it
+    check tool result (copied succeeded) reporting (copied's error message)
+set generator to folder + "/shader_arithmetic_cases_cli.mjs"
+set result to the test result from (the test command for "node" in folder with generator)
+require successful command result
+set fixtures to result's standard output
+if not the build target is Windows:
+    set alias to suite's root + "/linked cases"
+    check tool result (@intrinsic("call", "libc", "symlink", an integer, the data of folder, the data of alias) = 0) reporting "Could not create generator directory symlink"
+    set command to the test command for "node" in folder with (alias + "/shader_arithmetic_cases_cli.mjs")
+    set linked to the test result from command
+    require successful command linked
+    check tool result (linked's standard output = fixtures) reporting "Generator output changed through a symlink"
+set uri to the file URI for (folder + "/shader_arithmetic_cases.mjs") interpreted as a native path
+check tool result (uri succeeded) reporting (uri's error message)
+set imported to the test result from (the test command for "node" in folder with "--input-type=module", "-e", "await import(process.argv[1]);" and uri's value)
+require successful command imported
+check imported printed ""
+parse fixtures as JSON and set parsed to it
+check tool result (parsed succeeded) reporting "Shader case generator returned invalid JSON"
+set cases to the value of parsed
+set source to folder + "/main.dl"
+loop index from 0 to (the number of JSON items in cases):
+    set fixture to the JSON value at index index in cases
+    write test file source containing (the JSON text named "source" in fixture)
+    for each level in ["-O0", "-O2"]:
+        set assembly to the validated shader assembly for source targeting "fragment" with level in suite
+        check shader arithmetic in assembly
+free parsed
+remove test tree suite's root

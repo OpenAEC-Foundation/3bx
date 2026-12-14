@@ -66,15 +66,19 @@ void eraseImportTrackingForMain(ImportGraph &graph, const std::string &mainUri) 
 	}
 }
 
+template <typename Context, typename Visitor> static void visitProgramContexts(Context &context, const Visitor &visit) {
+	visit(context);
+	for (const auto &[_, child] : context.runPrograms)
+		visitProgramContexts(*child, visit);
+}
+
 void addImportTrackingForMain(ImportGraph &graph, const std::string &mainUri, const ParseContext &context) {
 	const std::string mainKey = canonicalSourceKey(mainUri);
-	for (const auto &[path, sourceFile] : context.importedFiles) {
-		(void)path;
-		if (!sourceFile)
-			continue;
-		if (sourceFile->canonicalPath != mainKey)
-			graph[sourceFile->canonicalPath].insert(mainUri);
-	}
+	visitProgramContexts(context, [&](const ParseContext &program) {
+		for (const auto &[path, sourceFile] : program.importedFiles)
+			if (path != mainKey)
+				graph[path].insert(mainUri);
+	});
 }
 
 std::vector<ParseContext *>
@@ -127,8 +131,11 @@ findContextsForUri(const std::string &uri, const ParseContextMap &contexts, cons
 		if (contextIt == contexts.end())
 			return;
 		for (size_t profileIndex = 0; profileIndex < contextIt->second.size(); ++profileIndex) {
-			ParseContext *context = contextIt->second[profileIndex].get();
-			candidates.push_back({context, mainUri, profileIndex, fromImporter, scoreContextForUri(context)});
+			ParseContext &main = *contextIt->second[profileIndex];
+			visitProgramContexts(main, [&](ParseContext &program) {
+				if ((!fromImporter && &program == &main) || program.importedFiles.contains(sourceKey))
+					candidates.push_back({&program, mainUri, profileIndex, fromImporter, scoreContextForUri(&program)});
+			});
 		}
 	};
 
@@ -139,7 +146,7 @@ findContextsForUri(const std::string &uri, const ParseContextMap &contexts, cons
 			addMainContexts(mainUri, true);
 	}
 
-	std::sort(candidates.begin(), candidates.end(), [](const Candidate &left, const Candidate &right) {
+	std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &left, const Candidate &right) {
 		if (left.score != right.score)
 			return left.score > right.score;
 		if (left.fromImporter != right.fromImporter)

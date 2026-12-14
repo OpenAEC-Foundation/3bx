@@ -1,0 +1,6 @@
+[
+  {"line":"get ","include":["zulu","sheep","wolf"],"prefer":"zulu"},
+  {"line":"get s","include":["sheep"],"exclude":[" in"]},
+  {"line":"get sheep ","include":["in"]},
+  {"line":"get unknown ","include":["in"]}
+]

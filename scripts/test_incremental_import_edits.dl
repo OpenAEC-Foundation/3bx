@@ -1,0 +1,70 @@
+import ./inference_cache_test.dl
+import ./incremental_artifact_test.dl
+
+to [check source and import edits] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to project's entry
+    set source to the test file contents at (fixtures + "/../two_functions.dl")
+    write test file main containing source
+    set prepared to the cached build of main in project expecting success true
+    set original to the file system entry at main
+    set timestamp to the product timestamp at main
+    create a staging file beside main and set staging to it
+    check tool result (staging succeeded) reporting (staging's error message)
+    write the string form of "this is an undefined expression\n" to staging and set written to it
+    check tool result (written succeeded) reporting (written's error message)
+    restore metadata from original to written and set restored to it
+    check tool result (restored succeeded) reporting (restored's error message)
+    commit restored where overwriting is true and durability is false and set committed to it
+    check tool result (committed succeeded) reporting (committed's error message)
+    check tool result ((the product timestamp at main) = timestamp) reporting "Test did not preserve the source timestamp"
+    set broken to the cached build of main in project expecting success false
+    set reference to the clean build of main in project expecting success false
+    check tool result ((broken's diagnostics) = (reference's diagnostics)) reporting "invalid source reused old diagnostics or code"
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+
+    set nested to (root + "/nested")
+    make test directory nested
+    set importedMain to nested + "/main.dl"
+    write test file importedMain containing "import helper.dl\n"
+    set helper to root + "/helper.dl"
+    write test file helper containing source
+    set firstImport to the checked build of importedMain in project expecting success true
+    check tool result (the build flag "frontend_reused" for (the cached build of importedMain in project expecting success true)) reporting "Source and import edits failed"
+    write test file (nested + "/helper.dl") containing (source with "\"alpha\"))" replaced by "\"delta\"))")
+    set shadow to the checked build of importedMain in project expecting success true
+    check tool result (not (the build flag "frontend_reused" for shadow)) reporting "new higher-priority import was ignored"
+    remove test file (nested + "/helper.dl")
+    write test file helper containing (source with "\"alpha\"))" replaced by "\"omega\"))")
+    set verified to the checked build of importedMain in project expecting success true
+    remove test file helper
+    check tool result (((the cached build of importedMain in project expecting success false)'s diagnostics) = ((the clean build of importedMain in project expecting success false)'s diagnostics)) reporting "Source and import edits failed"
+
+to [check import spelling keeps section identity] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/section-origin")
+    make test directory folder
+    set entry to folder + "/main.dl"
+    set helper to root + "/section-origin-helper.dl"
+    write test file helper containing "answer means: 17\n"
+    set relative to the string form of ""
+    for each path in [(the string form of "section-origin-helper.dl"), (helper with "\\" replaced by "/")]:
+        write test file entry containing (formatted "import {path}\n@intrinsic(\"discard\", answer)\n")
+        set built to the cached build of entry in project expecting success true
+        set owner to the cached declaration starting with "answer:" for built
+        if relative is empty:
+            set relative to owner
+        else:
+            check tool result (relative = owner) reporting "Changing import spelling changed the section identity"
+
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check source and import edits in project with fixtures
+check import spelling keeps section identity in project with fixtures
+remove test tree root

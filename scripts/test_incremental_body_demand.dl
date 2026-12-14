@@ -1,0 +1,191 @@
+import ./cache_graph.dl
+
+to [check silent test build] {an incremental test build:build}:
+    check tool result (build's diagnostics is empty) reporting (build's diagnostics)
+    check cached build build printed ""
+
+to [check source count for] {an incremental test build:build} [equals] {integer:expected}:
+    set projection to the payload named "all_function_projection" for build build
+    set matcher to the JSON member named "matcher_projection" in projection
+    set sources to the JSON member named "constraint_sources" in matcher
+    check tool result (sources' length = expected) reporting (the compact JSON form of sources)
+    free projection
+
+to get [the constraint identities for] {an incremental test build:build}:
+    set projection to the payload named "all_function_projection" for build build
+    set schedule to the JSON member named "constraint_probe_schedule" in projection
+    set result to a copy of JSON node (the JSON member named "items" in schedule)
+    free projection
+    return result
+
+to [check body resolution demand] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    # These probes exercise replay of complete match products for bodies
+    # already resolved by the exhaustive source check.
+
+    set main to root + "/body_resolution_demand.dl"
+    set source to the test file contents at (fixtures + "/body_resolution_demand.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "before\n"
+    set changed to (source with "report \"before\"" replaced by "report \"after\"")
+    write test file main containing changed
+    set untouched to the checked build of main in project expecting success true
+    check cached build untouched printed "after\n"
+    check tool result ((the build counter "body_resolution_units_deferred" for untouched) >= 2) reporting "unused cached bodies restored their detailed matches and bindings"
+
+    # The same unit is kept through another cross-process edit before activation.
+    set changed to (changed with "report \"after\"" replaced by "report \"again\"")
+    write test file main containing changed
+    set retained to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_units_deferred" for retained) >= 2) reporting (retained's statistics)
+    set activated to (changed with "to runner: report \"again\"" replaced by "to runner: @intrinsic(\"call pointer\", @intrinsic(\"function\", \"spare $\"), @intrinsic(\"type\", \"nothing\"), 5)")
+    write test file main containing activated
+    set used to the checked build of main in project expecting success true
+    check cached build used printed "spare\n"
+    check tool result ((the build counter "body_resolution_units_demanded" for used) >= 1) reporting (used's statistics)
+
+    # An unused body's failed lookup must still be checked when its provider goes.
+    write test file main containing (activated with "to report {text}:" replaced by "to renamed {text}:")
+    set missing to the checked build of main in project expecting success false
+    write test file main containing activated
+    set verified to the checked build of main in project expecting success true
+
+to [check section header body demand] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/body_section_header_demand.dl"
+    set source to the test file contents at (fixtures + "/section_header_body_demand.dl")
+    write test file main containing source
+    check silent test build (the cached build of main in project expecting success true)
+    set changed to (source with "@intrinsic(\"discard\", 0)" replaced by "@intrinsic(\"discard\", 1)")
+    write test file main containing changed
+    set untouched to the cached build of main in project expecting success true
+    check equivalent test builds untouched and (the clean build of main in project expecting success true)
+    check silent test build untouched
+    check tool result ((the build counter "body_resolution_units_deferred" for untouched) >= 1) reporting "declaration-name discovery materialized the unused conditional body"
+    set activated to (changed with "@intrinsic(\"discard\", 1)\n@intrinsic(\"return\", 0)" replaced by "@intrinsic(\"return\", @intrinsic(\"subtract\", @intrinsic(\"invoke\", @intrinsic(\"function\", \"spare $\"), 5), 5))")
+    write test file main containing activated
+    set used to the cached build of main in project expecting success true
+    check equivalent test builds used and (the clean build of main in project expecting success true)
+    check silent test build used
+    check tool result ((the build counter "body_resolution_units_demanded" for used) >= 1) reporting (used's statistics)
+
+to [check negative body dependency] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/body_negative_dependency.dl"
+    set source to the test file contents at (fixtures + "/negative_body_dependency.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 0" replaced by "\"discard\", 1")
+    set deferred to the cached build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_units_deferred" for deferred) >= 1) reporting (deferred's statistics)
+    write test file main containing (source with "to runner: @intrinsic(\"discard\", 0)" replaced by "to runner: @intrinsic(\"call pointer\", @intrinsic(\"function\", \"spare $\"), @intrinsic(\"type\", \"nothing\"), 5)")
+    set verified to the checked build of main in project expecting success true
+
+to [check reactivated local variables] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/body_reactivated_local_variables.dl"
+    set source to the test file contents at (fixtures + "/reactivated_local_variables.dl")
+    write test file main containing source
+    check silent test build (the cached build of main in project expecting success true)
+    for each value in [1, 2]:
+        set active to ((source with "first, 1" replaced by (formatted "first, {value}")) with "@intrinsic(\"discard\", first)" replaced by ("@intrinsic(\"store\", {first group}, [first])\n@intrinsic(\"return\", @intrinsic(\"subtract\", inspect collection {first group}, " + (the string form of value) + "))"))
+        write test file main containing active
+        set clean to the clean build of main in project expecting success true
+        check silent test build clean
+        set edited to the cached build of main in project expecting success true
+        check equivalent test builds edited and clean
+        check tool result ((the build counter "expression_parse_hits" for edited) > 0) reporting (edited's statistics)
+        if (value = 1):
+            check tool result ((the build counter "classification_units_reactivated" for edited) > 0) reporting (edited's statistics)
+    write test file main containing source
+    check silent test build (the checked build of main in project expecting success true)
+
+to [check declared constraint sources] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set nameCases to ["local", "parameter"]
+    set definitionCases to ["to get chosen {value}:\n    @intrinsic(\"store\", {integer:hidden}, value)\n    @intrinsic(\"return\", hidden)\n", "to get chosen {value}:\n    @intrinsic(\"return\", @intrinsic(\"add\", {integer:value}, value))\n"]
+    loop caseIndex from 0 to 2:
+        set name to the string form of (the item at caseIndex in nameCases)
+        set definition to the string form of (the item at caseIndex in definitionCases)
+        set main to (root + "/" + (formatted "deferred_{name}_constraint.dl"))
+        set source to (("integer means: @intrinsic(\"type\", \"int\")\n" + definition) + "@intrinsic(\"discard\", chosen 1)\n")
+        write test file main containing source
+        set initial to the cached build of main in project expecting success true
+        write test file main containing (source with "chosen 1)" replaced by "chosen 2.5)")
+        set verified to the checked build of main in project expecting success false
+        write test file main containing (source with "chosen 1)" replaced by "chosen 2)")
+        set repaired to the checked build of main in project expecting success true
+        check tool result ((the build counter "binding_constraint_demands" for repaired) >= 1) reporting (repaired's statistics)
+        check tool result ((the build counter "constraint_source_units_reused" for repaired) >= 1) reporting (repaired's statistics)
+        check tool result ((the build counter "constraint_source_references_scanned" for repaired) = 0) reporting (repaired's statistics)
+        check source count for repaired equals 1
+
+        # A changed provider changes the constraint even when the body is unchanged.
+        set floatingValue to ((source with "\"int\"" replaced by "\"float\"") with "chosen 1)" replaced by "chosen 2.5)")
+        write test file main containing floatingValue
+        set verified to the checked build of main in project expecting success true
+        write test file main containing (floatingValue with "integer means:" replaced by "other means:")
+        set verified to the checked build of main in project expecting success false
+        write test file main containing source
+        set verified to the checked build of main in project expecting success true
+
+        # Removing the annotation removes its query and permits the float input.
+        set untyped to ((source with "{integer:hidden}" replaced by "hidden") with "{integer:value}" replaced by "value")
+        write test file main containing (untyped with "chosen 1)" replaced by "chosen 2.5)")
+        set verified to the checked build of main in project expecting success true
+        check source count for verified equals 0
+        write test file main containing source
+        set verified to the checked build of main in project expecting success true
+
+    # Declared constraints are checked in bodies without a runtime instantiation.
+    set main to root + "/deferred_unused_constraint.dl"
+    set source to (("integer means: @intrinsic(\"type\", \"int\")\n" + "to get chosen {value}:\n    @intrinsic(\"store\", {integer:hidden}, value)\n    @intrinsic(\"return\", hidden)\n") + "@intrinsic(\"discard\", 1)\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    set unused to the checked build of main in project expecting success true
+    check tool result ((the build counter "binding_constraint_demands" for unused) >= 1) reporting (unused's statistics)
+    write test file main containing (source with "integer means:" replaced by "other means:")
+    set verified to the checked build of main in project expecting success false
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+
+to [check constraint identity work] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/constraint_identity_work.dl"
+    set source to the test file contents at (fixtures + "/constraint_identity_work.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set before to the constraint identities for initial
+    check tool result (before's length = 3) reporting (the compact JSON form of before)
+    loop i from 0 to 3:
+        loop j from 0 to i:
+            check tool result ((the JSON text at index i in before) != (the JSON text at index j in before)) reporting "Duplicate constraint identities"
+    for each value in [3, 4]:
+        write test file main containing (source with "\"discard\", 2" replaced by (formatted "\"discard\", {value}"))
+        set edited to the checked build of main in project expecting success true
+        check tool result ((the build counter "constraint_values_reused" for edited) = 3) reporting (edited's statistics)
+        check tool result ((the build counter "constraint_identity_computations" for edited) = 3) reporting "a retained constraint identity was constructed more than once"
+        check tool result ((the build counter "constraint_identity_cache_hits" for edited) >= 3) reporting (edited's statistics)
+        check tool result ((the build counter "constraint_identity_lines_indexed" for edited) = 4) reporting "a constraint query indexed unrelated source lines"
+        set current to the constraint identities for edited
+        check tool result (cache value current equals before) reporting "An unrelated body edit changed constraint source identities"
+        free current
+
+    free before
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+set project's flags to "-O0 --check=all"
+check body resolution demand in project with fixtures
+check section header body demand in project with fixtures
+check negative body dependency in project with fixtures
+check reactivated local variables in project with fixtures
+set project's flags to "-O0"
+check declared constraint sources in project with fixtures
+check constraint identity work in project with fixtures
+remove test tree root

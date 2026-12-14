@@ -1,0 +1,4 @@
+import lib/shader.dl
+
+set shade to the element at 0 in (the smooth shader interpolant named "surface" at location 0 of type an aggregate of 4 floating-point number values)
+set the fragment color with a red channel of shade, a green channel of shade, a blue channel of shade and an alpha channel of 1.0

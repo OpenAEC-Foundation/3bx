@@ -1,0 +1,122 @@
+import ./json_output.dl
+import lib/json_rpc.dl
+import lib/lsp_json.dl
+import lib/filesystem.dl
+import ./tool_paths.dl
+
+class:
+    patterns: [a|] token inspector session
+    members:
+        wire as a pointer to a JSON-RPC connection
+        nextId as an integer
+        displayMessages as a boolean
+        displayErrors as a boolean
+
+to get [the inspector server for] {string:explicit} [in] {string:root}:
+    if (explicit is not empty) and (explicit != "./build/dynlex"):
+        return the native tool path for explicit relative to root
+    set configured to the environment variable named "DYNLEX_LSP_SERVER"
+    check tool result (configured succeeded) reporting (configured's error message)
+    if (configured was found) and (configured's value is not empty):
+        return the native tool path for configured's value relative to root
+    return root + ("/build/dynlex.exe" if the build target is Windows, else "/build/dynlex")
+
+to get [the token tool URI for] {string:path}:
+    set converted to the file URI for path interpreted as a native path
+    check tool result (converted succeeded) reporting (converted's error message)
+    return converted's value
+
+to get [the token tool file at] {string:path}:
+    read the file at path and set read to it
+    check tool result (read succeeded) reporting (read's error message)
+    return read's contents
+
+to [send inspector message] {a pointer to a JSON value:message} [using] {a pointer to a token inspector session:state}:
+    if state's displayMessages: print line (">>> " + (the indented JSON form of message))
+    set sent to the result of sending JSON-RPC value message using state's wire
+    check tool result (sent succeeded) reporting (sent's error message)
+    free message
+
+to get [the inspector envelope for] {a value:method} [with] {a pointer to a JSON value:params} [and identifier] {integer:identifier}:
+    set message to a new JSON-RPC object
+    add JSON-RPC member "jsonrpc" containing (a new JSON-RPC text for "2.0") to message
+    if identifier > 0: add JSON-RPC member "id" containing (a new JSON-RPC integer for identifier) to message
+    add JSON-RPC member "method" containing (a new JSON-RPC text for method) to message
+    if params != (0 as a pointer to a JSON value):
+        add JSON-RPC member "params" containing (a copy of JSON node params) to message
+    return message
+
+to [notify inspector server of] {a value:method} [with] {a pointer to a JSON value:params} [using] {a pointer to a token inspector session:state}:
+    send inspector message (the inspector envelope for method with params and identifier 0) using state
+
+to get [the inspector response to] {a value:method} [with] {a pointer to a JSON value:params} [using] {a pointer to a token inspector session:state}:
+    increment state's nextId
+    send inspector message (the inspector envelope for method with params and identifier state's nextId) using state
+    loop while true:
+        set incoming to the next JSON-RPC message from state's wire
+        set errors to take the JSON-RPC standard error from state's wire
+        if state's displayErrors: write errors to standard error
+        check tool result (incoming succeeded) reporting (incoming's error message + errors)
+        set reply to incoming's message
+        if state's displayMessages: print line ("<<< " + (the indented JSON form of reply))
+        if reply has JSON member named "method":
+            if reply has JSON member named "id":
+                set request to the JSON text named "method" in reply
+                check tool result (request = "workspace/semanticTokens/refresh") reporting (formatted "Unsupported language-server request {request}")
+                set answer to a new JSON-RPC object
+                add JSON-RPC member "jsonrpc" containing (a new JSON-RPC text for "2.0") to answer
+                add JSON-RPC member "id" containing (a copy of JSON node (the JSON member named "id" in reply)) to answer
+                add JSON-RPC member "result" containing (a new JSON-RPC null) to answer
+                send inspector message answer using state
+        else:
+            check tool result ((the JSON number named "id" in reply) = state's nextId) reporting (the compact JSON form of reply)
+            if reply has JSON member named "error":
+                set detail to the compact JSON form of (the JSON member named "error" in reply)
+                check tool result false reporting (formatted "{method} failed: {detail}")
+            set result to a copy of JSON node (the JSON member named "result" in reply)
+            free incoming
+            return result
+        free incoming
+    return 0 as a pointer to a JSON value
+
+to get [the token inspector for] {string:server} [in] {string:root} [showing messages] {boolean:messages} [and errors] {boolean:errors}:
+    set command to a process command for server
+    add "--stdio" as an argument to command
+    use root as the working directory of command
+    set limits to the default JSON-RPC limit configuration
+    set limits's graceful close timeout to 10000
+    set configured to the environment variable named "DYNLEX_LSP_SHUTDOWN_TIMEOUT"
+    check tool result (configured succeeded) reporting (configured's error message)
+    if configured was found:
+        parse configured's value as JSON and set parsed to it
+        check tool result (parsed succeeded) reporting configured's value
+        set input to the value of parsed
+        check tool result (input's kind = the JSON number kind) reporting configured's value
+        set limits's graceful close timeout to (((the number of input) * 1000) as an integer)
+        free parsed
+    set limits's termination timeout to 2000
+    set started to the result of opening a JSON-RPC connection using command under limits
+    check tool result (started succeeded) reporting (started's error message)
+    set state to @intrinsic("construct", a token inspector session, started's connection, 0, messages, errors)
+    set params to a new JSON-RPC object
+    add JSON-RPC member "processId" containing (a new JSON-RPC null) to params
+    add JSON-RPC member "rootUri" containing (a new JSON-RPC text for (the token tool URI for root)) to params
+    add JSON-RPC member "capabilities" containing (a new JSON-RPC object) to params
+    set initialized to the inspector response to "initialize" with params using (the address of state)
+    free initialized
+    free params
+    set ready to a new JSON-RPC object
+    notify inspector server of "initialized" with ready using (the address of state)
+    free ready
+    return state
+
+to [close token inspector] {a pointer to a token inspector session:state}:
+    set omitted to 0 as a pointer to a JSON value
+    set stopped to the inspector response to "shutdown" with omitted using state
+    free stopped
+    notify inspector server of "exit" with omitted using state
+    set closed to the result of closing state's wire
+    if state's displayErrors: write closed's standard error to standard error
+    check tool result (closed succeeded) reporting (closed's error message + closed's standard error)
+    check tool result (closed's exit code = (0 as a 64 bit integer)) reporting (formatted "Language server exited with status {closed's exit code}: {closed's standard error}")
+    free state's wire

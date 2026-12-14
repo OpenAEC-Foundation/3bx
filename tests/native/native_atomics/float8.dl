@@ -1,0 +1,3 @@
+import lib/std.dl
+set value to 0 as @intrinsic("type", "float", 8)
+@intrinsic("atomic load", the address of value, "relaxed")

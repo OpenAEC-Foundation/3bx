@@ -1,0 +1,22 @@
+integer means: @intrinsic("type", "int", 32)
+boolean means: @intrinsic("type", "bool")
+class:
+    patterns:
+        state
+    members:
+        users as integer
+        locked as boolean
+exposed function [decrease]:
+    globals:
+        shared
+    execute:
+        @intrinsic("store", shared's users, @intrinsic("subtract", shared's users, 1))
+exposed function [copy state]:
+    globals:
+        shared
+    execute:
+        @intrinsic("return", shared)
+@intrinsic("store", shared, @intrinsic("construct", state))
+@intrinsic("store", shared's users, @intrinsic("command line argument count"))
+decrease
+@intrinsic("discard", copy state)

@@ -1,0 +1,42 @@
+import ./tool_test.dl
+
+class:
+    patterns: [a|] shader test
+    members:
+        compiler as a string
+        project as a string
+        root as a string
+
+to get [the shader test using] {argument list:args}:
+    require condition (args' length = 2) reporting "Expected the compiler and project directory"
+    set compiler to the absolute test executable for (the argument at 0 in args)
+    return @intrinsic("construct", a shader test, compiler, the argument at 1 in args, the test directory)
+
+to get [the shader compiler result for] {string:source} [targeting] {C string:target} [with] {C string:level} [in] {shader test:suite}:
+    set command to the test command for suite's compiler in suite's project with source
+    if target = "wasm":
+        add "--emit-wasm" as an argument to command
+    else if target != "native":
+        add "--emit-spirv" as an argument to command
+        add (formatted "--shader-stage={target}") as an argument to command
+    add level as an argument to command
+    add "-o" as an argument to command
+    add (suite's root + "/shader.spv") as an argument to command
+    return the test result from command
+
+to get [the validated shader assembly for] {string:source} [targeting] {C string:stage} [with] {C string:level} [in] {shader test:suite}:
+    set result to the shader compiler result for source targeting stage with level in suite
+    require successful command result
+    check tool result (result's standard error is empty) reporting (result's standard error)
+    set binary to suite's root + "/shader.spv"
+    require successful command (the test result from (the test command for "spirv-val" in suite's root with "--target-env", "vulkan1.3" and binary))
+    set assembly to the test result from (the test command for "spirv-dis" in suite's root with binary)
+    require successful command assembly
+    return assembly's standard output
+
+to [reject shader source] {a value:program} [targeting] {C string:target} [with message] {C string:expected} [in] {shader test:suite}:
+    set source to suite's root + "/invalid.dl"
+    write test file source containing program
+    set result to the shader compiler result for source targeting target with "-O0" in suite
+    set diagnostics to result's standard output + result's standard error
+    check tool result (result's exit code > (0 as a 64 bit integer) and (diagnostics contains expected)) reporting (formatted "Expected {expected} for {program}\n{diagnostics}")

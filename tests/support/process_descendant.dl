@@ -1,0 +1,18 @@
+import ./process_child.dl
+import lib/unicode.dl
+
+to [start the Windows fixture descendant with argument] {C string:argument}:
+    set location to the running executable path
+    require condition (location succeeded) reporting "Could not locate fixture executable"
+    set program to the UTF-16 encoding of location's value
+    set name to the UTF-16 encoding of (the string form of "fixture")
+    set mode to the UTF-16 encoding of (the string form of argument)
+    require condition (program's success) reporting "Could not encode fixture executable path"
+    allocate 3 slots of a pointer to a byte and set argv to it
+    store (the data of name's storage) into argv at 0
+    store (the data of mode's storage) into argv at 1
+    store (0 as a pointer to a byte) into argv at 2
+    set handle to @intrinsic("call", "libc", "_wspawnv", a word sized integer, 1, the data of program's storage, argv)
+    deallocate argv
+    require condition (handle != ((-1) as a word sized integer)) reporting "Could not start fixture descendant"
+    ignore @intrinsic("call", "kernel32", "CloseHandle", an integer, handle as a pointer)

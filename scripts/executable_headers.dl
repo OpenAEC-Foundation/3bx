@@ -1,0 +1,39 @@
+import ./tool_support.dl
+import lib/text.dl
+import lib/sort.dl
+import lib/filesystem.dl
+
+class:
+    patterns: [an|] executable image
+    members:
+        path as a string
+        bytes as a string
+
+to get [the executable image at] {string:path}:
+    read the file at path and set read to it
+    check tool result (read succeeded) reporting (formatted "Could not read {path}: {read's error message}")
+    return @intrinsic("construct", an executable image, path, read's contents)
+
+to [reject image] {executable image:image} [because] {a value:reason}:
+    check tool result false reporting (formatted "Could not verify {image's path}: {reason}")
+
+to [require] {integer:size} [image bytes at] {a 64 bit integer:offset} [in] {executable image:image} [for] {C string:field}:
+    if (offset < (0 as a 64 bit integer)) or (offset + size > image's bytes' length):
+        reject image image because (formatted "truncated {field}")
+
+to get [the little endian field of] {integer:width} [bytes at] {a 64 bit integer:offset} [in] {executable image:image}:
+    require width image bytes at offset in image for "executable header"
+    set bits to 0 as a 64 bit integer
+    loop byteIndex from width down through 1:
+        set index to (offset as an integer) + (byteIndex - 1)
+        set bits to (bits * 256) + (the unsigned byte value of the character at index in image's bytes)
+    return bits
+
+to get [the PE header offset in] {executable image:image}:
+    require 64 image bytes at (0 as a 64 bit integer) in image for "DOS header"
+    if not (image's bytes starts with "MZ"):
+        reject image image because "file is not a PE image"
+    set offset to the little endian field of 4 bytes at (60 as a 64 bit integer) in image
+    if (the little endian field of 4 bytes at offset in image) != 17744:
+        reject image image because "invalid PE signature"
+    return offset

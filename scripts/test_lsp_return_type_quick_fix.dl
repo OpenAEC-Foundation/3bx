@@ -1,0 +1,43 @@
+import ./lsp_test.dl
+
+to [test editor return conversion] {string:server} [in] {string:project}:
+    set path to project + "/tests/required/incompatible_return_type/main.dl"
+    set uri to the test URI for path
+    set client to the test LSP client for server in project
+    open test LSP document path containing (the test file contents at path) using client
+    set report to the current editor report for path using client
+    check tool result ((the number of JSON items in report) = 1) reporting (the compact JSON form of report)
+    set original to the JSON member named "range" in (the JSON value at index 0 in report)
+    set context to a new JSON-RPC object
+    add JSON-RPC member "diagnostics" containing (a copy of JSON node report) to context
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for uri) to params
+    add JSON-RPC member "context" containing context to params
+    add JSON-RPC member "range" containing (a copy of JSON node original) to params
+    set actions to the test LSP result of "textDocument/codeAction" with params using client
+    set trace to the compact JSON form of actions
+    check tool result ((the number of JSON items in actions) = 1) reporting trace
+    set action to the JSON value at index 0 in actions
+    check tool result ((the JSON text named "kind" in action) = "quickfix") reporting trace
+    check tool result ((the JSON text named "title" in action) = "Convert returned value to a 32-bit integer") reporting trace
+    set workspace to the JSON member named "edit" in action
+    set changes to the JSON member named "changes" in workspace
+    set edits to the JSON member named uri in changes
+    check tool result ((the number of JSON items in edits) = 1) reporting trace
+    set edit to the JSON value at index 0 in edits
+    set replacement to the JSON text named "newText" in edit
+    check tool result (replacement = "@intrinsic(\"cast\", value, @intrinsic(\"type\", \"int\", 32))") reporting trace
+    set span to the JSON member named "range" in edit
+    check tool result ((the compact JSON form of span) = (the compact JSON form of original)) reporting trace
+    set start to the JSON member named "start" in span
+    set end to the JSON member named "end" in span
+    set firstLine to (the JSON number named "line" in start) as an integer
+    set lastLine to (the JSON number named "line" in end) as an integer
+    set firstColumn to (the JSON number named "character" in start) as an integer
+    set lastColumn to (the JSON number named "character" in end) as an integer
+    set changed to the result of editing LSP document uri uri from line firstLine and character firstColumn to line lastLine and character lastColumn with text replacement using client
+    check tool result (changed succeeded) reporting (changed's error message)
+    free actions
+    set repaired to the current editor report for path using client
+    check tool result ((the number of JSON items in repaired) = 0) reporting (the compact JSON form of repaired)
+    finish LSP test using client

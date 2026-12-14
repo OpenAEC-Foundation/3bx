@@ -1,0 +1,7 @@
+function ignore value:
+    replacement:
+        @intrinsic("discard", value)
+
+the shader time means: @intrinsic("shader uniform", "time", 0, @intrinsic("type", "float", 32))
+
+ignore the shader time

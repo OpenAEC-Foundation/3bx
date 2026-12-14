@@ -1,0 +1,19 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        box
+    members:
+        number as integer
+class:
+    patterns:
+        spare
+    members:
+        number as integer
+to get shifted {value}:
+    @intrinsic("return", @intrinsic("add", value, 1))
+convert {integer:value}:
+    execute: @intrinsic("return", @intrinsic("construct", box, value))
+convert {integer:other}:
+    execute: @intrinsic("return", @intrinsic("construct", spare, shifted other))
+to consume {value}: @intrinsic("discard", @intrinsic("cast", value, box))
+consume @intrinsic("command line argument count")

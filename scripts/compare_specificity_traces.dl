@@ -1,0 +1,61 @@
+import ./tool_test.dl
+
+to get [the trace lines in] {string:directory}:
+    set raw to the test file contents at (directory + "/resolution.log")
+    set normalized to (raw with "\r\n" replaced by "\n") with "\r" replaced by "\n"
+    set lines to normalized split at "\n"
+    if (the last item of lines) is empty: remove item ((the length of lines) - 1) from lines
+    return lines
+
+set names to "linux macos windows" split at " "
+set missing to an empty list of string
+for each name in names:
+    set entry to the file system entry at ("traces/trace-" + name)
+    check tool result (entry lookup succeeded) reporting (entry's error message)
+    if not (entry is a directory): append name to missing
+if (the length of missing) > 0:
+    print line ("Missing artifacts: " + (missing joined with ", "))
+    exit the program with status 1
+free missing
+
+set codes to an empty list of string
+set reports to an empty list of the type of names
+set longest to 0
+for each name in names:
+    set directory to "traces/trace-" + name
+    set code to (the test file contents at (directory + "/exit_code.txt")) trimmed
+    append code to codes
+    set lines to the trace lines in directory
+    append lines to reports
+    if (the length of lines) > longest: set longest to the length of lines
+
+set status to an empty list of string
+loop index from 0 to (the length of names):
+    set name to the item at index in names
+    append (formatted "'{name}': '{the item at index in codes}'") to status
+print line ("Exit codes: {" + (status joined with ", ") + "}")
+free status
+for each code in codes:
+    if code != (the item at 0 in codes):
+        print line "Exit code mismatch across platforms."
+        exit the program with status 1
+free codes
+
+loop index from 0 to longest:
+    set row to an empty list of string
+    set diverged to false
+    for each lines in reports:
+        if index < (the length of lines): append (the item at index in lines) to row
+        else: append (the string form of "<EOF>") to row
+        if (the last item of row) != (the item at 0 in row): set diverged to true
+    if diverged:
+        print line (formatted "First trace divergence at line {index + 1}:")
+        loop column from 0 to (the length of names):
+            set name to the item at column in names
+            print line (formatted "  {name}: {the item at column in row}")
+        exit the program with status 1
+    free row
+for each lines in reports: free lines
+free reports
+free names
+print line "No cross-platform trace divergence detected for specificity."

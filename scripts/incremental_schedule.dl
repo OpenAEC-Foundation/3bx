@@ -1,0 +1,13 @@
+import ./parallel_test.dl
+
+# The lifecycle and managed-global sequences can overlap, but must never
+# share an executable or a cache. Each worker runs serial edits in its cwd.
+to get [required projects passed using] {string:worker} [in] {string:root} [for] {string:project} [with] {string:compiler}:
+    set managed to root + "/managed-global"
+    make test directory managed
+    set commands to an empty list of process command
+    append (the test command for worker in root with project, compiler, "--lifecycle" and root) to commands
+    append (the test command for worker in managed with project, compiler, "--managed" and managed) to commands
+    set passed to all test workers passed for commands
+    free commands
+    return passed

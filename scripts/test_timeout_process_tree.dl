@@ -1,0 +1,14 @@
+import ../tests/support/process_descendant.dl
+import lib/time.dl
+
+set args to the command line arguments
+if args' length = 0:
+    if the build target is Windows:
+        start the Windows fixture descendant with argument "--descendant"
+    else:
+        require condition (@intrinsic("call", "libc", "fork", an integer) >= 0) reporting "Could not fork timeout fixture"
+else:
+    require condition ((the argument at 0 in args) = "--descendant") reporting "Unknown child mode"
+
+# Both processes keep the harness's output streams open until it terminates them.
+sleep for 60000 milliseconds

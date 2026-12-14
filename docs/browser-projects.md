@@ -39,5 +39,6 @@ only source-bound UTF-8 color spans. It does not know DynLex token classes or
 the language-server protocol.
 
 Run the project API checks with `node tests/web/project_sources.mjs`. Controller
-checks use `python3 tests/web/site_runtime.py`; they compile separate DynLex test
-programs and record platform requests without creating windows.
+checks live in [dynlex-website](https://github.com/OpenAEC-Foundation/dynlex-website/tree/main/tests/web).
+They compile separate DynLex test programs and record platform requests without
+creating windows.

@@ -1,0 +1,6 @@
+integer means: @intrinsic("type", "int")
+use thing means: @intrinsic("add", thing, 1)
+function compute {integer:item}:
+    execute:
+        @intrinsic("return", use item)
+@intrinsic("discard", compute 2)

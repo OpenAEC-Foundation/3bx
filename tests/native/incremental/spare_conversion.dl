@@ -1,0 +1,7 @@
+class:
+    patterns:
+        spare
+    members:
+        number as integer
+convert {integer:other}:
+    execute: @intrinsic("return", @intrinsic("construct", spare, other))

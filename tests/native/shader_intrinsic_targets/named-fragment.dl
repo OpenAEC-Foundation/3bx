@@ -1,0 +1,3 @@
+@intrinsic("discard", @intrinsic("shader interpolant input", "terrain_normal", 0, "perspective", @intrinsic("vector", 4)))
+@intrinsic("discard", @intrinsic("shader interpolant input", "terrain_position", 1, "perspective", @intrinsic("vector", 4)))
+@intrinsic("shader output", @intrinsic("construct", @intrinsic("vector", 4), 0.1, 0.2, 0.3, 1.0))

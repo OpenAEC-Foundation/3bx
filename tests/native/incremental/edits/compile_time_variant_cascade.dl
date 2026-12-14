@@ -1,0 +1,13 @@
+type means: @intrinsic("type", "type")
+integer means: @intrinsic("type", "int")
+boolean means: @intrinsic("type", "bool")
+decimal means: @intrinsic("type", "float", 64)
+function [selected] {integer:value}:
+    execute:
+        @intrinsic("return", @intrinsic("add", value, 1))
+function [selected] {boolean:value}:
+    execute:
+        @intrinsic("return", @intrinsic("add", @intrinsic("cast", value, integer), 10))
+function [forward] {value} [as] {type:destination}:
+    execute:
+        @intrinsic("return", selected @intrinsic("cast", value, destination))

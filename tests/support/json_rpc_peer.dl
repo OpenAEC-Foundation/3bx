@@ -1,0 +1,89 @@
+import ./process_peer_io.dl
+import lib/json.dl
+import lib/text.dl
+
+# The test peer reads the wire independently of the JSON-RPC transport under test.
+to get [the next fixture input byte]:
+    set code to @intrinsic("call", "libc", "getchar", an integer)
+    require condition (code >= 0) reporting "Unexpected end of fixture input"
+    return code as a byte
+
+to get [the next fixture header line]:
+    set line to the string form of ""
+    set single to a new string buffer containing 1 byte
+    set code to the next fixture input byte
+    loop while code != 13:
+        store code into the data of single at 0
+        set line to line + single
+        set code to the next fixture input byte
+    require condition (the next fixture input byte = 10) reporting "Expected a CRLF header ending"
+    return line
+
+to get [the next fixture message]:
+    if the build target is Windows:
+        require condition (@intrinsic("call", "libc", "_setmode", an integer, 0, 32768) != -1) reporting "Could not set binary input mode"
+    set size to -1
+    set line to the next fixture header line
+    loop while line is not empty:
+        if (the lowercase form of line) starts with "content-length:":
+            set field to (the substring of line from 15 spanning (line's length - 15) bytes) trimmed
+            require condition (field is not empty) reporting "Missing fixture content length"
+            set size to 0
+            loop index from 0 to field's length:
+                set digit to (the character at index in field) as an integer
+                require condition (digit >= 48 and digit <= 57) reporting "Invalid fixture content length"
+                set size to size * 10 + (digit - 48)
+        set line to the next fixture header line
+    require condition (size >= 0) reporting "Missing Content-Length"
+    set body to a new string buffer containing size bytes
+    loop index from 0 to size:
+        store the next fixture input byte into the data of body at index
+    parse body as JSON and set parsed to it
+    require condition (parsed succeeded) reporting "Invalid fixture JSON"
+    return the value of parsed
+
+to [send fixture JSON] {a value:contents}:
+    set payload to the string form of contents
+    set header to formatted "Content-Length: {payload's length}\r\n\r\n"
+    write fixture bytes (header + payload) to descriptor 1
+
+to get [whether fixture JSON] {a pointer to a JSON value:actual} [equals] {a pointer to a JSON value:expected}:
+    if actual's kind != expected's kind:
+        return false
+    if actual is a JSON object:
+        if actual's length != expected's length:
+            return false
+        loop index from 0 to expected's length:
+            set member to the item at index in (expected's members)
+            if actual lacks JSON member named member's name:
+                return false
+            set value to the JSON member named member's name in actual
+            if not (whether fixture JSON value equals member's value):
+                return false
+        return true
+    if actual is a JSON array:
+        if actual's length != expected's length:
+            return false
+        loop index from 0 to expected's length:
+            set value to the JSON value at index index in actual
+            set item to the JSON value at index index in expected
+            if not (whether fixture JSON value equals item):
+                return false
+        return true
+    if actual's kind = the JSON number kind:
+        set left to the signed 64 bit JSON integer read from actual
+        set right to the signed 64 bit JSON integer read from expected
+        if left succeeded and right succeeded:
+            return (the signed 64 bit integer value of left) = (the signed 64 bit integer value of right)
+    return (the compact JSON form of actual) = (the compact JSON form of expected)
+
+to [expect fixture JSON] {a pointer to a JSON value:actual} [matching] {C string:literal}:
+    parse literal as JSON and set expected to it
+    require condition (expected succeeded) reporting "Invalid expected JSON in fixture"
+    require condition (whether fixture JSON actual equals expected's value) reporting "Unexpected JSON from client"
+    free expected
+
+to [expect fixture method] {C string:method}:
+    set message to the next fixture message
+    require condition ((the JSON text named "method" in message) = method) reporting "Unexpected client method"
+    free message

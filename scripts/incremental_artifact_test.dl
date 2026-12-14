@@ -1,0 +1,80 @@
+import ./cache_entries.dl
+
+to get [the product timestamp at] {string:path}:
+    set entry to the file system entry at path
+    check tool result ((entry lookup succeeded) and (entry supports modification times)) reporting (entry's error message)
+    set timestamp to entry's modification time
+    return formatted "{timestamp's seconds}:{timestamp's nanoseconds}"
+
+to [delete cached product using manifest] {string:path} [for LLVM] {boolean:llvm}:
+    set style to the native path style
+    set parent to the parent path of path using style's value
+    check tool result (parent succeeded) reporting (parent's error message)
+    set manifest to the cache document at path
+    set product to the string form of ""
+    if llvm:
+        set key to the JSON text named "llvm_output_key" in manifest
+        set product to formatted "llvm-output-{key}.entry"
+    else:
+        set keys to the JSON member named "object_keys" in manifest
+        set key to the JSON text at index 0 in keys
+        set product to formatted "object-{key}.entry"
+    remove test file (formatted "{parent's value}/{product}")
+    free manifest
+
+to get [the artifact build of] {an incremental test project:project} [writing] {a value:target} [cached in] {string:cache} [expecting success] {boolean:success}:
+    set root to project's directory
+    set command to the test command for (project's compiler) in root with (project's entry)
+    set flags to project's flags split at " "
+    for each option in flags: add option as an argument to command
+    free flags
+    set path to the string form of target
+    if path is empty:
+        set path to (the substring of (project's entry) from 0 spanning (project's entry's length - 3) bytes) + ".o"
+    else:
+        add "-o" as an argument to command
+        add path as an argument to command
+    if cache is empty: add "--no-incremental" as an argument to command
+    else:
+        add "--cache-dir" as an argument to command
+        add cache as an argument to command
+        add "--incremental-stats" as an argument to command
+    set result to the raw test result from command within 120 seconds
+    check result exited with (0 if success, else 1)
+    set bytes to the string form of ""
+    if success:
+        if path = "-": set bytes to result's standard output
+        else: set bytes to the test file contents at path
+    set errors to (result's standard error) with "\r\n" replaced by "\n"
+    return the incremental build with errors errors and product bytes
+
+to get [the comparable LLVM text of] {string:bytes}:
+    if not (bytes starts with "; ModuleID = "): return bytes
+    set start to (the index of "\n" in bytes) + 1
+    check tool result (start > 0) reporting bytes
+    return the substring of bytes from start spanning (bytes' length - start) bytes
+
+to [compare emitted artifacts] {an incremental test build:first} [and] {an incremental test build:second} [for LLVM] {boolean:llvm}:
+    check tool result (first's diagnostics = second's diagnostics) reporting (formatted "Diagnostics differ:\n{first's diagnostics}\n{second's diagnostics}")
+    if llvm:
+        check tool result ((the comparable LLVM text of first's output) = (the comparable LLVM text of second's output)) reporting "LLVM output differs between builds"
+    else: check tool result (first's output = second's output) reporting "Object bytes differ between builds"
+
+to get [the cached artifact of] {an incremental test project:project} [writing] {a value:path}:
+    return the artifact build of project writing path cached in (project's directory + "/cache") expecting success true
+
+to get [the checked artifact of] {an incremental test project:project} [writing] {a value:path}:
+    set first to the cached artifact of project writing path
+    set llvm to project's flags contains "--emit-llvm"
+    set target to (project's directory + "/clean.o") if not llvm, else ((the string form of path) + ".clean")
+    set second to the artifact build of project writing target cached in (the string form of "") expecting success true
+    compare emitted artifacts first and second for LLVM llvm
+    set stats to the statistics for test build first
+    check tool result ((the counter "link_ms" in test statistics stats) = 0) reporting (first's statistics)
+    free stats
+    return first
+
+to [check product rejection for] {an incremental test project:project} [writing] {string:target}:
+    set cached to the artifact build of project writing target cached in (project's directory + "/cache") expecting success false
+    set clean to the artifact build of project writing target cached in (the string form of "") expecting success false
+    check tool result (cached's diagnostics = clean's diagnostics) reporting (formatted "{cached's diagnostics}\n{clean's diagnostics}")

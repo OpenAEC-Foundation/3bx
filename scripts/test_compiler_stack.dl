@@ -1,0 +1,37 @@
+import ./tool_test.dl
+
+to [check compiler stack for] {C string:name} [source] {string:program} [in] {string:root} [with] {string:compiler} [expecting] {integer:expected}:
+    set source to formatted "{root}/{name}.dl"
+    set binary to source + (".exe" if the build target is Windows, else ".out")
+    write test file source containing program
+    set command to the test command for compiler in root
+    if not the build target is Windows:
+        # Leave headroom for Windows ABI frames within the default 1 MiB stack.
+        set command to the test command for "sh" in root with "-c", "ulimit -S -s 768 && exec \"$@\"", "compiler-stack" and compiler
+    add source as an argument to command
+    add "--no-incremental" as an argument to command
+    add "-o" as an argument to command
+    add binary as an argument to command
+    require successful command (the test result from command)
+    set result to the test result from (the test command for binary in root)
+    check result exited with expected
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the compiler"
+set compiler to the absolute test executable for (the argument at 0 in args)
+set root to the test directory
+set nested to the string form of "@intrinsic(\"return\", "
+loop 72 times:
+    set nested to nested + "@intrinsic(\"add\", 1, "
+set nested to nested + "0"
+loop 73 times:
+    set nested to nested + ")"
+check compiler stack for "intrinsics" source (nested + "\n") in root with compiler expecting 72
+
+set replacements to the string form of ""
+loop index from 0 to 48:
+    set next to index + 1
+    set replacements to replacements + (formatted "function step{index} value:\n    replacement:\n        @intrinsic(\"add\", value, (step{next} value))\n\n")
+set replacements to replacements + "function step48 value:\n    replacement:\n        @intrinsic(\"add\", value, 0)\n\n@intrinsic(\"return\", step0 1)\n"
+check compiler stack for "replacements" source replacements in root with compiler expecting 49
+remove test tree root

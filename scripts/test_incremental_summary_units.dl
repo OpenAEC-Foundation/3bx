@@ -1,0 +1,299 @@
+import ./cache_graph.dl
+
+to [remove first summary of] {string:path} [in] {a pointer to a JSON value:summaries} [for] {an incremental test build:build}:
+    set variants to the JSON member named path in summaries
+    check tool result (variants' length > 0) reporting path
+    set member to the item at 0 in (variants' members)
+    set prefix to the cache records of kind "inference-summary" for build build
+    remove test file (the record at prefix referenced by (member's value))
+
+to get [the observed callback at] {integer:index} [in] {a pointer to a JSON value:values}:
+    set pair to the JSON value at index index in values
+    set args to the JSON value at index 0 in pair
+    set result to the JSON value at index 1 in pair
+    check tool result (args' length = 1) reporting "Expected one callback argument"
+    check tool result (cache value (the JSON value at index 0 in args) equals result) reporting "Callback identity changed"
+    check tool result ((the JSON text at index 0 in result) = "function") reporting "Expected function observation"
+    return the JSON text at index 1 in result
+
+to [check summary unit reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/summary_unit_reuse.dl"
+    set source to the test file contents at (fixtures + "/summary_unit_reuse.dl")
+    loop index from 0 to 4:
+        add ("function [unrelated" + (the string form of index) + "] {value" + (the string form of index) + "}:\n    execute:\n        @intrinsic(\"return\", @intrinsic(\"add\", value" + (the string form of index) + ", " + (the string form of (10 + index)) + "))\n") to source
+    set arguments to the string form of "leaf @intrinsic(\"command line argument count\")"
+    loop index from 0 to 4:
+        add (formatted ", unrelated{index} @intrinsic(\"command line argument count\")") to arguments
+    add (formatted "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d %d %d %d %d\\n\", {arguments}))\n") to source
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "1 10 11 12 13\n"
+    check tool result ((the build counter "inference_summary_units_encoded" for cold) = 5) reporting "Expected one summary per variant"
+    set before to the payload named "inference_summaries" for build cold
+    set leaf to the cached declaration starting with "function [leaf]" for cold
+    set prefix to the cache records of kind "inference-summary" for build cold
+    set records to an empty list of a cache snapshot
+    loop index from 0 to (before's length):
+        set member to the item at index in (before's members)
+        set variants to member's value
+        loop i from 0 to (variants' length):
+            set variant to the item at i in (variants' members)
+            set path to the record at prefix referenced by (variant's value)
+            append (the cache snapshot at path) to records
+    write test file main containing (source with "\"add\", value, 1)" replaced by "\"add\", value, 2)")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "2 10 11 12 13\n"
+    check tool result (the build flag "root_execution_reused" for edited) reporting (edited's statistics)
+    check tool result ((the build counter "inference_summary_units_loaded" for edited) = 1) reporting "a leaf edit expanded unrelated inference summaries"
+    check tool result ((the build counter "inference_summary_units_encoded" for edited) = 0) reporting "a body-only edit re-encoded its unchanged inference summary"
+    check tool result ((the build counter "inference_summary_units_written" for edited) = 0) reporting (edited's statistics)
+    for each snapshot in records:
+        check unchanged cache snapshot snapshot
+    free records
+    check tool result ((the build counter "native_functions_lowered" for edited) = 1) reporting (edited's statistics)
+    set after to the payload named "inference_summaries" for build edited
+    check tool result (same cache keys in before and after) reporting "Changed summary owners"
+    set unrelated to the string form of ""
+    loop index from 0 to (before's length):
+        set member to the item at index in (before's members)
+        if member's name != leaf:
+            set unrelated to member's name
+            check tool result (same cache field unrelated in before and after) reporting "Changed unrelated summary"
+    set oldLeaf to the JSON member named leaf in before
+    set newLeaf to the JSON member named leaf in after
+    check tool result (same cache keys in oldLeaf and newLeaf) reporting "Changed leaf variant keys"
+    loop index from 0 to (oldLeaf's length):
+        set member to the item at index in (oldLeaf's members)
+        set prior to member's value
+        set now to the JSON member named (member's name) in newLeaf
+        set oldBody to the JSON member named "body" in prior
+        set newBody to the JSON member named "body" in now
+        check tool result (not (same cache field "payload" in oldBody and newBody)) reporting "Body edit retained its old executable graph"
+        remove JSON member "body" from prior
+        remove JSON member "body" from now
+        check tool result (cache value prior equals now) reporting "Body edit changed a summary interface"
+    free before
+    check tool result (((the build counter "inference_bodies_encoded" for edited) = (the build counter "inference_bodies_written" for edited)) and ((the build counter "inference_bodies_written" for edited) = 1)) reporting (edited's statistics)
+    write test file main containing ("# comment\n" + (the test file contents at main))
+    set comment to the cached build of main in project expecting success true
+    check tool result (the build flag "frontend_reused" for comment) reporting (comment's statistics)
+    check tool result ((the build counter "inference_summary_units_loaded" for comment) = 0) reporting (comment's statistics)
+    check tool result ((the build counter "inference_summary_units_encoded" for comment) = 0) reporting (comment's statistics)
+
+    remove first summary of unrelated in after for edited
+    free after
+    write test file main containing ((the test file contents at main) with "\"add\", value, 2)" replaced by "\"add\", value, 3)")
+    set evicted to the cached build of main in project expecting success true
+    check cached build evicted printed "3 10 11 12 13\n"
+    check tool result (the build flag "root_execution_reused" for evicted) reporting (evicted's statistics)
+    check tool result ((the build counter "inference_summary_units_loaded" for evicted) = 1) reporting (evicted's statistics)
+    set remaining to the payload named "inference_summaries" for build evicted
+    check tool result (remaining lacks JSON member named unrelated) reporting "An evicted unvisited summary remained in the manifest"
+    free remaining
+    write test file main containing ((the test file contents at main) + "@intrinsic(\"discard\", 99)\n")
+    set restored to the checked build of main in project expecting success true
+    check cached build restored printed "3 10 11 12 13\n"
+    check tool result ((the build counter "inference_summary_units_loaded" for restored) = 4) reporting (restored's statistics)
+    check tool result ((the build counter "inference_summary_units_encoded" for restored) = 1) reporting (restored's statistics)
+
+    # Rejected groupings publish the same concrete products repeatedly before
+    # the final snapshot. An empty cache needs one encoding per distinct payload.
+    set trials to root + "/publication_trials.dl"
+    write test file trials containing (the test file contents at (fixtures + "/../../../required/cached_callee_grouping_replay/main.dl"))
+    set selected to project
+    set selected's entry to trials
+    set trial to the test build of selected using cache (root + "/trial-cache") expecting success true
+    check equivalent test builds trial and (the clean build of trials in project expecting success true)
+    for each kind in ["inference_bodies", "inference_summary_units"]:
+        set encoded to the build counter (kind + "_encoded") for trial
+        set written to the build counter (kind + "_written") for trial
+        check tool result (encoded = written) reporting (formatted "Duplicate encodings of {kind}")
+
+to [check portable observation order] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/callback_observations.dl"
+    set first to the string form of "function [callback A]:\n    execute: @intrinsic(\"return\", 1)\n"
+    set second to the string form of "function [callback B]:\n    execute: @intrinsic(\"return\", 2)\n"
+    set calls to the test file contents at (fixtures + "/portable_observation_order.dl")
+    set selected to project
+    set selected's entry to main
+    for each declarations in [(first + second), (second + first)]:
+        write test file main containing (declarations + calls)
+        set directory to root + "/callback-cache"
+        set current to the test build of selected using cache directory expecting success true
+        set summaries to all cached summaries for current
+        set count to 0
+        loop index from 0 to (summaries' length):
+            set summary to the JSON value at index index in summaries
+            set values to the JSON member named "pure_values" in summary
+            if values' length > 0:
+                increment count
+                check tool result (values' length = 2) reporting "Expected two callback observations"
+                set left to the observed callback at 0 in values
+                set right to the observed callback at 1 in values
+                check tool result (left precedes right in byte order) reporting "Pure observations must be ordered by portable arguments"
+        check tool result (count = 1) reporting "Expected one observed variant"
+        free summaries
+        remove test tree directory
+
+to [check evicted pure observations] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/evicted_pure_observations.dl"
+    set source to the test file contents at (fixtures + "/evicted_pure_observations.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    check cached build initial printed "2\n1\n"
+    set path to the cached declaration starting with "function [compute]" for initial
+    set summaries to the payload named "inference_summaries" for build initial
+    remove first summary of path in summaries for initial
+    free summaries
+    set added to (source + "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", compute 5))\n")
+    write test file main containing added
+    check cached build (the cached build of main in project expecting success true) printed "2\n1\n2\n"
+    write test file main containing (added with "\"return\", 1)" replaced by "\"return\", 3)")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "2\n3\n2\n"
+
+to [check evicted function observation] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set selected to (the string form of "@intrinsic(\"return\", @intrinsic(\"cast\", @intrinsic(\"function\", \"callback A\"), pointer))")
+    set definition to (((("integer means: @intrinsic(\"type\", \"int\")\npointer means: @intrinsic(\"add pointer depth\", @intrinsic(\"type\", \"int\", 8))\nsection if condition:\n    replacement: @intrinsic(\"if\", condition)\nfunction [callback A]:\n    execute:\n        @intrinsic(\"return\", 1)\nfunction [callback B]:\n    execute:\n        @intrinsic(\"return\", 2)\nfunction [choose] {value}:\n    execute:\n        if @intrinsic(\"equal\", value, 4):\n            " + selected) + "\n        @intrinsic(\"return\", @intrinsic(\"construct\", pointer))\nto retained caller:\n    ") + (the symbolic comparison of "choose 4")) + "to touch: @intrinsic(\"discard\", 1)\n")
+    set runtimeCases to [false, false, true]
+    set evictCases to [false, true, true]
+    loop caseIndex from 0 to 3:
+        set runtime to (the item at caseIndex in runtimeCases)
+        set evict to (the item at caseIndex in evictCases)
+        set main to (root + "/" + (formatted "function_observation_{runtime}_{evict}.dl"))
+        set prefix to the string form of ""
+        if runtime: set prefix to the symbolic comparison of "choose @intrinsic(\"command line argument count\")"
+        set expected to ((the string form of "0\n") if runtime, else (the string form of ""))
+        set source to ((definition + prefix) + "retained caller\ntouch\n")
+        write test file main containing source
+        set initial to the cached build of main in project expecting success true
+        check cached build initial printed (expected + "1\n")
+        set path to the cached declaration starting with "function [choose]" for initial
+        set changed to (source with "\"discard\", 1)" replaced by "\"discard\", 2)")
+        write test file main containing changed
+        set reused to the cached build of main in project expecting success true
+        check cached build reused printed (expected + "1\n")
+        set references to the payload named "inference_summaries" for build reused
+        set variants to the JSON member named path in references
+        check tool result (variants' length > 0) reporting "Retained IR lost its constexpr coverage"
+        set member to the item at 0 in (variants' members)
+        set reference to member's value
+        check tool result ((the JSON boolean named "observed_values" in reference) or (not (the JSON boolean named "pure_values_complete" in reference))) reporting "Lost constexpr invalidation metadata"
+        if evict: remove first summary of path in references for reused
+        free references
+        set added to (changed + (the symbolic comparison of "choose 5"))
+        write test file main containing added
+        check cached build (the cached build of main in project expecting success true) printed (expected + "1\n0\n")
+        write test file main containing (added with selected replaced by (selected with "callback A" replaced by "callback B"))
+        set edited to the checked build of main in project expecting success true
+        check cached build edited printed (expected + "0\n0\n")
+
+to get [the symbolic comparison of] {a value:expression}:
+    return formatted "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", @intrinsic(\"cast\", @intrinsic(\"equal\", {expression}, @intrinsic(\"cast\", @intrinsic(\"function\", \"callback A\"), pointer)), integer)))\n"
+
+to [check symbolic value queries] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set first to (the string form of "            @intrinsic(\"return\", @intrinsic(\"cast\", @intrinsic(\"function\", \"callback A\"), pointer))")
+    set second to (the string form of "        @intrinsic(\"return\", @intrinsic(\"cast\", @intrinsic(\"function\", \"callback B\"), pointer))")
+    set source to ((((((((("integer means: @intrinsic(\"type\", \"int\")\npointer means: @intrinsic(\"add pointer depth\", @intrinsic(\"type\", \"int\", 8))\nsection if condition:\n    replacement: @intrinsic(\"if\", condition)\nfunction [callback A]:\n    execute: @intrinsic(\"return\", 1)\nfunction [callback B]:\n    execute: @intrinsic(\"return\", 2)\nfunction [choose] {value}:\n    execute:\n        if @intrinsic(\"equal\", value, 4):\n" + first) + "\n") + second) + "\nto report four:\n    ") + (the symbolic comparison of "choose 4")) + "to report five:\n    ") + (the symbolic comparison of "choose 5")) + (the symbolic comparison of "choose @intrinsic(\"command line argument count\")")) + "report four\nreport five\n")
+    for each level in [0, 1]:
+        set project's flags to "-O0"
+        if level = 1: set project's flags to "-O0 -O2"
+        set main to (root + "/" + (formatted "symbolic_value_queries_{level}.dl"))
+        write test file main containing source
+        check cached build (the cached build of main in project expecting success true) printed "0\n1\n0\n"
+        set changed to (source with second replaced by (second with "callback B" replaced by "callback A"))
+        set textCases to [changed, (changed with first replaced by (first with "callback A" replaced by "callback B"))]
+        set expectedCases to ["1\n1\n1\n", "1\n0\n1\n"]
+        loop caseIndex from 0 to 2:
+            set text to (the item at caseIndex in textCases)
+            set expected to the string form of (the item at caseIndex in expectedCases)
+            write test file main containing text
+            set edited to the cached build of main in project expecting success true
+            check cached build edited printed expected
+            check equivalent test builds edited and (the clean build of main in project expecting success true)
+            check tool result (the build flag "root_execution_reused" for edited) reporting (edited's statistics)
+            check tool result ((the build counter "preinferred_instantiations" for edited) = 2) reporting "an unchanged symbolic result invalidated its consumer"
+            check tool result ((the build counter "value_dependency_queries_reused" for edited) > 0) reporting (edited's statistics)
+
+to [check cyclic symbolic values] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/cyclic_symbolic_values.dl"
+    set source to the test file contents at (fixtures + "/cyclic_symbolic_values.dl")
+    set nameCases to ["first", "second"]
+    set otherCases to ["second", "first"]
+    loop caseIndex from 0 to 2:
+        set name to the string form of (the item at caseIndex in nameCases)
+        set other to the string form of (the item at caseIndex in otherCases)
+        add ("function [" + (the string form of name) + "] {integer:value}:\n    execute:\n        if @intrinsic(\"equal\", value, 0):\n            @intrinsic(\"return\", @intrinsic(\"construct\", pointer))\n        @intrinsic(\"return\", @intrinsic(\"cast\", @intrinsic(\"function\", \"" + (the string form of other) + " $\"), pointer))\n") to source
+    set nameCases to ["first", "second"]
+    set otherCases to ["second", "first"]
+    loop caseIndex from 0 to 2:
+        set name to the string form of (the item at caseIndex in nameCases)
+        set other to the string form of (the item at caseIndex in otherCases)
+        add (formatted "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", @intrinsic(\"cast\", @intrinsic(\"equal\", {name} 1, @intrinsic(\"cast\", @intrinsic(\"function\", \"{other} $\"), pointer)), integer)))\n") to source
+    add "@intrinsic(\"discard\", 10)\n" to source
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "1\n1\n"
+    for each value in [11, 12]:
+        write test file main containing (source with "\"discard\", 10)" replaced by (formatted "\"discard\", {value})"))
+        set edited to the cached build of main in project expecting success true
+        check cached build edited printed "1\n1\n"
+        check equivalent test builds edited and (the clean build of main in project expecting success true)
+        check tool result ((the build counter "pure_value_summary_hits" for edited) >= 2) reporting (edited's statistics)
+        check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting "restoring cyclic symbolic values reran unchanged function inference"
+
+to [check symbolic argument keys] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/symbolic_argument_keys.dl"
+    set source to the test file contents at (fixtures + "/symbolic_argument_keys.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "1\n"
+    set changed to (source with "\"discard\", 10)" replaced by "\"discard\", 11)")
+    write test file main containing changed
+    set edited to the cached build of main in project expecting success true
+    check cached build edited printed "1\n"
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+    check tool result ((the build counter "pure_value_summary_hits" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting "a fixed symbolic argument lost its inference key"
+    set changed to (changed with "        @intrinsic(\"return\", action)" replaced by "        @intrinsic(\"discard\", 5)\n        @intrinsic(\"return\", action)")
+    write test file main containing changed
+    set identity to the cached build of main in project expecting success true
+    check cached build identity printed "1\n"
+    check equivalent test builds identity and (the clean build of main in project expecting success true)
+    check tool result (the build flag "root_execution_reused" for identity) reporting (identity's statistics)
+    check tool result ((the build counter "function_body_inference_passes" for identity) = 1) reporting (identity's statistics)
+    write test file main containing (changed with "\"return\", 1)" replaced by "\"return\", 2)")
+    set callback to the cached build of main in project expecting success true
+    check cached build callback printed "1\n"
+    check equivalent test builds callback and (the clean build of main in project expecting success true)
+    check tool result (the build flag "root_execution_reused" for callback) reporting (callback's statistics)
+    check tool result ((the build counter "function_body_inference_passes" for callback) = 1) reporting (callback's statistics)
+    set changed to (changed with "\"return\", 1)" replaced by "\"return\", \"changed ABI\")")
+    write test file main containing changed
+    set signature to the cached build of main in project expecting success true
+    check cached build signature printed "1\n"
+    check equivalent test builds signature and (the clean build of main in project expecting success true)
+    write test file main containing (changed with "function [callback]:\n    execute: @intrinsic(\"return\", \"changed ABI\")\n" replaced by "")
+    set missing to the checked build of main in project expecting success false
+    write test file main containing changed
+    set verified to the checked build of main in project expecting success true
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check summary unit reuse in project with fixtures
+check portable observation order in project with fixtures
+check evicted pure observations in project with fixtures
+check evicted function observation in project with fixtures
+check symbolic value queries in project with fixtures
+check cyclic symbolic values in project with fixtures
+check symbolic argument keys in project with fixtures
+remove test tree root

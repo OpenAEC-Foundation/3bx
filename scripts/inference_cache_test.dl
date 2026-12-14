@@ -1,0 +1,99 @@
+import ./incremental_edit_test.dl
+import ./cache_payloads.dl
+
+to get [the cached declaration starting with] {a value:header} [for] {an incremental test build:build}:
+    set projection to the payload named "all_function_projection" for build build
+    set declarations to the JSON member named "inactive" in projection
+    set path to the string form of ""
+    loop index from 0 to (declarations' length):
+        set member to the item at index in (declarations' members)
+        set text to the JSON text named "header" in (member's value)
+        if text starts with header: set path to member's name
+    free projection
+    check tool result (path is not empty) reporting (formatted "Missing cached declaration {header}")
+    return path
+
+to get [the cache records of kind] {a value:kind} [for build] {an incremental test build:build}:
+    set path to the manifest path for build build
+    set style to the native path style
+    set parent to the parent path of path using style's value
+    check tool result (parent succeeded) reporting (parent's error message)
+    return formatted "{parent's value}/{kind}-"
+
+to get [the record at] {string:prefix} [referenced by] {a pointer to a JSON value:reference}:
+    set key to the JSON text named "payload" in reference
+    return formatted "{prefix}{key}.entry"
+
+to get [the cached variants for] {string:owner} [in] {an incremental test build:build}:
+    set references to the payload named "inference_summaries" for build build
+    set variants to a copy of JSON node (the JSON member named owner in references)
+    free references
+    return variants
+
+to get [the inference body files for] {an incremental test build:build}:
+    set references to the payload named "inference_summaries" for build build
+    set prefix to the cache records of kind "inference-body" for build build
+    set paths to an empty list of string
+    loop index from 0 to (references' length):
+        set owner to the item at index in (references' members)
+        set variants to owner's value
+        loop variant from 0 to (variants' length):
+            set member to the item at variant in (variants' members)
+            set body to the JSON member named "body" in (member's value)
+            if body is not JSON null:
+                append (the record at prefix referenced by body) to paths
+    free references
+    check tool result ((the length of paths) > 0) reporting "Missing cached inference bodies"
+    return paths
+
+to [check cached bodies for] {string:owner} [in] {an incremental test build:build} [present] {boolean:present} [requiring classes] {boolean:classes}:
+    set variants to the cached variants for owner in build
+    check tool result (variants' length > 0) reporting owner
+    loop index from 0 to (variants' length):
+        set member to the item at index in (variants' members)
+        set body to the JSON member named "body" in (member's value)
+        check tool result ((body is not JSON null) = present) reporting (the compact JSON form of member's value)
+        if classes:
+            set layouts to the JSON member named "classes" in (member's value)
+            check tool result (layouts' length > 0) reporting "Native inference facts lost their class layouts"
+    free variants
+
+to get [the encoded summary of variant] {integer:index} [among] {a pointer to a JSON value:variants} [in] {an incremental test build:build}:
+    set member to the item at index in (variants' members)
+    set prefix to the cache records of kind "inference-summary" for build build
+    return the cache document at (the record at prefix referenced by (member's value))
+
+to get [the only summary for] {a value:header} [in] {an incremental test build:build}:
+    set owner to the cached declaration starting with header for build
+    set variants to the cached variants for owner in build
+    check tool result (variants' length = 1) reporting (formatted "Expected one summary for {header}")
+    set document to the encoded summary of variant 0 among variants in build
+    set result to a copy of JSON node (the JSON member named "summary" in document)
+    free document
+    free variants
+    return result
+
+to [check symbol count for] {string:owner} [in] {an incremental test build:build} [is] {integer:expected}:
+    set manifest to the manifest for build build
+    set functions to the JSON member named "function_sections" in manifest
+    set count to 0
+    loop index from 0 to (functions' length):
+        set member to the item at index in (functions' members)
+        if member's value's text = owner:
+            increment count
+            check tool result (not (member's name ends with ".1")) reporting (formatted "Order-dependent LLVM symbol {member's name}")
+    check tool result (count = expected) reporting (the compact JSON form of functions)
+    free manifest
+
+to get [all cached summaries for] {an incremental test build:build}:
+    set owners to the payload named "inference_summaries" for build build
+    set result to a new JSON value of kind the JSON array kind
+    loop index from 0 to (owners' length):
+        set member to the item at index in (owners' members)
+        set variants to member's value
+        loop i from 0 to (variants' length):
+            set document to the encoded summary of variant i among variants in build
+            add (a copy of JSON node (the JSON member named "summary" in document)) to the JSON array result
+            free document
+    free owners
+    return result

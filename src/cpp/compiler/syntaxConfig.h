@@ -24,6 +24,7 @@ struct SyntaxConfig {
 	std::string nonMessageIdentity;
 
 	std::string importKeyword = "import";
+	std::string runKeyword = "run";
 	std::string commentPrefix = "#";
 	std::string sectionOpener = ":";
 

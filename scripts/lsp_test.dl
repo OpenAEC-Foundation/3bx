@@ -1,0 +1,140 @@
+import ./tool_test.dl
+import lib/lsp.dl
+
+to get [the test URI for] {string:path}:
+    set converted to the file URI for path interpreted as a native path
+    check tool result (converted succeeded) reporting (converted's error message)
+    return converted's value
+
+to get [the test LSP client for] {string:server} [in] {string:root}:
+    set command to the test command for server in root with "--stdio"
+    set capabilities to a new JSON-RPC object
+    set started to the result of starting an LSP client using command rooted at (the test URI for root) with capabilities waiting up to 10000 milliseconds
+    free capabilities
+    check tool result (started succeeded) reporting (started's error message)
+    return started's client
+
+to [open test LSP document] {string:path} [containing] {string:text} [using] {a pointer to an LSP client:client}:
+    set opened to the result of opening an LSP document at native path path written in "dynlex" with text as its text using client
+    check tool result (opened succeeded) reporting (opened's error message)
+
+class:
+    patterns: [a|] test LSP exchange
+    members:
+        value as a pointer to a JSON value
+        refreshes as an integer
+
+to get [the test LSP exchange for] {C string:method} [with] {a pointer to a JSON value:parameters} [using] {a pointer to an LSP client:client}:
+    set sent to the result of sending an LSP request method with parameters using client
+    free parameters
+    check tool result (sent succeeded) reporting (sent's error message)
+    set response to the LSP response for sent's request identifier using client waiting up to 10000 milliseconds
+    set refreshes to 0
+    loop while response's status = the JSON-RPC server request pending status:
+        set request to the next LSP server request from client
+        check tool result (request succeeded) reporting (request's error message)
+        set kind to the JSON text named "method" in request's message
+        check tool result (kind = "workspace/semanticTokens/refresh") reporting (formatted "Unexpected language-server request {kind}")
+        increment refreshes
+        set answer to a new JSON-RPC null
+        set replied to the result of replying to request's message from the LSP server with answer using client
+        check tool result (replied succeeded) reporting (replied's error message)
+        free answer
+        free request
+        free response
+        set response to the LSP response for sent's request identifier using client waiting up to 10000 milliseconds
+    check tool result (response succeeded) reporting (response's error message + response's remote error message)
+    set result to a copy of JSON node response's result
+    free response
+    return @intrinsic("construct", a test LSP exchange, result, refreshes)
+
+to get [the test LSP result of] {C string:method} [with] {a pointer to a JSON value:parameters} [using] {a pointer to an LSP client:client}:
+    set exchange to the test LSP exchange for method with parameters using client
+    return exchange's value
+
+to get [the test LSP result of] {C string:method} [at line] {integer:line} [column] {integer:column} [in] {string:path} [using] {a pointer to an LSP client:client}:
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for path)) to params
+    add JSON-RPC member "position" containing (an LSP position at line line and character column) to params
+    return the test LSP result of method with params using client
+
+to [finish LSP test using] {a pointer to an LSP client:client}:
+    set closed to the result of shutting down client waiting up to 10000 milliseconds
+    check tool result (closed succeeded) reporting (closed's error message)
+    free client
+
+to [send full test edit to] {string:path} [at version] {integer:version} [with] {a value:contents} [using] {a pointer to an LSP client:client}:
+    set item to a new JSON-RPC object
+    add JSON-RPC member "text" containing (a new JSON-RPC text for contents) to item
+    set changes to a new JSON value of kind the JSON array kind
+    add item to the JSON array changes
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP versioned text document identifier for (the test URI for path) at version) to params
+    add JSON-RPC member "contentChanges" containing changes to params
+    set sent to the result of sending an LSP notification "textDocument/didChange" with params using client
+    free params
+    check tool result (sent succeeded) reporting (sent's error message)
+
+to get [the published test diagnostics for] {string:path} [using] {a pointer to an LSP client:client}:
+    set session to client's session
+    loop while (the length of session's notifications) > 0:
+        set pumped to the result of pumping one LSP message using client
+        check tool result (pumped succeeded) reporting (pumped's error message)
+    set found to the LSP diagnostics for uri (the test URI for path) in client
+    check tool result (found was found) reporting (formatted "No diagnostics were published for {path}")
+    return found's diagnostics
+
+to get [the current editor report for] {string:path} [using] {a pointer to an LSP client:client}:
+    set response to the test LSP result of "dynlex/readDocument" with (an LSP text document identifier for (the test URI for path)) using client
+    free response
+    return the published test diagnostics for path using client
+
+to get [the test symbols for] {string:path} [using] {a pointer to an LSP client:client}:
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for path)) to params
+    return the test LSP result of "textDocument/documentSymbol" with params using client
+
+to [check editor reads] {string:path} [as] {string:expected} [using] {a pointer to an LSP client:client}:
+    set document to an LSP text document identifier for (the test URI for path)
+    set result to the test LSP result of "dynlex/readDocument" with document using client
+    check tool result ((the text of result) = expected) reporting (formatted "Unexpected contents for {path}")
+    free result
+
+to [close test editor document] {string:path} [using] {a pointer to an LSP client:client}:
+    set closed to the result of closing LSP document uri (the test URI for path) using client
+    check tool result (closed succeeded) reporting (closed's error message)
+
+to [check editor label] {a value:expected} [in completions] {a pointer to a JSON value:completion}:
+    set items to the JSON member named "items" in completion
+    loop index from 0 to (the number of JSON items in items):
+        set item to the JSON value at index index in items
+        if (the JSON text named "label" in item) = expected: return nothing
+    check tool result false reporting (formatted "Missing completion {expected}: {the compact JSON form of completion}")
+
+to [check editor config edit] {a value:source} [at version] {integer:version} [of] {string:path} [reports] {C string:expected} [using] {a pointer to an LSP client:client}:
+    send full test edit to path at version version with source using client
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for path)) to params
+    set response to the test LSP result of "textDocument/semanticTokens/full" with params using client
+    free response
+    set report to the published test diagnostics for path using client
+    check tool result ((the number of JSON items in report) = 1) reporting (the compact JSON form of report)
+    set message to the JSON text named "message" in (the JSON value at index 0 in report)
+    check tool result (message = expected) reporting message
+
+to [send ranged test edit to] {string:path} [at version] {integer:version} [on line] {integer:row} [from] {integer:first} [to] {integer:end} [with] {a value:replacement} [using] {a pointer to an LSP client:client}:
+    set change to a ranged LSP content change from line row and character first to line row and character end containing (the string form of replacement)
+    set params to the LSP document change parameters for (the test URI for path) at version containing change
+    set sent to the result of sending an LSP notification "textDocument/didChange" with params using client
+    free params
+    check tool result (sent succeeded) reporting (sent's error message)
+
+to [send test cursor] {C string:identifier} [at version] {integer:version} [on line] {integer:row} [column] {integer:column} [in] {string:path} [using] {a pointer to an LSP client:client}:
+    set params to a new JSON-RPC object
+    add JSON-RPC member "clientId" containing (a new JSON-RPC text for identifier) to params
+    add JSON-RPC member "uri" containing (a new JSON-RPC text for (the test URI for path)) to params
+    add JSON-RPC member "version" containing (a new JSON-RPC integer for version) to params
+    add JSON-RPC member "position" containing (an LSP position at line row and character column) to params
+    set sent to the result of sending an LSP notification "dynlex/activeCursorChanged" with params using client
+    free params
+    check tool result (sent succeeded) reporting (sent's error message)

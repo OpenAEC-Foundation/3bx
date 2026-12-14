@@ -1,0 +1,178 @@
+import ./incremental_artifact_test.dl
+import ./elf_magic.dl
+
+to get [the default cache parent in] {string:root}:
+    if the build target is Windows:
+        set directory to the user cache directory
+        check tool result (directory succeeded) reporting (directory's error message)
+        return directory's value
+    if the build target is macOS:
+        set result to the test result from (the test command for "getconf" in root with "DARWIN_USER_CACHE_DIR")
+        require successful command result
+        return result's standard output trimmed
+    return root + "/user-cache"
+
+to [check equivalent cache paths] {string:actual} [and] {string:expected}:
+    set first to the file system entry at actual
+    set second to the file system entry at expected
+    check tool result ((first lookup succeeded) and (first was found)) reporting actual
+    check tool result ((second lookup succeeded) and (second was found)) reporting expected
+    check tool result (first's identity identifies the same file as second's identity) reporting (formatted "Expected {expected}, found {actual}")
+
+to get [the default compilation in] {string:root} [with] {string:compiler} [using cache parent] {string:parent}:
+    set program to "program.exe" if the build target is Windows, else "program"
+    set command to the test command for compiler in root with "main.dl", "-o" and program
+    if the build target is Linux: set environment variable "XDG_CACHE_HOME" of command to parent
+    return command
+
+to get [the cache invocation of] {process command:command} [expecting success] {boolean:success}:
+    set compiled to the test result from command within 30 seconds
+    check tool result ((compiled's exit code = 0) = success) reporting (compiled's standard error)
+    return the incremental build with errors (compiled's standard error) and product (the string form of "")
+
+to get [the reported cache of] {process command:command} [expecting reuse] {boolean:reused}:
+    add "--incremental-stats" as an argument to command
+    set built to the cache invocation of command expecting success true
+    set stats to the statistics for test build built
+    check tool result ((the JSON boolean named "frontend_reused" in stats) = reused) reporting (built's statistics)
+    if reused:
+        for each key in ["objects_built", "link_ms"]:
+            check tool result ((the counter key in test statistics stats) = 0) reporting (built's statistics)
+    free stats
+    return built
+
+to [check cache isolation in] {string:root} [using] {string:compiler} [with manifest] {string:path}:
+    set parent to the default cache parent in root
+    set command to the default compilation in root with compiler using cache parent parent
+    add "--no-incremental" as an argument to command
+    set clean to the cache invocation of command expecting success true
+    check tool result (clean's statistics is empty) reporting (clean's statistics)
+    check tool result ((the test file contents at path) = "corrupt") reporting "A clean build changed the cache"
+    set failed to the cache invocation of (the default compilation in root with compiler using cache parent parent) expecting success false
+    check tool result ((the lowercase form of failed's diagnostics) contains "cache") reporting (failed's diagnostics)
+    for each reused in [false, true]:
+        set command to the default compilation in root with compiler using cache parent parent
+        add "--emit-llvm" as an argument to command
+        set ir to the reported cache of command expecting reuse reused
+        check tool result ((the manifest path for build ir) != path) reporting path
+        check tool result ((the test file contents at path) = "corrupt") reporting "LLVM output changed the native cache"
+
+to [check default cache in] {string:root} [using] {string:compiler} [and driver] {string:self}:
+    set parent to the default cache parent in root
+    set expected to parent + "/dynlex/compiler/native-v1"
+    set source to the string form of "integer means: @intrinsic(\"type\", \"int\")\n@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"first\"))\n"
+    write test file (root + "/main.dl") containing source
+    set plain to the cache invocation of (the default compilation in root with compiler using cache parent parent) expecting success true
+    check tool result ((plain's diagnostics is empty) and (plain's statistics is empty)) reporting (plain's diagnostics)
+    set warm to the reported cache of (the default compilation in root with compiler using cache parent parent) expecting reuse true
+    set stats to the statistics for test build warm
+    check equivalent cache paths (the JSON text named "cache_directory" in stats) and expected
+    set path to the JSON text named "cache_entry" in stats
+    free stats
+    set style to the native path style
+    set directory to the parent path of path using style's value
+    check tool result (directory succeeded) reporting (directory's error message)
+    check equivalent cache paths (directory's value) and expected
+    set localCache to the file system entry at (root + "/.cache")
+    check tool result ((localCache lookup succeeded) and (localCache was absent)) reporting "The compiler created a project-local cache"
+    # Restore the manifest before propagating a failed isolation check.
+    set original to the test file contents at path
+    write test file path containing "corrupt"
+    run (the test command for self in root with "--corrupt", root, compiler and path) and set isolated to it
+    write test file path containing original
+    require successful command isolated
+    set override to root + "/chosen cache β"
+    for each mode in ["cold", "warm", "llvm"]:
+        set command to the default compilation in root with compiler using cache parent parent
+        add "--cache-dir" as an argument to command
+        add override as an argument to command
+        if (the string form of mode) = "llvm": add "--emit-llvm" as an argument to command
+        set result to the reported cache of command expecting reuse ((the string form of mode) = "warm")
+        set stats to the statistics for test build result
+        check equivalent cache paths (the JSON text named "cache_directory" in stats) and (override + "/native-v1")
+        free stats
+    for each option in ["--cache-dir", "--incremental-stats"]:
+        set command to the default compilation in root with compiler using cache parent parent
+        add "--no-incremental" as an argument to command
+        add option as an argument to command
+        if (the string form of option) = "--cache-dir": add override as an argument to command
+        set rejected to the cache invocation of command expecting success false
+    set other to root + "/other-project"
+    make test directory other
+    write test file (other + "/main.dl") containing (source with "\"first\"" replaced by "\"second\"")
+    for each reused in [false, true]:
+        set independent to the reported cache of (the default compilation in other with compiler using cache parent parent) expecting reuse reused
+    set program to other + ("/program.exe" if the build target is Windows, else "/program")
+    set executed to the test result from (the test command for program in other) within 5 seconds
+    require successful command executed
+    check executed printed "second\n"
+    if the build target is Linux:
+        set home to root + "/home"
+        make test directory home
+        for each value in ["", "relative-cache"]:
+            set command to the default compilation in root with compiler using cache parent (the string form of value)
+            set environment variable "HOME" of command to home
+            add "--incremental-stats" as an argument to command
+            set result to the cache invocation of command expecting success true
+            set stats to the statistics for test build result
+            check equivalent cache paths (the JSON text named "cache_directory" in stats) and (home + "/.cache/dynlex/compiler/native-v1")
+            free stats
+
+to [check padded compiler] {string:copy} [against] {string:compiler} [in] {string:root}:
+    set entry to root + "/main.dl"
+    write test file entry containing "@intrinsic(\"discard\", 0)\n"
+    set output to root + "/identity"
+    set original to the string form of ""
+    set timestamp to the string form of ""
+    loop index from 0 to 3:
+        if index = 2:
+            set extra to a new string buffer containing 1 byte
+            store (0 as a byte) into the data of extra at 0
+            append extra to the file at copy and set padded to it
+            check tool result (padded succeeded) reporting (padded's error message)
+        set executable to compiler if index = 0, else copy
+        set command to the test command for executable in root with entry, "-o", output, "--cache-dir" and (root + "/identity-cache")
+        set result to the reported cache of command expecting reuse (index > 0)
+        if index = 0:
+            set original to the manifest path for build result
+            set timestamp to the product timestamp at output
+        else:
+            check tool result ((the manifest path for build result) = original) reporting "ELF padding changed compiler identity"
+            check tool result ((the product timestamp at output) = timestamp) reporting output
+
+to [check compiler identity in] {string:root} [using] {string:compiler} [and driver] {string:self}:
+    if not (whether file at compiler begins with ELF magic): return nothing
+    if not the build target is Windows:
+        set template to compiler + "-identity-XXXXXX"
+        set descriptor to @intrinsic("call", "libc", "mkstemp", an integer, the data of template)
+        check tool result (descriptor >= 0) reporting template
+        check tool result (@intrinsic("call", "libc", "close", an integer, descriptor) = 0) reporting template
+        set copy to the test result from (the test command for "cp" in root with compiler and template)
+        require successful command copy
+        check tool result (@intrinsic("call", "libc", "chmod", an integer, the data of template, 448) = 0) reporting template
+        set page to @intrinsic("call", "libc", "getpagesize", an integer)
+        set aligned to the test result from (the test command for "truncate" in root with "-s", (formatted "%{page}") and template)
+        require successful command aligned
+        run (the test command for self in root with "--identity", root, compiler and template) and set result to it
+        remove test tree template
+        require successful command result
+
+set args to the command line arguments
+if args' length = 4:
+    set mode to the argument at 0 in args
+    set root to the argument at 1 in args
+    set compiler to the argument at 2 in args
+    set path to the argument at 3 in args
+    if mode = "--corrupt": check cache isolation in root using compiler with manifest path
+    else:
+        check tool result (mode = "--identity") reporting mode
+        check padded compiler path against compiler in root
+    exit the program with status 0
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set location to the running executable path
+check tool result (location succeeded) reporting (location's error message)
+set root to the test directory
+check default cache in root using compiler and driver (location's value)
+check compiler identity in root using compiler and driver (location's value)
+remove test tree root

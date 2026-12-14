@@ -1,0 +1,64 @@
+import ./incremental_edit_test.dl
+
+to [check choice declaration replay] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/choice_main.dl"
+    set output to (root + "/choice_program")
+    set project's product to output
+    write test file main containing "to [alpha|beta]: @intrinsic(\"discard\", 1)\nalpha\n"
+    set initial to the cached build of main in project expecting success true
+    write test file main containing "to [alpha|beta]: @intrinsic(\"discard\", 1)\nbeta\n"
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "definition_parse_hits" for edited) > 0) reporting "choice declaration was reparsed after a call edit"
+
+to [check deferred body match replay] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/deferred_body_match_replay.dl"
+    set source to the test file contents at (fixtures + "/deferred_body_match_replay.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 1)" replaced by "\"discard\", 2)")
+    set edited to the checked build of main in project expecting success true
+    check tool result (((the build counter "deferred_match_keys_replayed" for edited) + (the build counter "body_resolution_units_deferred" for edited)) >= 1) reporting "generated receiver functions invalidated the earlier matcher stage"
+
+to [check flex body match replay] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/flex_body_match_replay.dl"
+    set source to the test file contents at (fixtures + "/flex_body_match_replay.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "1\n"
+    write test file main containing (source with "the bonus means: 1" replaced by "the bonus means: 2")
+    set edited to the checked build of main in project expecting success true
+    check tool result (((the build counter "deferred_match_keys_replayed" for edited) + (the build counter "body_resolution_units_deferred" for edited)) >= 1) reporting "a flex body edit invalidated unchanged function matcher keys"
+    check cached build edited printed "2\n"
+
+    # A runtime caller may also embed a known result from the same instantiation.
+    set folded to (source with "@intrinsic(\"store\", input," replaced by "function report {integer:item}:\n    execute:\n        @intrinsic(\"return\", @intrinsic(\"add\", item, compute 0))\n@intrinsic(\"store\", input,")
+    set folded to (folded with "@intrinsic(\"subtract\", compute input, input)" replaced by "@intrinsic(\"subtract\", report input, input)")
+    set folded to (folded with "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\"," replaced by "@intrinsic(\"discard\", compute input)\n@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\",")
+    write test file main containing folded
+    check cached build (the cached build of main in project expecting success true) printed "1\n"
+    write test file main containing (folded with "the bonus means: 1" replaced by "the bonus means: 2")
+    set changedFold to the checked build of main in project expecting success true
+    check cached build changedFold printed "2\n"
+    write test file main containing ((the test file contents at main) + "@intrinsic(\"discard\", compute 0)\n")
+    set reusedValue to the checked build of main in project expecting success true
+    check tool result ((the build counter "pure_value_summary_hits" for reusedValue) >= 1) reporting "an unchanged dependent pure function lost its observed constant result"
+
+    # Body-driven parameter classification still changes the syntax seen by callers.
+    set source to the test file contents at (fixtures + "/flex_body_match_replay_2.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"add\", thing, 1" replaced by "\"add\", 1, 1")
+    set changedSignature to the checked build of main in project expecting success false
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check choice declaration replay in project with fixtures
+check deferred body match replay in project with fixtures
+check flex body match replay in project with fixtures
+remove test tree root

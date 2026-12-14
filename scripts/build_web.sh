@@ -10,17 +10,22 @@ RUSTUP_BIN_DIR="${CARGO_HOME:-${HOME:?}/.cargo}/bin"
 export PATH="$RUSTUP_BIN_DIR:$PATH"
 . "$SCRIPT_DIR/llvm_toolchain.sh"
 
-for dep in emcmake emcc cmake ninja git cargo python3 patch; do
+for dep in emcmake emcc cmake ninja git cargo curl patch; do
     if ! command -v "$dep" >/dev/null 2>&1; then
         echo "Missing required dependency: $dep"
-        echo "Install Emscripten, CMake, Ninja, Git, Rust, Python, and patch first."
+        echo "Install Emscripten, CMake, Ninja, Git, Rust, curl, and patch first."
         exit 1
     fi
 done
 
-python3 "$SCRIPT_DIR/prepare_shader_translator.py"
-dynlex_ensure_llvm_toolchain web
+compiler="$(PATH="$PROJECT_DIR/build:$PATH" command -v "${DYNLEX_PROJECT_COMPILER:-dynlex}")" || {
+    echo "Build or install the native DynLex compiler to prepare the shader translator." >&2
+    exit 1
+}
 mkdir -p "$BUILD_DIR"
+"$compiler" "$SCRIPT_DIR/prepare_shader_translator.dl" -o "$BUILD_DIR/prepare-shader-translator"
+"$BUILD_DIR/prepare-shader-translator" --project "$PROJECT_DIR"
+dynlex_ensure_llvm_toolchain web
 
 CMAKE_ARGS=(
     -S "$PROJECT_DIR"

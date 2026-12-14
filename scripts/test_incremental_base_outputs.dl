@@ -1,0 +1,99 @@
+import ./incremental_build_test.dl
+
+to [check folded initializers using] {an incremental test project:project} [from] {string:source}:
+    set second to source with "\"return\", 42" replaced by "\"return\", 43"
+    set third to source with "\"return\", 42" replaced by "\"return\", 44"
+    set literal to third with "sample entry from initial:" replaced by "sample entry from 45:"
+    set renamed to literal with "sample entry" replaced by "another answer"
+    set versions to [source, second, third, literal, renamed, renamed, source]
+    set answers to ["42", "43", "44", "45", "45", "45", "42"]
+    loop index from 0 to (the length of versions):
+        write test file (project's entry) containing (the item at index in versions)
+        set clean to the test build of project cached false expecting success true
+        check tool result (clean's diagnostics is empty) reporting (clean's diagnostics)
+        check tool result (clean's output = (formatted "{the item at index in answers}\n")) reporting (clean's output)
+        set edited to the test build of project cached true expecting success true
+        check equivalent test builds edited and clean
+        if index = 5:
+            set stats to the statistics for test build edited
+            check tool result (the JSON boolean named "frontend_reused" in stats) reporting "An identical build lost frontend reuse"
+            check tool result ((the JSON number named "objects_built" in stats) = 0) reporting "An identical build emitted objects"
+            check tool result ((the JSON number named "link_ms" in stats) = 0) reporting "An identical build linked its output"
+            free stats
+
+to [check dependency partition using] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    set cold to the test build of project cached true expecting success true
+    write test file (project's entry) containing (source with "\"part1\"" replaced by "\"changed\"")
+    set edited to the checked test build of project expecting success true
+    check tool result (edited's output = "part0\nchanged\n") reporting (edited's output)
+    set before to the statistics for test build cold
+    set after to the statistics for test build edited
+    check tool result ((the JSON number named "native_functions_lowered" in after) = 1) reporting (edited's statistics)
+    set stage to "native_partition" if project's flags = "-O0", else "optimization_input"
+    set declarations to formatted "{stage}_declarations_cloned"
+    set definitions to formatted "{stage}_definitions_cloned"
+    check tool result ((the JSON number named declarations in after) <= 4) reporting (edited's statistics)
+    check tool result ((the JSON number named definitions in after) <= 4) reporting (edited's statistics)
+    check tool result ((the JSON number named declarations in before) > (the JSON number named declarations in after)) reporting (edited's statistics)
+    free before
+    free after
+
+to [check scope rules using] {an incremental test project:project} [from] {string:source}:
+    set original to "        @intrinsic(\"return\", @intrinsic(\"divide\", @intrinsic(\"multiply\", seconds, 6.28), 0.85))"
+    set replacementBody to "        @intrinsic(\"store\", {phase}, @intrinsic(\"multiply\", seconds, 6.28))\n        @intrinsic(\"return\", @intrinsic(\"divide\", phase, 0.85))"
+    for each body in [original, replacementBody, original]:
+        write test file (project's entry) containing (source with original replaced by body)
+        set edited to the checked test build of project expecting success true
+        check tool result (edited's diagnostics is empty) reporting (edited's diagnostics)
+        check tool result (edited's output = "14.776471\n") reporting (edited's output)
+        set warm to the test build of project cached true expecting success true
+        check equivalent test builds warm and edited
+
+to [check conversion edits using] {an incremental test project:project} [from] {string:initial} [with] {string:extra} [implicit] {boolean:implicit}:
+    set source to initial
+    set alternative to extra
+    if implicit:
+        set source to (initial with "convert {" replaced by "implicitly convert {") with "@intrinsic(\"cast\", number, box)" replaced by "number"
+        set alternative to extra with "convert {" replaced by "implicitly convert {"
+    write test file (project's entry) containing source
+    set original to the test build of project cached true expecting success true
+    check tool result (original's output = "11\n") reporting (original's output)
+    set expanded to source + "@intrinsic(\"discard\", 0)\n"
+    write test file (project's entry) containing expanded
+    set edited to the checked test build of project expecting success true
+    set stats to the statistics for test build edited
+    check tool result ((the JSON number named "functions_ir_reused" in stats) >= 3) reporting (edited's statistics)
+    free stats
+    write test file (project's entry) containing (expanded with "\"add\", value, 11" replaced by "\"add\", value, 12")
+    set changed to the checked test build of project expecting success true
+    check tool result (changed's output = "12\n") reporting (changed's output)
+    set changedStats to the statistics for test build changed
+    check tool result (the JSON boolean named "root_execution_reused" in changedStats) reporting (changed's statistics)
+    check tool result ((the JSON number named "preinferred_instantiations" in changedStats) >= 1) reporting (changed's statistics)
+    free changedStats
+    set ambiguous to source + (alternative with "@intrinsic(\"construct\", spare, other)" replaced by "@intrinsic(\"construct\", box, other)")
+    for each starting in [(source + alternative), source]:
+        write test file (project's entry) containing starting
+        set valid to the test build of project cached true expecting success true
+        check tool result (valid's output = "11\n") reporting (valid's output)
+        write test file (project's entry) containing ambiguous
+        set conflict to the checked test build of project expecting success false
+        check tool result (conflict's diagnostics contains "equally specific") reporting (conflict's diagnostics)
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set directory to the test directory
+for each optimization in ["-O0", "-O2"]:
+    set project to the incremental test project in directory for compiler named (formatted "initializers{optimization}") at optimization
+    check folded initializers using project from (the test file contents at (fixtures + "data_initializer.dl"))
+    set partition to the incremental test project in directory for compiler named "partition" at optimization
+    check dependency partition using partition from (the test file contents at (fixtures + "partition_closure.dl"))
+set scoped to the incremental test project in directory for compiler named "scope_rule_local_edit" at "-O0"
+check scope rules using scoped from (the test file contents at (fixtures + "scope_rule.dl"))
+for each name in ["explicit", "implicit"]:
+    set conversion to the incremental test project in directory for compiler named name at "-O0"
+    check conversion edits using conversion from (the test file contents at (fixtures + "conversion.dl")) with (the test file contents at (fixtures + "spare_conversion.dl")) implicit ((the string form of name) = "implicit")
+remove test tree directory

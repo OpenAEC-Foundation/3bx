@@ -1,0 +1,5 @@
+to get leaf {item}:
+    @intrinsic("return", @intrinsic("add", item, 1))
+to get outer {item}:
+    @intrinsic("return", leaf item)
+@intrinsic("discard", outer @intrinsic("command line argument count"))

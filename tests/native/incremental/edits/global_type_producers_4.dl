@@ -1,0 +1,7 @@
+function setup:
+    globals: shared
+    execute:
+        @intrinsic("store", shared, @intrinsic("command line argument count"))
+        @intrinsic("discard", shared)
+setup
+@intrinsic("store", shared, @intrinsic("command line argument count"))

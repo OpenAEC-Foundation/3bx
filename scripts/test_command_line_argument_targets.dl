@@ -1,0 +1,28 @@
+import ./tool_test.dl
+
+to [check command line intrinsic] {C string:name} [using] {string:compiler} [in] {string:directory} [for shader] {boolean:shader}:
+    set source to directory + "/main.dl"
+    set output to directory + "/main.out"
+    set body to formatted "function ignore value:\n    replacement:\n        @intrinsic(\"discard\", value)\n\nfunction the unavailable command line value:\n    replacement:\n        @intrinsic(\"{name}\")\n\nignore the unavailable command line value\n"
+    write test file source containing body
+    set command to the test command for compiler in "." with source, "-o" and output
+    if shader:
+        add "--emit-spirv" as an argument to command
+        add "--shader-stage=fragment" as an argument to command
+    else:
+        add "--emit-wasm" as an argument to command
+    set result to the test result from command
+    set diagnostics to result's standard output + result's standard error
+    check tool result (result's exit code != (0 as a 64 bit integer)) reporting (formatted "Target accepted intrinsic {name}")
+    check tool result (diagnostics contains "Command-line arguments are unavailable for this target") reporting diagnostics
+
+set args to the command line arguments
+if args' length != 1:
+    write "Expected a compiler path.\n" to standard error
+    exit the program with status 2
+set compiler to the absolute test executable for (the argument at 0 in args)
+set directory to the test directory
+loop index from 0 to 2:
+    check command line intrinsic "command line argument count" using compiler in directory for shader (index = 1)
+    check command line intrinsic "command line argument values" using compiler in directory for shader (index = 1)
+remove test tree directory

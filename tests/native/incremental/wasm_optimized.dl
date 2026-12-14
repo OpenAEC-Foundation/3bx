@@ -1,0 +1,11 @@
+# An exposed callback has the same object partition identity in every test directory.
+integer32 means: @intrinsic("type", "int", 32)
+function inc {integer32:item}:
+    execute:
+        @intrinsic("store", result, @intrinsic("call", "host", "number", integer32, item))
+        @intrinsic("return", @intrinsic("add", result, item))
+exposed function unchanged {integer32:first} and {integer32:second}:
+    execute:
+        @intrinsic("return", @intrinsic("add", inc first, @intrinsic("add", inc second, inc first)))
+@intrinsic("call", "host", "save_callback", @intrinsic("type", "nothing"), @intrinsic("function", "unchanged $ and $"))
+@intrinsic("return", 41)

@@ -1,12 +1,32 @@
-import lib/process.dl
+import ../../support/process_peer_io.dl
 
-to get the live process test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+to echo fixture lines:
+    set line to the string form of ""
+    set one to a new string buffer containing 1 byte
+    set code to @intrinsic("call", "libc", "getchar", an integer)
+    loop while code >= 0:
+        store (code as a byte) into the data of one at 0
+        set line to line + one
+        if code = 10:
+            write fixture bytes ("out:" + line) to descriptor 1
+            write fixture bytes ("err:" + line) to descriptor 2
+            set line to the string form of ""
+        set code to @intrinsic("call", "libc", "getchar", an integer)
+    if line is not empty:
+        write fixture bytes ("out:" + line) to descriptor 1
+        write fixture bytes ("err:" + line) to descriptor 2
 
-set command to a process command for the live process test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add "import sys\nfor line in sys.stdin.buffer:\n sys.stdout.buffer.write(b'out:' + line); sys.stdout.buffer.flush()\n sys.stderr.buffer.write(b'err:' + line); sys.stderr.buffer.flush()" as an argument to command
+set arguments to the command line arguments
+if arguments' length > 0:
+    set mode to the argument at 0 in arguments
+    if mode = "sleep":
+        sleep for 30000 milliseconds
+    else:
+        require condition (mode = "echo") reporting "Unknown child mode"
+        echo fixture lines
+    exit the program with status 0
+
+set command to the fixture child command for "echo"
 launch command and set child to it
 
 print line child was launched
@@ -33,9 +53,7 @@ wait for child and set status to it
 print lines (status succeeded), (status reports completion) and (status's exit code)
 print line status does not report termination
 
-set delay to a process command for the live process test interpreter
-add "-c" as an argument to delay
-add "import time; time.sleep(30)" as an argument to delay
+set delay to the fixture child command for "sleep"
 launch delay and set sleeper to it
 terminate sleeper and set termination to it
 wait for sleeper and set terminated to it

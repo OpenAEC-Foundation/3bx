@@ -1,0 +1,7 @@
+to get leaf {item}:
+    @intrinsic("return", @intrinsic("add", item, 1))
+to get outer {item}:
+    @intrinsic("return", leaf item)
+to get side {item}:
+    @intrinsic("return", @intrinsic("multiply", item, 3))
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", @intrinsic("add", outer @intrinsic("command line argument count"), side @intrinsic("command line argument count")))

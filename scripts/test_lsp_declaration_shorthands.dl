@@ -1,0 +1,60 @@
+import ./lsp_token_test.dl
+
+to get [the rendered test source at] {string:path} [containing] {string:source} [using] {a pointer to an LSP client:client}:
+    open test LSP document path containing source using client
+    set rendered to the test LSP result of "dynlex/renderSemanticTokens" with (an LSP text document identifier for (the test URI for path)) using client
+    set text to the text of rendered
+    free rendered
+    return text
+
+to [test editor declaration shorthands] {string:server} [in] {string:project}:
+    set source to the string form of "answer means: @intrinsic(\n    \"add\",\n    1,\n    2\n)\nto calculate: @intrinsic(\n    \"add\",\n    3,\n    4\n)\n"
+    set path to project + "/tests/lsp/multiline-inline.dl"
+    set client to the test LSP client for server in project
+    open test LSP document path containing source using client
+    set tokens to the editor test tokens for path containing source using client
+    set previousRow and previousEnd to 0
+    set expected to the string form of ""
+    for each token in tokens:
+        check tool result (token's width > 0) reporting token's word
+        check tool result ((token's row > previousRow) or ((token's row = previousRow) and (token's column >= previousEnd))) reporting token's word
+        set previousRow to token's row
+        set previousEnd to token's column + token's width
+        if token's column = 4:
+            set expected to expected + (formatted "{token's row} {token's word}\n")
+    check tool result (expected = "1 \"add\"\n2 1\n3 2\n6 \"add\"\n7 3\n8 4\n") reporting expected
+    free tokens
+    close test editor document path using client
+    set path to project + "/tests/lsp/formatted-source-mapping.dl"
+    set source to the string form of "formatted part means: @intrinsic(\"add\", part, 0)\n@intrinsic(\"store\", score, 42)\n@intrinsic(\"discard\", formatted \"{score}\")\n"
+    set text to the rendered test source at path containing source using client
+    check tool result (text contains "<function>formatted</function> <string>\"{</string><variable>score</variable><string>}\"</string>") reporting text
+    close test editor document path using client
+    set path to project + "/tests/integration/syntax_sugar/main.dl"
+    set text to the rendered test source at path containing (the test file contents at path) using client
+    check tool result (text contains "<variable>score</variable><function> + </function><number>1</number>") reporting text
+    close test editor document path using client
+    set path to project + "/tests/integration/declaration_shorthands/main.dl"
+    set text to the rendered test source at path containing (the test file contents at path) using client
+    check tool result (text contains "<comment># replacement shorthand comment</comment>") reporting text
+    check tool result (text contains "<comment># action shorthand comment</comment>") reporting text
+    check tool result (text contains "<comment># value shorthand comment</comment>") reporting text
+    close test editor document path using client
+    set path to project + "/tests/integration/declaration_shorthand_source_mapping/main.dl"
+    set source to the test file contents at path
+    set text to the rendered test source at path containing source using client
+    check tool result (text contains "<keyword>to</keyword> <patternDefinition>announce </patternDefinition><variable>value</variable>") reporting text
+    check tool result (text contains "<section>:</section> <function>print line </function><variable>value</variable>") reporting text
+    check tool result (text contains "<comment># mapped shorthand comment</comment>") reporting text
+    set completion to the test LSP result of "textDocument/completion" at line 3 column 29 in path using client
+    check editor label "value" in completions completion
+    free completion
+    set lines to source split at "\n"
+    set original to the item at 3 in lines
+    set replacement to the string form of "    to announce value: r"
+    send ranged test edit to path at version 2 on line 3 from 0 to (original's length) with replacement using client
+    set completion to the test LSP result of "textDocument/completion" at line 3 column (replacement's length) in path using client
+    check editor label "return " in completions completion
+    free completion
+    free lines
+    finish LSP test using client

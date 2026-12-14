@@ -1,12 +1,13 @@
-import lib/process.dl
+import ../../support/process_peer_io.dl
 
-to get [the|] partial write test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "peer") reporting "Unknown child mode"
+    sleep for 100 milliseconds
+    print the size of the fixture input
+    exit the program with status 0
 
-set command to a process command for the partial write test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add "import sys,time;time.sleep(0.1);data=sys.stdin.buffer.read();sys.stdout.write(str(len(data)));sys.stdout.flush()" as an argument to command
+set command to the fixture child command for "peer"
 launch command and set child to it
 
 wait up to 10 milliseconds for process activity from child and set idle to it

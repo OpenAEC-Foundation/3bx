@@ -1,0 +1,52 @@
+import lib/std.dl
+import lib/platform.dl
+import lib/text.dl
+import ./tool_support.dl
+import lib/filesystem.dl
+
+local class:
+    patterns: [a|] GError
+    members:
+        domain as a 32 bit unsigned integer
+        code as an integer
+        message as a C string
+
+to [report rendering error] {a pointer to a GError:error} [for] {string:path}:
+    set failure to the value at error
+    check tool result false reporting (formatted "{path}: {failure's message}")
+
+set arguments to the command line arguments
+if arguments' length > 1:
+    write "Usage: generate_logo_assets.dl [project-directory]\n" to standard error
+    exit the program with status 2
+set project to the string form of "."
+if arguments' length = 1:
+    set project to the argument at 0 in arguments
+set source to project + "/resources/branding/dynlex-icon.svg"
+set icons to project + "/vscode-extension/icons"
+create a directory tree at icons and set creation to it
+check tool result (creation succeeded) reporting (creation's error message)
+copy the filesystem entry at source to (icons + "/dynlex.svg") and set copied to it
+check tool result (copied succeeded) reporting (copied's error message)
+print line "Generated vscode-extension/icons/dynlex.svg"
+
+set error to 0 as a pointer to a GError
+set image to 0 as a pointer
+if the build target is Linux:
+    set image to @intrinsic("call", ":libgdk_pixbuf-2.0.so.0", "gdk_pixbuf_new_from_file_at_scale", a pointer, the data of source, 256, 256, 1, the address of error)
+else:
+    set image to @intrinsic("call", "gdk_pixbuf-2.0", "gdk_pixbuf_new_from_file_at_scale", a pointer, the data of source, 256, 256, 1, the address of error)
+if image = (0 as a pointer):
+    report rendering error error for source
+set target to icons + "/dynlex.png"
+set empty to 0 as a pointer
+set saved to 0
+if the build target is Linux:
+    set saved to @intrinsic("call", ":libgdk_pixbuf-2.0.so.0", "gdk_pixbuf_savev", an integer, image, the data of target, "png", empty, empty, the address of error)
+    @intrinsic("call", ":libgobject-2.0.so.0", "g_object_unref", nothing, image)
+else:
+    set saved to @intrinsic("call", "gdk_pixbuf-2.0", "gdk_pixbuf_savev", an integer, image, the data of target, "png", empty, empty, the address of error)
+    @intrinsic("call", "gobject-2.0", "g_object_unref", nothing, image)
+if saved = 0:
+    report rendering error error for target
+print line "Generated vscode-extension/icons/dynlex.png (256 x 256)"

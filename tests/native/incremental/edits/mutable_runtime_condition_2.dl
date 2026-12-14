@@ -1,0 +1,4 @@
+to get the kind of {value}:
+    @intrinsic("return", @intrinsic("type of", value))
+@intrinsic("discard", the kind of @intrinsic("command line argument count"))
+@intrinsic("discard", 0)

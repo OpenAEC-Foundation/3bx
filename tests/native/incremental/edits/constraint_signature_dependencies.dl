@@ -1,0 +1,5 @@
+kind means: @intrinsic("type", "int", 32)
+function type from {kind:value}:
+    execute: @intrinsic("return", @intrinsic("type", "float", 64))
+to consume {type from 1:value}: @intrinsic("discard", value)
+consume 1.0

@@ -1,0 +1,74 @@
+import ./incremental_build_test.dl
+import lib/map.dl
+
+to get [the global debug revisions from] {string:directory}:
+    set source to the test file contents at (directory + "/debug_globals.dl")
+    set changed to source with "\"discard\", 0" replaced by "\"discard\", 1"
+    set revisions to a list containing source
+    append changed to revisions
+    append (changed with "@intrinsic(\"store\", shared" replaced by "# moved global\n@intrinsic(\"store\", shared") to revisions
+    append ((changed with "class:\n" replaced by "# moved class\nclass:\n") with "# spare location\n" replaced by "") to revisions
+    append ((changed with "patterns:\n        record" replaced by "patterns:\n        renamed record") with "\"construct\", record," replaced by "\"construct\", renamed record,") to revisions
+    return revisions
+
+to get [the debug dump for] {string:binary} [using] {string:verifier} [in] {string:root}:
+    require successful command (the test result from (the test command for verifier in root with "--verify" and binary))
+    set result to the test result from (the test command for verifier in root with "--debug-info", "--debug-line" and binary)
+    require successful command result
+    set dump to result's standard output
+    set boundary to the index of "\n" in dump
+    check tool result (boundary >= 0) reporting dump
+    set header to the substring of dump from 0 spanning boundary bytes
+    check tool result (header contains "file format") reporting header
+    return the substring of dump from (boundary + 1) spanning (dump's length - (boundary + 1)) bytes
+
+to [compare debug dumps for revisions] {a pointer to a list:versions} [using] {string:compiler} [and] {string:verifier} [in] {string:root} [at] {a value:level} [skipping first comparison] {boolean:skip}:
+    set source to root + "/incremental_debug.dl"
+    loop index from 0 to (the length of versions):
+        write test file source containing (the item at index in versions)
+        set original to the string form of ""
+        loop pass from 0 to (1 if (skip and (index = 0)), else 2):
+            set name to "incremental" if pass = 0, else "fresh"
+            set output to formatted "{root}/{name}.out"
+            set cache to formatted "{root}/cache-{level}"
+            if pass = 1:
+                set cache to formatted "{root}/fresh-{level}-{index}"
+                set entry to the file system entry at cache
+                check tool result ((entry lookup succeeded) and (entry was absent)) reporting cache
+            require successful command (the test result from (the test command for compiler in root with source, "-g", level, "--cache-dir", cache, "-o" and output))
+            set dump to the debug dump for output using verifier in root
+            if pass = 0: set original to dump
+            else: check tool result (dump = original) reporting (formatted "Cached DWARF differs from the fresh build at {level}, revision {index}")
+
+to get [the debug metadata identifier after] {C string:prefix} [in] {string:record}:
+    set start to the index of prefix in record
+    check tool result (start >= 0) reporting record
+    add (the length of prefix) to start
+    set end to start
+    loop while (end < record's length) and ((the character at end in record) is between 48 and 57): increment end
+    check tool result (end > start) reporting record
+    return the substring of record from start spanning (end - start) bytes
+
+to [check imported debug declarations in] {string:ir}:
+    set lines to ir split at "\n"
+    set records to an empty map from string to string
+    for each line in lines:
+        if (line starts with "!") and (line's length > 1) and ((the character at 1 in line) is between 48 and 57):
+            put line for (the debug metadata identifier after "!" in line) in records
+    set count to 0
+    for each line in lines:
+        if line contains "#dbg_declare(":
+            set variable to the debug metadata identifier after ", !" in line
+            set location to the debug metadata identifier after "), !" in line
+            set expected to the debug metadata identifier after "file: !" in (the value for variable in records)
+            set scope to the debug metadata identifier after "scope: !" in (the value for location in records)
+            set actual to the debug metadata identifier after "file: !" in (the value for scope in records)
+            check tool result (actual = expected) reporting line
+            increment count
+    check tool result (count > 0) reporting "The fixture emitted no local declaration"
+    free records
+    free lines
+
+to [write imported debug sources from] {string:fixtures} [to] {string:entry} [under] {string:root}:
+    write test file (root + "/debug_origin_helper.dl") containing (the test file contents at (fixtures + "/debug_origin_helper.dl"))
+    write test file entry containing (the test file contents at (fixtures + "/debug_origin.dl"))

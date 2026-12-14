@@ -1,0 +1,3 @@
+the shutdown code for item and user means: @intrinsic("add", item, user)
+the lights shutdown code means: the shutdown code for lights and 4
+the shutdown code for lights and user means: the shutdown code for placeholder and user

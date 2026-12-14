@@ -1,0 +1,46 @@
+import ./tool_test.dl
+
+to get [the raw test output from] {process:child} [reading errors] {boolean:errors}:
+    set pieces to an empty list of string
+    loop while true:
+        if errors: read the standard error of child and set chunk to it
+        else: read the standard output of child and set chunk to it
+        check tool result (chunk succeeded) reporting (chunk's error message)
+        append (chunk's contents) to pieces
+        if chunk reached the end of stream:
+            set text to pieces joined with ""
+            free pieces
+            return text
+
+to get [the raw test result from] {process command:command} [sending] {string:input} [within] {integer:seconds} [seconds]:
+    launch command and set child to it
+    check tool result (child was launched) reporting (the starting error of child)
+    if not (input is empty):
+        write input to the standard input of child and set sent to it
+        check tool result (sent succeeded) reporting (sent's error message)
+    close the standard input of child and set closed to it
+    check tool result (closed succeeded) reporting (closed's error message)
+    wait up to (seconds * 1000) milliseconds for child and set status to it
+    check tool result (status succeeded) reporting (status's error message)
+    if status does not report completion:
+        # Cleanup terminates and reaps a live child.
+        clean up child and set cleaned to it
+        check tool result (cleaned succeeded) reporting (cleaned's error message)
+        check tool result false reporting (formatted "Test command exceeded {seconds} seconds")
+    set output to the raw test output from child reading errors false
+    set errors to the raw test output from child reading errors true
+    clean up child and set cleaned to it
+    check tool result (cleaned succeeded) reporting (cleaned's error message)
+    return @intrinsic("construct", a process result, true, true, output, errors, status's exit code, status reports termination, status's termination signal, the string form of "")
+
+to get [the raw test result from] {process command:command} [within] {integer:seconds} [seconds]:
+    return the raw test result from command sending (the string form of "") within seconds seconds
+
+to get [the completed test output from] {process:child} [reading errors] {boolean:errors}:
+    return (the raw test output from child reading errors errors) with "\r\n" replaced by "\n"
+
+to get [the test result from] {process command:command} [within] {integer:seconds} [seconds]:
+    set result to the raw test result from command within seconds seconds
+    set result's standard output to ((result's standard output) with "\r\n" replaced by "\n")
+    set result's standard error to ((result's standard error) with "\r\n" replaced by "\n")
+    return result

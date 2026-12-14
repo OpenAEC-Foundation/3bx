@@ -1,0 +1,77 @@
+import ./shader_assembly.dl
+
+to get [the vertex input] {C string:name} [at] {a value:location} [typed] {a value:kind}:
+    return formatted "@intrinsic(\"discard\", @intrinsic(\"shader vertex input\", \"{name}\", {location}, {kind}))\n"
+
+to get [the shader vector of] {integer:count} [using] {C string:scalar}:
+    return formatted "@intrinsic(\"vector\", {count}, {scalar})"
+
+to [verify vertex program] {string:program} [with locations] {a pointer to a list:shapes} [at] {C string:level} [in] {shader test:suite}:
+    set source to suite's root + "/main.dl"
+    write test file source containing program
+    set assembly to the validated shader assembly for source targeting "vertex" with level in suite
+    set lines to assembly split at "\n"
+    set seen to 0
+    loop index from 0 to (the length of lines):
+        set line to (the item at index in lines) trimmed
+        if (line starts with "OpDecorate ") and (line contains " Location "):
+            set identifier to shader word 1 of line
+            set variable to the shader definition of identifier in lines lines
+            if variable ends with " Input":
+                set matched to false
+                loop location from 0 to (the length of shapes):
+                    if line ends with (formatted " Location {location}"):
+                        set expected to the item at location in shapes
+                        set actual to the scalar and lane description of shader variable identifier in lines lines
+                        check tool result (actual = expected) reporting (formatted "Location {location}: expected {expected}, got {actual}")
+                        check tool result (((seen bitwise and (1 << location)) = 0) and (expected is not empty)) reporting line
+                        set matched to true
+                        set seen to seen bitwise or (1 << location)
+                check tool result matched reporting line
+    free lines
+    loop location from 0 to (the length of shapes):
+        set expected to the item at location in shapes
+        if expected is not empty:
+            check tool result ((seen bitwise and (1 << location)) != 0) reporting (formatted "Missing vertex input at location {location}")
+
+set suite to the shader test using the command line arguments
+set floats to "@intrinsic(\"type\", \"float\", 32)"
+set integers to "@intrinsic(\"type\", \"int\", 32)"
+set unsigneds to "@intrinsic(\"type\", \"uint\", 32)"
+set f3 to the shader vector of 3 using floats
+set f4 to the shader vector of 4 using floats
+set output to "@intrinsic(\"shader output\", @intrinsic(\"construct\", @intrinsic(\"vector\", 4), 0.0, 0.0, 0.0, 1.0))\n"
+set normal to the vertex input "normal" at 1 typed f3
+set color to the vertex input "color" at 2 typed f4
+set object to the vertex input "object" at 3 typed unsigneds
+set offset to the vertex input "offset" at 4 typed (the shader vector of 2 using integers)
+set source to normal + color + object + offset + "@intrinsic(\"shader output\", @intrinsic(\"shader input\", \"Position\"))\n"
+set mesh to an empty list of string
+for each shape in ["OpTypeFloat 32/4", "OpTypeFloat 32/3", "OpTypeFloat 32/4", "OpTypeInt 32 0/1", "OpTypeInt 32 1/2"]:
+    append (the string form of shape) to mesh
+verify vertex program source with locations mesh at "-O0" in suite
+verify vertex program source with locations mesh at "-O2" in suite
+free mesh
+set positions to an empty list of string
+append (the string form of "OpTypeFloat 32/3") to positions
+verify vertex program ((the vertex input "position" at 0 typed f3) + output) with locations positions at "-O0" in suite
+free positions
+set repeated to an empty list of string
+append (the string form of "") to repeated
+append (the string form of "OpTypeFloat 32/3") to repeated
+verify vertex program (normal + normal + output) with locations repeated at "-O0" in suite
+free repeated
+reject shader source ((the vertex input "" at 1 typed floats) + output) targeting "vertex" with message "non-empty string literal name" in suite
+for each location in ["@intrinsic(\"negate\", 1)", "4294967296", "1.5"]:
+    reject shader source ((the vertex input "normal" at location typed floats) + output) targeting "vertex" with message "non-negative 32-bit compile-time integer" in suite
+for each kind in ["@intrinsic(\"type\", \"float\", 64)", "@intrinsic(\"type\", \"bool\")", "@intrinsic(\"vector\", 8, @intrinsic(\"type\", \"float\", 32))"]:
+    reject shader source ((the vertex input "normal" at 1 typed kind) + output) targeting "vertex" with message "32-bit numeric scalar or a vector of 2, 3, or 4" in suite
+reject shader source (normal + (the vertex input "color" at 1 typed f4) + output) targeting "vertex" with message "location 1 is assigned to both" in suite
+reject shader source (normal + (the vertex input "normal" at 2 typed f3) + output) targeting "vertex" with message "uses different locations or types" in suite
+reject shader source (normal + (the vertex input "normal" at 1 typed f4) + output) targeting "vertex" with message "uses different locations or types" in suite
+reject shader source ((the vertex input "normal" at 0 typed f3) + "@intrinsic(\"discard\", @intrinsic(\"shader input\", \"Position\"))\n" + output) targeting "vertex" with message "location 0 is assigned to both" in suite
+for each target in ["fragment", "compute"]:
+    reject shader source normal targeting target with message "only available in vertex shaders" in suite
+for each target in ["native", "wasm"]:
+    reject shader source normal targeting target with message "only available when emitting SPIR-V" in suite
+remove test tree suite's root

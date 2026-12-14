@@ -1,0 +1,62 @@
+import ./lsp_test.dl
+
+to get [the wide integer output for] {string:program} [with] {string:compiler} [in] {string:project} [under] {string:root} [at] {C string:optimization} [cached] {boolean:cached}:
+    set source to root + "/main.dl"
+    set binary to root + ("/program.exe" if the build target is Windows, else "/program.out")
+    write test file source containing program
+    set command to the test command for compiler in project with source, optimization, "-o" and binary
+    if cached:
+        add "--cache-dir" as an argument to command
+        add (root + "/cache") as an argument to command
+        add "--incremental-stats" as an argument to command
+    else:
+        add "--no-incremental" as an argument to command
+    require successful command (the test result from command)
+    set result to the test result from (the test command for binary in project)
+    require successful command result
+    return result's standard output
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set high to "1267650600228229401496703205376"
+set program to (
+        (the string form of "import lib/std.dl\n") +
+        "to get bumped {fixed a 128 bit integer:value}:\n    return value + 1\n" +
+        "to get identity {a 128 bit integer:value}:\n    return value\n" +
+        (formatted "set high to {high}\nset negative to -{high}\n") +
+        "print line bumped high\nprint line bumped (high + 1)\nprint line bumped negative\n" +
+        "print line identity high\nprint line identity negative\nprint line \"first\"\n"
+    )
+set expected to (
+        (the string form of "1267650600228229401496703205377\n1267650600228229401496703205378\n") +
+        "-1267650600228229401496703205375\n1267650600228229401496703205376\n-1267650600228229401496703205376\nfirst\n"
+    )
+loop index from 0 to 4:
+    set optimization to "-O2" if index = 1, else "-O0"
+    set output to the wide integer output for program with compiler in project under root at optimization cached (index >= 2)
+    check tool result (output = expected) reporting output
+set edited to program with "\"first\"" replaced by "\"second\""
+set output to the wide integer output for edited with compiler in project under root at "-O0" cached true
+check tool result (output = (expected with "first" replaced by "second")) reporting output
+set edited to edited with "set high to 1267650600228229401496703205376" replaced by "set high to 1267650600228229401496703205380"
+set cached to the wide integer output for edited with compiler in project under root at "-O0" cached true
+set cold to the wide integer output for edited with compiler in project under root at "-O0" cached false
+check tool result (cached = cold) reporting (formatted "Cached: {cached}\nFresh: {cold}")
+
+set source to root + "/main.dl"
+write test file source containing program
+set client to the test LSP client for compiler in project
+open test LSP document source containing program using client
+set params to a new JSON-RPC object
+add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for source)) to params
+set tokens to the test LSP result of "textDocument/semanticTokens/full" with params using client
+free tokens
+set hover to the test LSP result of "textDocument/hover" at line 5 column 13 in source using client
+set display to the compact JSON form of hover
+check tool result ((display contains high) and (display contains "128")) reporting display
+free hover
+finish LSP test using client
+remove test tree root

@@ -1,0 +1,38 @@
+# The browser and VS Code test clients install these two revisions of the same library.
+import ./sdk_zip.dl
+import ./file_digest.dl
+import ./tool_test.dl
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set stage to the test directory
+make test directory (stage + "/src")
+make test directory (stage + "/assets")
+write test file (stage + "/dynlex-package.json") containing "{\"schema\":1,\"name\":\"example\",\"files\":[\"src\",\"assets\"],\"exports\":{\"*\":\"src/*\"}}"
+set pixels to a new string buffer containing 2 bytes
+store (0 as a byte) into the data of pixels at 0
+store (255 as a byte) into the data of pixels at 1
+write test file (stage + "/assets/pixels.bin") containing pixels
+set names to an empty list of string
+for each filename in ["assets/pixels.bin", "dynlex-package.json", "src/main.dl", "sdk.json"]:
+    append (the string form of filename) to names
+loop revision from 0 to 2:
+    set answer to 42 if revision = 0, else 84
+    write test file (stage + "/src/main.dl") containing (formatted "answer means: {answer}")
+    set digests to an empty list of string
+    loop index from 0 to 3:
+        set name to the item at index in names
+        compress SDK source (stage + "/" + name) to (formatted "{stage}/{index}.gz") under stage using project
+        set digest to the test file contents at (stage + "/digest")
+        append ("\"" + name + "\":\"" + digest + "\"") to digests
+    set table to "{" + (digests joined with ",") + "}"
+    free digests
+    write test file (stage + "/identity") containing table
+    set hash to the SHA256 digest of file (stage + "/identity")
+    set manifest to "{\"schema\":1,\"package\":\"example\",\"exports\":{\"*\":\"src/*\"},\"dependencies\":{},\"description\":\"\",\"documentation\":\"\",\"title\":\"example\",\"publisher\":\"\",\"importName\":\"example\",\"sourceRevision\":\"revision-" + (the string form of revision) + "\",\"files\":" + table + ",\"contentHash\":\"" + hash + "\"}"
+    write test file (stage + "/sdk.json") containing manifest
+    compress SDK source (stage + "/sdk.json") to (stage + "/3.gz") under stage using project
+    write SDK ZIP with names under stage to (formatted "{project}/packages/tests/fixtures/catalog-{revision}.zip")
+free names
+remove test tree stage

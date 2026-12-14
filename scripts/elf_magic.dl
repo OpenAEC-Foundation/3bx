@@ -1,0 +1,15 @@
+import ./tool_support.dl
+import lib/filesystem.dl
+
+to get [whether file at] {string:path} [begins with ELF magic]:
+    set entry to the file system entry at path
+    check tool result (entry lookup succeeded) reporting (entry's error message)
+    if entry was absent or entry is not a regular file or entry is a symbolic link:
+        return false
+    open the file at path for streaming reads and set input to it
+    check tool result (input succeeded) reporting (input's error message)
+    read up to 4 bytes from input and set header to it
+    check tool result (header succeeded) reporting (header's error message)
+    if header's data's length != 4:
+        return false
+    return ((the character at 0 in header's data) = 127) and (header's data has "ELF" at offset 1)

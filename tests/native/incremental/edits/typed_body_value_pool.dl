@@ -1,0 +1,10 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns: row
+    members: amount as integer
+function [inspect] {integer:item}:
+    execute:
+        @intrinsic("discard", @intrinsic("type of", @intrinsic("construct", row, item)))
+        @intrinsic("discard", @intrinsic("type of", @intrinsic("construct", row, item)))
+        @intrinsic("return", @intrinsic("add", item, 1))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", inspect @intrinsic("command line argument count")))

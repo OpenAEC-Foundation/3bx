@@ -1,0 +1,2 @@
+[identity] {value} means: value
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "int"), 1, "%d\n", identity 7))

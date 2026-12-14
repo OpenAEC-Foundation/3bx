@@ -83,6 +83,7 @@ class IncrementalSourceTransforms final : public SourceTransformHooks {
 			for (const std::string *field :
 				 {&syntax.commentPrefix,
 				  &syntax.importKeyword,
+				  &syntax.runKeyword,
 				  &syntax.formattedStringPrefix,
 				  &syntax.argumentPackSeparator,
 				  &syntax.argumentPackConjunction,

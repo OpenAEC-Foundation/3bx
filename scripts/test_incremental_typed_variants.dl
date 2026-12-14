@@ -1,0 +1,40 @@
+import ./cache_inference_units.dl
+
+to [check typed variant dependency retention] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/typed_variant_dependencies.dl"
+    set source to the test file contents at (fixtures + "/typed_variant_dependency_retention.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    check cached build initial printed "5\n"
+    set owner to the cached declaration starting with "adjusted value" for initial
+    set summary to the only summary for "adjusted value" in initial
+    set parameters to the JSON member named "compile_time_parameters" in summary
+    check tool result (parameters' length > 0) reporting "Expected a compile-time type argument"
+    free summary
+    set units to the inference units for owner in initial
+    check tool result ((units' length = 1) and (units lacks JSON member named "*")) reporting (the compact JSON form of units)
+    for each value in [2, 3, 4]:
+        write test file main containing (source with "\"discard\", 1)" replaced by (formatted "\"discard\", {value})"))
+        set edited to the cached build of main in project expecting success true
+        check tool result ((the build counter "functions_ir_reused" for edited) >= 2) reporting "successive edits lost typed function IR reuse"
+        check tool result ((the build counter "constraint_probes_reused" for edited) >= 1) reporting "an unrelated edit invalidated the typed constraint"
+        check tool result ((the build counter "inference_units_reused" for edited) >= 2) reporting "unchanged concrete dependency units were captured again"
+        set retained to the inference units for owner in edited
+        check tool result (cache value retained equals units) reporting "Successive edits changed the retained type-argument unit"
+        free retained
+        if value = 4: check reverse dependencies of edited
+        check equivalent test builds edited and (the clean build of main in project expecting success true)
+    free units
+    write test file main containing ((the test file contents at main) with "the bonus means: 1" replaced by "the bonus means: 2")
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "6\n"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check typed variant dependency retention in project with fixtures
+remove test tree root

@@ -1,0 +1,82 @@
+import ./lsp_token_test.dl
+
+to get [the colored editor calls on line] {integer:line} [in] {a pointer to a list:tokens} [with] {integer:count} [colors]:
+    set result to an empty list of string
+    for each token in tokens:
+        if (token's row = line) and (token's kind = "function"):
+            set depth to 0
+            loop while (depth < count) and (token's modifiers != (1 << (depth + 2))):
+                increment depth
+            check tool result (depth < count) reporting (formatted "Unexpected function modifier mask {token's modifiers} on {token's word}")
+            append (formatted "{token's word}={depth}") to result
+    set text to result joined with "|"
+    free result
+    return text
+
+to [check editor color sequence] {a value:expected} [on line] {integer:line} [of] {a pointer to a list:tokens} [with] {integer:count} [colors]:
+    set actual to the colored editor calls on line line in tokens with count colors
+    check tool result (actual = expected) reporting (formatted "Line {line}: expected {expected}, got {actual}")
+
+to [check editor number] {C string:expected} [on line] {integer:line} [of] {a pointer to a list:tokens}:
+    for each token in tokens:
+        if ((token's row = line) and (token's kind = "number")) and (token's word = expected):
+            check tool result (token's modifiers = 0) reporting (formatted "Unexpected modifiers on {expected}")
+            return nothing
+    check tool result false reporting (formatted "Missing number {expected} on line {line}")
+
+to [test editor call colors] {string:server} [in] {string:project}:
+    parse (the test file contents at (project + "/shared/call-colors.json")) as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting "Invalid shared call palette"
+    set count to the number of JSON items in (the value of parsed)
+    free parsed
+    set client to the test LSP client for server in project
+    set legend to the test token legend from client
+    set modifiers to the JSON member named "tokenModifiers" in legend
+    check tool result ((the number of JSON items in modifiers) = (2 + count)) reporting (the compact JSON form of modifiers)
+    check tool result ((the JSON text at index 0 in modifiers) = "definition") reporting "First token modifier must be definition"
+    check tool result ((the JSON text at index 1 in modifiers) = "constant") reporting "Second token modifier must be constant"
+    loop depth from 0 to count:
+        check tool result ((the JSON text at index (2 + depth) in modifiers) = (formatted "callDepth{depth}")) reporting (the compact JSON form of modifiers)
+    set path to project + "/tests/lsp/call-colors.dl"
+    set source to (
+            (the string form of "one means: 1\n{value} doubled means: @intrinsic(\"add\", value, value)\n") +
+            "the sum of {left} and {right} means: @intrinsic(\"add\", left, right)\nto show {value}: @intrinsic(\"discard\", value)\n" +
+            "show one doubled doubled\nshow the sum of one and one\nshow one doubled doubled doubled doubled doubled doubled doubled\nshow 42\n"
+        )
+    open test LSP document path containing source using client
+    set tokens to the editor test tokens for path containing source using client
+    check editor color sequence "show=0|one=3|doubled=2|doubled=1" on line 4 of tokens with count colors
+    check editor color sequence "show=0|the sum of=1|one=2|and=1|one=2" on line 5 of tokens with count colors
+    set expected to formatted "show=0|one={8 mod count}"
+    loop depth from 7 down through 1:
+        set expected to expected + (formatted "|doubled={depth mod count}")
+    check editor color sequence expected on line 6 of tokens with count colors
+    check editor number "42" on line 7 of tokens
+    for each token in tokens:
+        if token's kind is one of "variable", "patternDefinition", "number" and "string":
+            check tool result (token's modifiers < 4) reporting (formatted "Call depth on {token's word}")
+    free tokens
+    set source to source with "show 42" replaced by "show 43"
+    send full test edit to path at version 2 with source using client
+    set tokens to the editor test tokens for path containing source using client
+    check editor color sequence "show=0|one=3|doubled=2|doubled=1" on line 4 of tokens with count colors
+    free tokens
+    set farm to (
+            (the string form of "import tests/lsp/color_vocabulary.dl\nwalk to the nearest tree\nif i can reach it:\n    chop it down\n") +
+            "if it's still there:\n    store 2 logs\nstore everything\nwater the nearest thirsty crop\n"
+        )
+    send full test edit to path at version 3 with farm using client
+    set tokens to the editor test tokens for path containing farm using client
+    check editor color sequence "walk to=0|the nearest=1|tree=2" on line 1 of tokens with count colors
+    check editor color sequence "i can reach=0|it=1" on line 2 of tokens with count colors
+    check editor color sequence "chop=0|it=1|down=0" on line 3 of tokens with count colors
+    check editor color sequence "it=1|'s still there=0" on line 4 of tokens with count colors
+    check editor number "2" on line 5 of tokens
+    set calls to the colored editor calls on line 5 in tokens with count colors
+    set words to calls split at "|"
+    check tool result (words contains (the string form of "logs=2")) reporting calls
+    free words
+    check editor color sequence "store=0|everything=1" on line 6 of tokens with count colors
+    check editor color sequence "water=0|the nearest=1|thirsty crop=2" on line 7 of tokens with count colors
+    free tokens
+    finish LSP test using client

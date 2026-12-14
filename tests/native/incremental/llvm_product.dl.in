@@ -1,0 +1,6 @@
+import helper.dl
+integer means: @intrinsic("type", "int")
+to get stable item:
+    @intrinsic("return", @intrinsic("add", item, 10))
+@intrinsic("store", number, @intrinsic("call", "libc", "getchar", integer))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d %d\n", base number, stable number))

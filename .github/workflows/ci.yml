@@ -96,10 +96,10 @@ jobs:
         run: ./scripts/test.sh --run-only
 
       - name: Compile installer smoke programs
-        run: python3 scripts/test_release_fixtures.py
+        run: ./build/dynlex run scripts/test_release_fixtures.dl -- "$PWD" ./build/dynlex
 
       - name: Platform library regressions
-        run: python3 -B scripts/test_platform_libraries.py build/dynlex
+        run: ./build/dynlex run scripts/test_platform_libraries.dl -- "$PWD" ./build/dynlex
 
       - name: Incremental compiler regressions
         if: ${{ !cancelled() && steps.compiler-build.outcome == 'success' }}
@@ -202,7 +202,7 @@ jobs:
         run: ./scripts/test.sh --run-only
 
       - name: Compile installer smoke programs
-        run: python3 scripts/test_release_fixtures.py
+        run: ./build/dynlex run scripts/test_release_fixtures.dl -- "$PWD" ./build/dynlex
 
       - name: Stage macOS runtime dependencies
         run: |
@@ -212,7 +212,7 @@ jobs:
           ./scripts/stage-macos-dependencies.sh "$STAGE_ROOT"
 
       - name: Platform library regressions
-        run: python3 -B scripts/test_platform_libraries.py build/dynlex
+        run: ./build/dynlex run scripts/test_platform_libraries.dl -- "$PWD" ./build/dynlex
 
       - name: Incremental compiler regressions
         if: ${{ !cancelled() && steps.compiler-build.outcome == 'success' }}
@@ -271,9 +271,10 @@ jobs:
 
       - name: Validate editor document reads
         run: |
-          python3 -B scripts/test_lsp_file_identity.py
-          python3 -B scripts/test_lsp_source_reads.py
-          python3 -B scripts/test_lsp_incremental_config.py
+          ./build/dynlex.exe scripts/test_lsp.dl -o "$RUNNER_TEMP/test-lsp.exe"
+          for test in file_identity source_reads incremental_config; do
+            "$RUNNER_TEMP/test-lsp.exe" "$PWD" "$PWD/build/dynlex.exe" "$test"
+          done
         shell: bash
 
       - name: Required tests
@@ -281,11 +282,11 @@ jobs:
         shell: bash
 
       - name: Compile installer smoke programs
-        run: python3 scripts/test_release_fixtures.py
+        run: ./build/dynlex.exe run scripts/test_release_fixtures.dl -- "$PWD" ./build/dynlex.exe
         shell: bash
 
       - name: Platform library regressions
-        run: python3 -B scripts/test_platform_libraries.py build/dynlex.exe
+        run: ./build/dynlex.exe run scripts/test_platform_libraries.dl -- "$PWD" ./build/dynlex.exe
         shell: bash
 
       - name: Incremental compiler regressions
@@ -313,6 +314,11 @@ jobs:
           ./scripts/prepare_ubuntu_ci.sh
           ./scripts/install.sh
 
+      - name: Install native DynLex for browser build tools
+        run: |
+          ./scripts/install_release.sh --format tar --prefix "$RUNNER_TEMP/dynlex-bootstrap"
+          echo "$RUNNER_TEMP/dynlex-bootstrap/bin" >> "$GITHUB_PATH"
+
       - name: Restore pinned LLVM toolchain
         id: llvm
         uses: actions/cache/restore@v6
@@ -333,13 +339,19 @@ jobs:
       - name: Build web compiler and run smoke test
         run: ./scripts/test_web_smoke.sh
 
+      - name: Verify the browser compiler package
+        run: |
+          dynlex scripts/test_web_package.dl -o "$RUNNER_TEMP/test-web-package"
+          "$RUNNER_TEMP/test-web-package" "$PWD"
+
       - name: Package tested browser build artifacts
         if: inputs.export_build_artifacts || vars.DYNLEX_EXPORT_BUILD_ARTIFACTS == 'true'
         run: |
           . scripts/llvm_toolchain.sh
           tar -C "$DYNLEX_LLVM_WEB_INSTALL_DIR/.." -czf "$RUNNER_TEMP/llvm-web.tar.gz" install
           tar -C src/web/ide/public/compiler -czf "$RUNNER_TEMP/dynlex-web-compiler.tar.gz" dynlex_web.js dynlex_web.wasm dynlex_wgsl_translator.wasm jemalloc-LICENSE.txt
-          python3 scripts/package_web_compiler.py --output "$RUNNER_TEMP/dynlex-web-sdk.zip"
+          dynlex scripts/package_web_compiler.dl -o "$RUNNER_TEMP/package-web-compiler"
+          "$RUNNER_TEMP/package-web-compiler" --output "$RUNNER_TEMP/dynlex-web-sdk.zip"
           sha256sum "$RUNNER_TEMP/llvm-web.tar.gz" "$RUNNER_TEMP/dynlex-web-compiler.tar.gz" "$RUNNER_TEMP/dynlex-web-sdk.zip"
 
       - name: Export tested browser build artifacts

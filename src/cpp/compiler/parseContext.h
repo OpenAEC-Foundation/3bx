@@ -338,6 +338,10 @@ struct ParseContext {
 	// File system for reading source files (imports)
 	// Owned by ParseContext so cached SourceFile objects outlive compilation
 	std::unique_ptr<lsp::FileSystem> fileSystem;
+	// Each run target has its own declarations, diagnostics and type inference.
+	std::map<std::string, std::unique_ptr<ParseContext>> runPrograms;
+	ParseContext *runParent = nullptr;
+	std::set<std::string> runInputPaths;
 
 	// LLVM codegen state (initialized in codegen.cpp)
 	llvm::LLVMContext *llvmContext{};

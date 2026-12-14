@@ -1,0 +1,81 @@
+import ./tool_test.dl
+
+to get [the completions from] {string:compiler} [for] {string:source} [at] {a value:position} [in] {string:directory}:
+    set command to the test command for compiler in directory with source, "--emit-completions" and position
+    set result to the test result from command
+    require successful command result
+    return result's standard output
+
+to get [whether] {string:report} [offers completion] {a value:label}:
+    return report contains (formatted "\n  - label=\"{label}\"")
+
+to [check] {string:report} [has no placeholder labels]:
+    set lines to report split at "\n"
+    for each line in lines:
+        if line starts with "  - label=\"<":
+            set end to the index of "\"" in line starting at 11
+            check tool result ((the character at (end - 1) in line) != 62) reporting line
+    free lines
+
+to [check completion edit at] {C string:position} [for] {string:source} [with] {string:compiler} [in] {string:root}:
+    set report to the completions from compiler for source at position in root
+    set lines to report split at "\n"
+    set correct to false
+    for each line in lines:
+        if line starts with "  - label=\"half width\"":
+            set correct to line ends with (formatted " edit=(20:12-{position} -> half width)")
+    free lines
+    check tool result correct reporting report
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set source to root + "/main.dl"
+set prelude to (
+        (the string form of "fixed integer means: @intrinsic(\"fix\", @intrinsic(\"type\", \"int\", 32))\n") +
+        "type means: @intrinsic(\"type\", \"type\")\nnothing means: @intrinsic(\"type\", \"nothing\")\n" +
+        "function set {arguments:variables} to value:\n    replacement:\n        @intrinsic(\"store\", @intrinsic(\"extract element\", variables, 0), value)\n" +
+        "{fixed integer:count} {type:kind} array means: @intrinsic(\"array\", count, kind)\n" +
+        "function add value to target:\n    replacement:\n        @intrinsic(\"discard\", value)\n        @intrinsic(\"discard\", target)\n" +
+        "flex function {nothing:left}[ and|.] {nothing:right}:\n    replacement:\n        @intrinsic(\"discard\", left)\n        @intrinsic(\"discard\", right)\n"
+    )
+set prefix to the string form of "set {same line value} to 1 and add 2 to "
+write test file source containing (prelude + prefix + "same line value\n")
+set lines to prelude split at "\n"
+set row to the length of lines
+free lines
+set column to prefix's length + 1
+set report to the completions from compiler for source at (formatted "{row}:{column}") in root
+check tool result (whether report offers completion "same line value") reporting report
+
+set fixtures to project + "/tests/integration/"
+set main to fixtures + "local_functions/main.dl"
+set declaring to fixtures + "local_functions/first.dl"
+set report to the completions from compiler for main at "1:1" in project
+check tool result (not (whether report offers completion "secret")) reporting report
+set report to the completions from compiler for declaring at "1:1" in project
+check tool result (whether report offers completion "secret") reporting report
+check (the completions from compiler for main at "6:12" in project) has no placeholder labels
+check (the completions from compiler for declaring at "31:12" in project) has no placeholder labels
+
+set multi to fixtures + "multi_word_variables/main.dl"
+set report to the completions from compiler for multi at "20:12" in project
+check tool result (not (whether report offers completion "same line value")) reporting report
+check tool result (not (whether report offers completion "val")) reporting report
+check tool result (not (whether report offers completion "numeric value")) reporting report
+check tool result (whether report offers completion "half width") reporting report
+set report to the completions from compiler for multi at "22:41" in project
+check tool result (whether report offers completion "same line value") reporting report
+check completion edit at "20:18" for multi with compiler in project
+check completion edit at "20:17" for multi with compiler in project
+set shorthand to fixtures + "declaration_shorthand_source_mapping/main.dl"
+set report to the completions from compiler for shorthand at "4:30" in project
+check tool result (whether report offers completion "value") reporting report
+
+write test file (root + "/peer.dl") containing "\n"
+write test file source containing "run peer.dl\n"
+set report to the completions from compiler for source at "1:7" in root
+check tool result (whether report offers completion "peer.dl") reporting report
+remove test tree root

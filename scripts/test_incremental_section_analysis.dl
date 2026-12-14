@@ -1,0 +1,251 @@
+import ./cache_graph.dl
+
+to [check stage] {a value:stage} [in] {an incremental test build:build} [includes] {an array:phases}:
+    set stats to the statistics for test build build
+    set total to 0.0
+    for each name in phases:
+        set elapsed to the counter name in test statistics stats
+        check tool result (elapsed >= 0) reporting (build's statistics)
+        add elapsed to total
+    check tool result (total <= (the counter stage in test statistics stats)) reporting (build's statistics)
+    free stats
+
+to [check section analysis work] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/section_analysis_work.dl"
+    set source to the test file contents at (fixtures + "/section_analysis_work.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 0" replaced by "\"discard\", 1")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "section_header_units_evaluated" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "section_body_lines_dispatched" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "section_finalizations" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "source_outline_nodes_restored" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "source_outline_pattern_references_created" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "source_outline_variables_created" for edited) = 0) reporting (edited's statistics)
+    set phases to ["section_header_ms", "section_body_dispatch_ms", "section_finalize_ms", "section_locality_ms"]
+    check stage "parse_ms" in edited includes phases
+    check tool result ((the build counter "source_outline_restore_ms" for edited) <= (the build counter "total_ms" for edited)) reporting (edited's statistics)
+
+to [check section failure work] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/section_analysis_failure.dl"
+    write test file main containing "function:\n    unknown:\n"
+    set failure to the checked build of main in project expecting success false
+    check tool result ((the build counter "import_ms" for failure) > 0) reporting (failure's statistics)
+    check tool result ((the build counter "parse_ms" for failure) > 0) reporting "failed section analysis hid the time already spent in that stage"
+
+to [check dependency graph work] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/dependency_graph_work.dl"
+    set source to the test file contents at (fixtures + "/dependency_graph_work.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "item, 1" replaced by "item, 2")
+    set edited to the checked build of main in project expecting success true
+    set phases to ["dependency_graph_setup_ms", "dependency_graph_sections_ms", "dependency_graph_reverse_ms", "dependency_graph_units_ms", "dependency_graph_lookups_ms"]
+    set nested to ["dependency_graph_unit_capture_ms", "dependency_graph_unit_normalize_ms", "dependency_graph_unit_globals_ms"]
+    set counts to ["dependency_graph_sections_visited", "dependency_graph_units_normalized", "dependency_graph_global_edges_visited"]
+    check tool result ((the build counter "dependency_graph_sections_visited" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "dependency_graph_units_normalized" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "dependency_graph_global_edges_visited" for edited) >= 0) reporting (edited's statistics)
+    check stage "dependency_graph_ms" in edited includes phases
+    check stage "dependency_graph_sections_ms" in edited includes ["dependency_graph_matched_ms"]
+    check stage "dependency_graph_units_ms" in edited includes nested
+    for each comment in [false, true]:
+        if comment:
+            write test file main containing ("# unchanged meaning\n" + (the test file contents at main))
+        set skipped to the cached build of main in project expecting success true
+        check equivalent test builds skipped and edited
+        set stats to the statistics for test build skipped
+        check idle counters phases in stats
+        check idle counters nested in stats
+        check idle counters counts in stats
+        check idle counters ["dependency_graph_matched_ms"] in stats
+        free stats
+    write test file main containing (source with "@intrinsic(\"add\", item, 1)" replaced by "@intrinsic(\"construct\", item)")
+    set failure to the checked build of main in project expecting success false
+    check tool result ((the build counter "dependency_graph_sections_visited" for failure) > 0) reporting "Failed inference did not publish its dependency products"
+    check stage "dependency_graph_ms" in failure includes phases
+
+to [check query proof accounting] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/query_proofs.dl"
+    set source to the test file contents at (fixtures + "/query_proof_accounting.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "item, 1" replaced by "item, 2")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_query_checks" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_query_units_checked" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_query_check_ms" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_query_proofs_retained" for edited) > 0) reporting "an unrelated positive proof was discarded"
+    check tool result ((the build counter "inference_query_proofs_invalidated" for edited) <= (the build counter "inference_query_units_checked" for edited)) reporting (edited's statistics)
+    set skipped to the cached build of main in project expecting success true
+    check equivalent test builds skipped and edited
+    set stats to the statistics for test build skipped
+    check idle counters ["inference_query_checks", "inference_query_units_checked", "inference_query_proof_hits", "inference_query_proofs_invalidated", "inference_query_proofs_retained", "inference_query_consumer_edges_visited", "inference_query_invalidation_ms", "inference_query_check_ms"] in stats
+    free stats
+
+to [check query proof cascades] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set prelude to (the string form of "integer means: @intrinsic(\"type\", \"int\")\nsection if condition:\n    replacement: @intrinsic(\"if\", condition)\n")
+    set main to root + "/query_proof_cycle.dl"
+    set source to (prelude + "to first {integer:depth}:\n    @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"first\"))\n    if @intrinsic(\"greater than\", depth, 0):\n        second @intrinsic(\"subtract\", depth, 1)\nto second {integer:depth}:\n    @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"second\"))\n    if @intrinsic(\"greater than\", depth, 0):\n        first @intrinsic(\"subtract\", depth, 1)\nto unrelated: @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"before\"))\nfirst @intrinsic(\"add\", @intrinsic(\"command line argument count\"), 1)\nunrelated\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set changed to (source with "\"before\"" replaced by "\"after\"")
+    write test file main containing changed
+    set retained to the checked build of main in project expecting success true
+    check cached build retained printed "first\nsecond\nafter\n"
+    check tool result ((the build counter "inference_query_proofs_retained" for retained) > 0) reporting (retained's statistics)
+    set changed to (changed with "integer, \"first\"" replaced by "integer, \"updated first\"")
+    write test file main containing changed
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "updated first\nsecond\nafter\n"
+    write test file main containing (changed with "to second " replaced by "to missing ")
+    set verified to the checked build of main in project expecting success false
+    write test file main containing changed
+    set verified to the checked build of main in project expecting success true
+
+    set main to root + "/query_proof_value.dl"
+    set source to (prelude + "to get fixed value:\n    @intrinsic(\"return\", 5)\nto get choose {item}:\n    if @intrinsic(\"equal\", fixed value, 5):\n        @intrinsic(\"return\", item)\n    @intrinsic(\"return\", @intrinsic(\"add\", item, 10))\n@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", choose @intrinsic(\"command line argument count\")))\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    for each value in [6, 7, 5]:
+        write test file main containing (source with "\"return\", 5" replaced by (formatted "\"return\", {value}"))
+        set edited to the checked build of main in project expecting success true
+        check cached build edited printed ("0\n" if (value = 5), else "10\n")
+
+to [check declaration projection units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/declaration_projection_units.dl"
+    set source to (the string form of "hidden means: 7\nto keep value: @intrinsic(\"discard\", value)\nto touch: @intrinsic(\"discard\", 0)\ntouch\n")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check tool result ((the build counter "declaration_projection_units_built" for cold) >= 2) reporting (cold's statistics)
+    set before to the payload named "all_function_projection" for build cold
+    check tool result (before lacks JSON member named "function_declarations") reporting "Persisted full declarations have no semantic consumer"
+    set matches to the JSON member named "matches" in before
+    set fingerprints to the JSON member named "declaration_fingerprints" in before
+    check tool result (matches' length < fingerprints' length) reporting "Flex declarations entered the reusable-body membership set"
+    loop index from 0 to (matches' length):
+        set member to the item at index in (matches' members)
+        check tool result (not (fingerprints lacks JSON member named (member's name))) reporting (member's name)
+
+    write test file main containing (source with "\"discard\", 0" replaced by "\"discard\", 1")
+    set body to the checked build of main in project expecting success true
+    check tool result ((the build counter "declaration_projection_units_built" for body) = 0) reporting (body's statistics)
+    check tool result ((the build counter "declaration_projection_units_reused" for body) >= 2) reporting (body's statistics)
+    check tool result ((the build counter "declaration_input_units_checked" for body) = 1) reporting "a body edit audited an unchanged declaration input"
+
+    write test file main containing ((the test file contents at main) with "\"discard\", value" replaced by "\"discard\", 0")
+    set signature to the checked build of main in project expecting success true
+    check tool result ((the build counter "declaration_projection_units_built" for signature) = 1) reporting (signature's statistics)
+    check tool result ((the build counter "declaration_projection_units_reused" for signature) >= 1) reporting (signature's statistics)
+    set after to the payload named "all_function_projection" for build signature
+    check tool result (not (same cache field "declarations" in before and after)) reporting "Signature failed to update declarations"
+    check tool result (after lacks JSON member named "pattern_declarations") reporting "Persisted pattern declarations"
+    set updated to the JSON member named "declaration_fingerprints" in after
+    check tool result (updated's length > 0) reporting "Missing fingerprints"
+    free before
+    free after
+
+to [check failed declaration projection units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/failed_declaration_projection_units.dl"
+    set source to (the string form of "to broken {value}:\n    @intrinsic(\"discard\", @intrinsic(\"multiply\", value, \"text\"))\nbroken 1\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success false
+    write test file main containing (source with "broken 1" replaced by "broken 2")
+    set edited to the checked build of main in project expecting success false
+    check tool result ((the build counter "declaration_projection_units_built" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "declaration_projection_units_reused" for edited) >= 1) reporting (edited's statistics)
+
+to [check declaration syntax profile] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/declaration_syntax_profile")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set config to folder + "/config.dl"
+    write test file main containing "function stable:\n    execute:\n        @intrinsic(\"discard\", 0)\nstable\n"
+    write test file config containing "dynlex options:\n    shorthand definitions:\n        action: \"to\"\n"
+    set initial to the cached build of main in project expecting success true
+    write test file config containing "dynlex options:\n    shorthand definitions:\n        action: \"perform\"\n"
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "declaration_input_units_checked" for edited) >= 1) reporting "changed syntax reused a source-only declaration proof"
+    check tool result ((the build counter "declaration_projection_units_reused" for edited) >= 1) reporting (edited's statistics)
+
+to [check inactive flex inference] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/inactive_flex_inference.dl"
+    set source to the test file contents at (fixtures + "/inactive_flex_inference.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "ready\n"
+    set changed to (source with "unused means: 1" replaced by "unused means: 2")
+    write test file main containing changed
+    set edited to the checked build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for edited) reporting "an unread flex edit reran inference"
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "preinferred_instantiations" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "objects_built" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "link_ms" for edited) = 0) reporting (edited's statistics)
+
+    write test file main containing (changed with "\"ready\"" replaced by "\"changed\"")
+    set active to the checked build of main in project expecting success true
+    check cached build active printed "changed\n"
+    check tool result (not (the build flag "type_inference_reused" for active)) reporting "an active expansion was treated as unread"
+
+to [check inactive flex dependencies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/inactive_flex_types.dl"
+    set source to the test file contents at (fixtures + "/inactive_flex_dependencies.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "1\n"
+    write test file main containing (source with "\"int\", 8" replaced by "\"int\", 64")
+    set typed to the checked build of main in project expecting success true
+    check cached build typed printed "8\n"
+
+    # The field-type read happens while preparing the class, before its generated
+    # property accessor is called by entry-point execution.
+    set main to root + "/inactive_flex_class_fields.dl"
+    set source to the test file contents at (fixtures + "/inactive_flex_dependencies_2.dl")
+    write test file main containing source
+    set first to the cached build of main in project expecting success true
+    check cached build first printed "1\n"
+    set manifest to the manifest for build first
+    set projection to the JSON member named "inactive_projection" in manifest
+    set inactive to the JSON member named "inactive" in projection
+    check tool result (inactive's length = 0) reporting "A generated accessor with no source body entered the source-mask set"
+    free manifest
+    write test file main containing (source with "\"int\", 8" replaced by "\"int\", 64")
+    set field to the checked build of main in project expecting success true
+    check cached build field printed "8\n"
+
+    set main to root + "/inactive_flex_diagnostics.dl"
+    set source to (the string form of "answer means: 7\n@intrinsic(\"discard\", answer)\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "answer means: 7" replaced by "answer means: @intrinsic(\"multiply\", 1, \"wrong\")")
+    set invalid to the checked build of main in project expecting success false
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check section analysis work in project with fixtures
+check section failure work in project with fixtures
+check dependency graph work in project with fixtures
+check query proof accounting in project with fixtures
+check query proof cascades in project with fixtures
+check declaration projection units in project with fixtures
+check failed declaration projection units in project with fixtures
+check declaration syntax profile in project with fixtures
+check inactive flex inference in project with fixtures
+check inactive flex dependencies in project with fixtures
+remove test tree root

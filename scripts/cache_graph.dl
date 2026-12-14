@@ -1,0 +1,143 @@
+import ./inference_cache_test.dl
+
+to get [same cache field] {a value:key} [in] {a pointer to a JSON value:left} [and] {a pointer to a JSON value:right}:
+    return cache value (the JSON member named key in left) equals (the JSON member named key in right)
+
+to get [same cache keys in] {a pointer to a JSON value:left} [and] {a pointer to a JSON value:right}:
+    if left's length != right's length: return false
+    loop index from 0 to (left's length):
+        set member to the item at index in (left's members)
+        if right lacks JSON member named (member's name): return false
+    return true
+
+to get [the cache sequence] {a pointer to a JSON value:sequence} [contains text] {a value:needle}:
+    if sequence's kind = the JSON text kind: return sequence's text contains needle
+    loop index from 0 to (the number of JSON items in sequence):
+        if (the JSON text at index index in sequence) = (the string form of needle): return true
+    return false
+
+to get [the section index of] {string:path} [in graph] {a pointer to a JSON value:graph}:
+    set paths to the JSON member named "paths" in graph
+    loop index from 0 to (paths' length):
+        if (the JSON text at index index in paths) = path: return index
+    check tool result false reporting (formatted "Section {path} is missing from dependency graph")
+    return -1
+
+to get [the dependency variants of] {string:path} [in] {an incremental test build:build}:
+    set graph to the payload named "section_dependency_graph" for build build
+    set paths to the JSON member named "paths" in graph
+    set slot to the section index of path in graph graph
+    set sets to the JSON member named "instantiations" in graph
+    set variants to the JSON value at index slot in sets
+    # Compare stable source paths, since each build can renumber the slots.
+    set result to a new JSON value of kind the JSON object kind
+    loop index from 0 to (variants' length):
+        set member to the item at index in (variants' members)
+        set edges to member's value
+        set resolved to a new JSON value of kind the JSON array kind
+        loop edge from 0 to (edges' length):
+            set target to (the JSON number at index edge in edges) as an integer
+            add (a copy of JSON node (the JSON value at index target in paths)) to the JSON array resolved
+        add a JSON member named (member's name) with value resolved to result
+    free graph
+    return result
+
+to get [graph edges] {a pointer to a JSON value:edges} [contain index] {integer:target}:
+    loop index from 0 to (edges' length):
+        if (the JSON number at index index in edges) = target: return true
+    return false
+
+to [check reverse dependencies of] {an incremental test build:build}:
+    set graph to the payload named "section_dependency_graph" for build build
+    set paths to the JSON member named "paths" in graph
+    set forward to the JSON member named "forward" in graph
+    set reverse to the JSON member named "reverse" in graph
+    set variants to the JSON member named "instantiations" in graph
+    check tool result ((paths' length = forward's length) and (paths' length = variants' length)) reporting "Incomplete graph"
+    # Check both directions so an empty reverse table cannot hide a missing call.
+    loop index from 0 to (reverse's length):
+        set pair to the JSON value at index index in reverse
+        set target to (the JSON number at index 0 in pair) as an integer
+        set callers to the JSON value at index 1 in pair
+        check tool result (callers' length > 0) reporting "Unexpected empty reverse edge list"
+        loop position from 0 to (callers' length):
+            set caller to (the JSON number at index position in callers) as an integer
+            set edges to the JSON value at index caller in forward
+            check tool result (graph edges edges contain index target) reporting "Stale reverse dependency"
+    loop caller from 0 to (forward's length):
+        set edges to the JSON value at index caller in forward
+        loop edge from 0 to (edges' length):
+            set target to (the JSON number at index edge in edges) as an integer
+            set found to false
+            loop index from 0 to (reverse's length):
+                set pair to the JSON value at index index in reverse
+                if (the JSON number at index 0 in pair) = target:
+                    set found to graph edges (the JSON value at index 1 in pair) contain index caller
+            check tool result found reporting "Missing reverse dependency"
+    free graph
+
+to get [the dependency graph for] {an incremental test build:build} [with failed constraints] {boolean:failed}:
+    if not failed: return the payload named "section_dependency_graph" for build build
+    set path to the manifest path for build build
+    set manifest to the cache document at (path with "program-" replaced by "errors-")
+    set state to the JSON member named "constraint_state" in manifest
+    set keys to the JSON member named "payload_keys" in state
+    set key to the JSON text named "graph" in keys
+    free manifest
+    return the structured cache payload at ((the cache records of kind "payload" for build build) + key + ".entry")
+
+# Rebuild with an independent cache. A clean compile checks observable behavior
+# but does not publish the graph needed for the second comparison.
+to get [the graph checked build of] {string:main} [in] {an incremental test project:project} [expecting success] {boolean:success}:
+    set edited to the checked build of main in project expecting success success
+    set warm to the dependency graph for edited with failed constraints (not success)
+    set selected to project
+    set selected's entry to main
+    set directory to project's directory + "/fresh-cache"
+    set fresh to the test build of selected using cache directory expecting success success
+    check equivalent test builds fresh and edited
+    set clean to the dependency graph for fresh with failed constraints (not success)
+    check tool result (cache value warm equals clean) reporting (formatted "Dependency graph differs from fresh cache for {main}")
+    free warm
+    free clean
+    remove test tree directory
+    return edited
+
+to get [the matched input for] {string:owner} [in] {an incremental test build:build}:
+    set graph to the payload named "section_dependency_graph" for build build
+    set index to the section index of owner in graph graph
+    set matches to the JSON member named "matched" in graph
+    set facts to the JSON value at index index in matches
+    set result to a new JSON value of kind the JSON array kind
+    add (a copy of JSON node (the JSON value at index 0 in facts)) to the JSON array result
+    set paths to the JSON member named "paths" in graph
+    set edges to the JSON value at index 1 in facts
+    loop i from 0 to (edges' length):
+        set target to (the JSON number at index i in edges) as an integer
+        add (a copy of JSON node (the JSON value at index target in paths)) to the JSON array result
+    free graph
+    return result
+
+to get [a variant of] {string:owner} [in] {an incremental test build:build} [depends on] {string:target}:
+    set variants to the dependency variants of owner in build
+    set found to false
+    loop index from 0 to (variants' length):
+        set member to the item at index in (variants' members)
+        if the cache sequence (member's value) contains text target: set found to true
+    free variants
+    return found
+
+to get [the changed field count from] {a pointer to a JSON value:before} [to] {a pointer to a JSON value:after}:
+    set changed to 0
+    loop index from 0 to (before's length):
+        set member to the item at index in (before's members)
+        if not (same cache field (member's name) in before and after): increment changed
+    return changed
+
+to [check dependency from] {a value:source} [to] {string:target} [in] {an incremental test build:build}:
+    set graph to the payload named "section_dependency_graph" for build build
+    set slot to the section index of (the string form of source) in graph graph
+    set index to the section index of target in graph graph
+    set edges to the JSON value at index slot in (the JSON member named "forward" in graph)
+    check tool result (graph edges edges contain index index) reporting (formatted "Missing dependency from {source} to {target}")
+    free graph

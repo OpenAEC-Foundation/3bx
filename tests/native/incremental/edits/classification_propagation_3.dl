@@ -1,0 +1,6 @@
+function first second:
+    execute:
+        @intrinsic("discard", first)
+        @intrinsic("discard", second)
+[identity] value means: value
+@intrinsic("discard", identity 7)

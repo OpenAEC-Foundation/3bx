@@ -1,0 +1,21 @@
+[a|] boolean means: @intrinsic("type", "bool")
+
+[a|] floating-point number means: @intrinsic("type", "float", 32)
+
+false means: @intrinsic("cast", 0, a boolean)
+
+true means: @intrinsic("cast", 1, a boolean)
+
+class:
+    patterns:
+        [a|] parcel
+    members:
+        first as a boolean, second as a boolean, value as a floating-point number
+
+a parcel with first {boolean:first}, second {boolean:second} and value {floating-point number:value} means: @intrinsic("construct", a parcel, first, second, value)
+
+function paint {parcel:item}:
+    replacement:
+        @intrinsic("shader output", @intrinsic("construct", @intrinsic("vector", 4), item's value, 0.0, 0.0, 1.0))
+
+paint a parcel with first false, second true and value 1.0

@@ -1,0 +1,50 @@
+import ./cache_graph.dl
+
+to [check bounded effect cascade] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/bounded_cascade.dl"
+    set source to the test file contents at (fixtures + "/bounded_effect_cascade.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set oldMiddle to the only summary for "middle:" in initial
+    set oldOuter to the only summary for "outer:" in initial
+    set leafStatement to (the string form of "@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"leaf\"))")
+    write test file main containing (source with leafStatement replaced by "@intrinsic(\"discard\", 1)")
+    set leafEdit to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for leafEdit) >= 1) reporting (leafEdit's statistics)
+    check tool result ((the build counter "functions_ir_reused" for leafEdit) >= 1) reporting "effect change rebuilt the outer caller IR"
+    set middle to the only summary for "middle:" in leafEdit
+    set outer to the only summary for "outer:" in leafEdit
+    check tool result (cache value oldMiddle equals middle) reporting "Middle summary changed"
+    check tool result (cache value oldOuter equals outer) reporting "Outer summary changed"
+    free oldMiddle
+    free oldOuter
+    free middle
+
+    set middleStatement to (the string form of "@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"middle\"))")
+    write test file main containing ((the test file contents at main) with middleStatement replaced by "@intrinsic(\"discard\", 2)")
+    set middleEdit to the checked build of main in project expecting success true
+    set updated to the only summary for "outer:" in middleEdit
+    check tool result (not (same cache field "purity" in updated and outer)) reporting "Changed middle effects left the outer inference summary stale"
+    for each header in ["middle:", "leaf:"]:
+        set summary to the only summary for header in middleEdit
+        check tool result (same cache field "purity" in updated and summary) reporting "Purity did not propagate"
+        free summary
+    free outer
+    free updated
+    check tool result ((the build counter "inference_instantiations_reused" for middleEdit) >= 1) reporting "unchanged leaf was inferred again"
+
+    set invalid to root + "/invalid_cascade.dl"
+    write test file invalid containing source
+    set initial to the cached build of invalid in project expecting success true
+    write test file invalid containing (source with leafStatement replaced by "@intrinsic(\"add\", 1, \"x\")")
+    check tool result (((the cached build of invalid in project expecting success false)'s diagnostics) = ((the clean build of invalid in project expecting success false)'s diagnostics)) reporting "failed nested preinference changed diagnostics"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check bounded effect cascade in project with fixtures
+remove test tree root

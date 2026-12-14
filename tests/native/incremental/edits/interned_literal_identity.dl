@@ -1,0 +1,6 @@
+integer means: @intrinsic("type", "int")
+to report: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "shared"))
+to touch: @intrinsic("discard", 1)
+report
+@intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "shared"))
+touch

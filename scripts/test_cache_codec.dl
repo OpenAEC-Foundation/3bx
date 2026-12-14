@@ -1,0 +1,49 @@
+import ./bounded_test.dl
+import ./cache_payloads.dl
+
+to get [the encoded bytes in] {a pointer to a JSON value:array}:
+    set data to a new string buffer containing (array's length) bytes
+    loop index from 0 to (array's length):
+        store ((the JSON number at index index in array) as a byte) into the data of data at index
+    return data
+
+to get [the CBOR result for octets] {C string:encoded}:
+    parse encoded as JSON and set array to it
+    check tool result (array succeeded) reporting encoded
+    set bytes to the encoded bytes in (the value of array)
+    free array
+    return the CBOR decoded from bytes
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set root to the argument at 0 in args
+set executable to root + "/build/dynlex_cached_cbor_test"
+if the build target is Windows: add ".exe" to executable
+set result to the test result from (the test command for executable in root) within 10 seconds
+require successful command result
+parse (result's standard output) as JSON and set fixture to it
+check tool result (fixture succeeded) reporting (result's standard output)
+set encoded to the JSON member named "encoded" in (the value of fixture)
+set expected to the JSON member named "value" in (the value of fixture)
+set decoded to the CBOR decoded from (the encoded bytes in encoded)
+check tool result (decoded succeeded) reporting "Failed to decode C++ fixture"
+set node to the value of decoded
+set values to the JSON member named "values" in node
+set zero to the JSON number at index 2 in values
+check tool result ((the binary64 bits of zero) = (9223372036854775808 as a 64 bit unsigned integer)) reporting "Lost negative zero"
+set actual to the compact JSON form of node
+set canonical to the compact JSON form of expected
+check tool result (cache value node equals expected) reporting (formatted "Expected {canonical}, decoded {actual}")
+free decoded
+free fixture
+
+for each input in ["[]", "[99,120]", "[24]", "[159,255]", "[161,0,246]", "[162,97,120,0,97,120,1]", "[246,0]", "[97,255]", "[216,7,246]"]:
+    set invalid to the CBOR result for octets input
+    check tool result (invalid failed) reporting (formatted "Accepted malformed CBOR {input}")
+    free invalid
+for each input in ["[249,62,0]", "[250,63,192,0,0]", "[251,63,248,0,0,0,0,0,0]"]:
+    set number to the CBOR result for octets input
+    check tool result (number succeeded) reporting input
+    check tool result (number's value's number = 1.5) reporting input
+    free number
+print line "Cache codec values and artifact interoperability passed"

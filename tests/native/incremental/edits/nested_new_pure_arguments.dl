@@ -1,0 +1,11 @@
+integer means: @intrinsic("type", "int")
+function [leaf] {value}:
+    execute:
+        @intrinsic("return", @intrinsic("add", value, @intrinsic("cast", @intrinsic("size of", @intrinsic("type", "int", 32)), integer)))
+function [relay] {value}:
+    execute:
+        @intrinsic("return", leaf value)
+to retained caller:
+    @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", relay 4))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", leaf @intrinsic("command line argument count")))
+retained caller

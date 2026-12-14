@@ -1,0 +1,160 @@
+import ./lsp_token_transport.dl
+
+to [show token inspector usage]:
+    print line "Usage: lsp_tokens.dl [FILE | --scenario PATH] [--server PATH] [--cursor LINE:CHAR] [--client-id ID]"
+    print line "       [--change-json EVENT]... [--tokens-after-open] [--tokens-after-each-change] [--raw]"
+    print line "       [--print-messages] [--print-stderr]"
+
+to [reject token inspector option] {string:detail}:
+    write (detail + "\n") to standard error
+    show token inspector usage
+    exit the program with status 2
+
+to [print inspector result] {a pointer to a JSON value:result} [for method] {a value:method} [under] {string:label}:
+    print line (formatted "== {label} ==")
+    if method = "dynlex/renderSemanticTokens":
+        set value to the text of result
+        set end to value's length
+        loop while (end > 0) and ((the character at (end - 1) in value) is an ASCII whitespace character):
+            decrement end
+        print line (the substring of value from 0 spanning end bytes)
+    else if method = "textDocument/semanticTokens/full":
+        print line (the indented JSON form of (the JSON member named "data" in result))
+    else:
+        print line (the indented JSON form of result)
+
+to [inspect tokens for] {string:uri} [as raw data] {boolean:raw} [under] {string:label} [using] {a pointer to a token inspector session:state}:
+    set method to "textDocument/semanticTokens/full" if raw, else "dynlex/renderSemanticTokens"
+    set params to a new JSON-RPC object
+    if raw:
+        add JSON-RPC member "textDocument" containing (an LSP text document identifier for uri) to params
+    else:
+        add JSON-RPC member "uri" containing (a new JSON-RPC text for uri) to params
+    set result to the inspector response to method with params using state
+    print inspector result result for method method under label
+    free result
+    free params
+
+to [run token inspector scenario at] {string:path} [using] {a pointer to a token inspector session:state}:
+    parse (the token tool file at path) as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting (formatted "Invalid JSON in {path} at byte {parsed's error position}")
+    set scenario to the value of parsed
+    if scenario has JSON member named "steps":
+        set steps to the JSON member named "steps" in scenario
+        loop index from 0 to (the number of JSON items in steps):
+            set step to the JSON value at index index in steps
+            set params to 0 as a pointer to a JSON value
+            if step has JSON member named "params":
+                set entry to the JSON member named "params" in step
+                if entry's kind != the JSON null kind: set params to entry
+            if step has JSON member named "notify":
+                notify inspector server of (the JSON text named "notify" in step) with params using state
+            else:
+                check tool result (step has JSON member named "request") reporting (formatted "Scenario step {index + 1} must contain 'notify' or 'request'")
+                set method to the JSON text named "request" in step
+                set result to the inspector response to method with params using state
+                set label to formatted "step {index + 1}"
+                if step has JSON member named "label": set label to the JSON text named "label" in step
+                print inspector result result for method method under label
+                free result
+    free parsed
+
+to get [the token cursor coordinate in] {string:input}:
+    check tool result (input is not empty) reporting "Expected LINE:CHAR"
+    set value to 0 as a 64 bit integer
+    loop index from 0 to input's length:
+        set digit to (the character at index in input) as an integer
+        check tool result (48 <= digit <= 57) reporting (formatted "Invalid cursor coordinate {input}")
+        set value to (10 * value) + (digit - 48)
+        check tool result (value <= 2147483647) reporting (formatted "Cursor coordinate out of range {input}")
+    return value as an integer
+
+to [set inspector cursor for] {string:uri} [at version] {integer:version} [and position] {a pointer to a JSON value:position} [for client] {string:name} [using] {a pointer to a token inspector session:state}:
+    set params to a new JSON-RPC object
+    add JSON-RPC member "clientId" containing (a new JSON-RPC text for name) to params
+    add JSON-RPC member "uri" containing (a new JSON-RPC text for uri) to params
+    add JSON-RPC member "version" containing (a new JSON-RPC integer for version) to params
+    add JSON-RPC member "position" containing (a copy of JSON node position) to params
+    notify inspector server of "dynlex/activeCursorChanged" with params using state
+    free params
+
+set args to the command line arguments
+set file, scenario, server and cursor to the string form of ""
+set clientName to the string form of "lsp-token-script"
+set changes to an empty list of string
+set afterOpen, afterChange, messages, errors, raw and positional to false
+set index to 0
+loop while index < args' length:
+    set word to the argument at index in args
+    increment index
+    if positional or (not (word starts with "-")):
+        if file is not empty: reject token inspector option (formatted "Unexpected extra file {word}")
+        set file to word
+    else if word = "--":
+        set positional to true
+    else if word is one of "--help" and "-h":
+        show token inspector usage
+        exit the program with status 0
+    else if word = "--tokens-after-open":
+        set afterOpen to true
+    else if word = "--tokens-after-each-change":
+        set afterChange to true
+    else if word = "--print-messages":
+        set messages to true
+    else if word = "--print-stderr":
+        set errors to true
+    else if word = "--raw":
+        set raw to true
+    else:
+        set name to word
+        set equals to the index of "=" in word
+        if equals >= 0: set name to the substring of word from 0 spanning equals bytes
+        if name is not one of "--scenario", "--server", "--cursor", "--client-id" and "--change-json":
+            reject token inspector option (formatted "Unknown option {name}")
+        set value to the string form of ""
+        if equals >= 0:
+            set value to the substring of word from (equals + 1) spanning (word's length - (equals + 1)) bytes
+        else:
+            if index >= args' length: reject token inspector option (formatted "Missing value for {name}")
+            set value to the argument at index in args
+            increment index
+        if name = "--scenario": set scenario to value
+        else if name = "--server": set server to value
+        else if name = "--cursor": set cursor to value
+        else if name = "--client-id": set clientName to value
+        else: append value to changes
+if (scenario is empty) and (file is empty): reject token inspector option (the string form of "Simple mode requires a file path")
+set root to the repository root
+set session to the token inspector for (the inspector server for server in root) in root showing messages messages and errors errors
+set state to the address of session
+if scenario is not empty:
+    run token inspector scenario at (the native tool path for scenario relative to root) using state
+else:
+    set path to the native tool path for file relative to root
+    set uri to the token tool URI for path
+    set source to ((the token tool file at path) with "\r\n" replaced by "\n") with "\r" replaced by "\n"
+    set opened to the LSP document opening parameters for URI uri, language (the string form of "dynlex"), version 1 and text source
+    notify inspector server of "textDocument/didOpen" with opened using state
+    free opened
+    set position to 0 as a pointer to a JSON value
+    if cursor is not empty:
+        set fields to cursor split at ":"
+        check tool result ((the length of fields) = 2) reporting "Expected cursor as LINE:CHAR"
+        set position to an LSP position at line (the token cursor coordinate in (the item at 0 in fields)) and character (the token cursor coordinate in (the item at 1 in fields))
+        free fields
+        set inspector cursor for uri at version 1 and position position for client clientName using state
+    if afterOpen: inspect tokens for uri as raw data raw under (the string form of "after open") using state
+    loop edit from 0 to (the length of changes):
+        set change to the item at edit in changes
+        parse change as JSON and set parsed to it
+        check tool result (parsed succeeded) reporting (formatted "Invalid change JSON at byte {parsed's error position}")
+        set version to edit + 2
+        set params to the LSP document change parameters for uri at version containing (a copy of JSON node (the value of parsed))
+        free parsed
+        notify inspector server of "textDocument/didChange" with params using state
+        free params
+        if cursor is not empty: set inspector cursor for uri at version version and position position for client clientName using state
+        if afterChange: inspect tokens for uri as raw data raw under (formatted "after change {edit + 1}") using state
+    if cursor is not empty: free position
+free changes
+close token inspector state

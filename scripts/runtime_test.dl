@@ -1,0 +1,20 @@
+import ./tool_test.dl
+
+to get [the Clang command for runtime tests in] {string:project}:
+    set lookup to the executable named "clang-20"
+    check tool result (lookup succeeded) reporting (lookup's error message)
+    if not (lookup was found):
+        set lookup to the executable named "clang"
+        check tool result (lookup succeeded) reporting (lookup's error message)
+    require condition (lookup was found) reporting "A Clang C compiler is required for runtime tests"
+    set command to the test command for (lookup's value) in project with "-std=c11", "-Wall", "-Wextra", "-Wpedantic" and "-Werror"
+    add ("-I" + project + "/src/runtime") as an argument to command
+    return command
+
+to [build runtime test] {process command:command} [to] {string:binary}:
+    add "-o" as an argument to command
+    add binary as an argument to command
+    require successful command (the test result from command)
+
+to [require runtime source] {string:source} [contains] {C string:fragment}:
+    check tool result (source contains fragment) reporting (formatted "Missing runtime configuration: {fragment}")

@@ -1,0 +1,62 @@
+import ./incremental_build_test.dl
+import lib/path.dl
+
+to get [the cache entry bytes at] {string:path}:
+    set bytes to the test file contents at path
+    set header to the index of "\n" in bytes
+    set boundary to the index of "\n" in bytes starting at (header + 1)
+    check tool result ((header >= 0) and (boundary > header)) reporting path
+    set body to the substring of bytes from (boundary + 1) spanning (bytes' length - (boundary + 1)) bytes
+    return body
+
+to get [the cache document at] {string:path}:
+    set body to the cache entry bytes at path
+    parse body as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting path
+    return the value of parsed
+
+to get [the manifest path for build] {an incremental test build:build}:
+    set stats to the statistics for test build build
+    set path to the JSON text named "cache_entry" in stats
+    free stats
+    return path
+
+to get [the manifest for build] {an incremental test build:build}:
+    return the cache document at (the manifest path for build build)
+
+to [remove test file] {string:path}:
+    delete the filesystem entry at path and set removal to it
+    check tool result (removal succeeded) reporting (removal's error message)
+
+to [toggle corruption of cache entry] {string:path}:
+    set content to the test file contents at path
+    set last to content's length - 1
+    set changed to (the character at last in content) bitwise xor 1
+    store (changed as a byte) into the data of content at last
+    write test file path containing content
+
+class:
+    patterns:
+        [a|] cache snapshot
+    members:
+        path as a string
+        identity as a file identity
+        content as a string
+
+to get {string:left} [precedes] {string:right} [in byte order]:
+    loop index from 0 to (left's length):
+        if index >= right's length: return false
+        set a to ((the character at index in left) as an integer) bitwise and 255
+        set b to ((the character at index in right) as an integer) bitwise and 255
+        if a != b: return a < b
+    return left's length < right's length
+
+to get [the cache snapshot at] {string:path}:
+    set entry to the file system entry at path
+    check tool result (entry lookup succeeded) reporting (entry's error message)
+    return @intrinsic("construct", a cache snapshot, path, entry's identity, the test file contents at path)
+
+to [check unchanged cache snapshot] {a cache snapshot:snapshot}:
+    set current to the file system entry at (snapshot's path)
+    check tool result (current's identity identifies the same file as snapshot's identity) reporting (snapshot's path)
+    check tool result ((the test file contents at (snapshot's path)) = snapshot's content) reporting (snapshot's path)

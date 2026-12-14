@@ -1,0 +1,12 @@
+integer means: @intrinsic("type", "int")
+@intrinsic("store", counter, 1)
+function read state:
+    globals:
+        counter
+    execute:
+        @intrinsic("return", counter)
+to helper:
+    @intrinsic("discard", read state)
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "old"))
+to caller: helper
+caller

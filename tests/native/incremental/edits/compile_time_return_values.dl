@@ -1,0 +1,5 @@
+integer means: @intrinsic("type", "int")
+to get chosen type:
+    @intrinsic("return", @intrinsic("type", "int", 32))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", @intrinsic("cast", @intrinsic("size of", chosen type), integer)))
+@intrinsic("discard", 0)

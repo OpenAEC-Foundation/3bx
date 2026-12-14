@@ -1,0 +1,7 @@
+integer means: @intrinsic("type", "int")
+function [compute] {value}:
+    execute:
+        @intrinsic("return", @intrinsic("add", value, 1))
+to touch: @intrinsic("discard", 1)
+touch
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", compute 4))

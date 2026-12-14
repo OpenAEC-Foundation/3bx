@@ -1,0 +1,14 @@
+class:
+    patterns: box
+    members:
+        flag
+        number
+@intrinsic("store", kept, @intrinsic("construct", box, @intrinsic("equal", 1, 2), 7))
+function acquire:
+    globals: kept
+    execute: @intrinsic("return", @intrinsic("address of", kept))
+to middle:
+    @intrinsic("store", pointer, acquire)
+    @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%lld\n", @intrinsic("cast", @intrinsic("property", @intrinsic("dereference", pointer), "number"), @intrinsic("type", "int", 64)))
+to outer: middle
+outer
