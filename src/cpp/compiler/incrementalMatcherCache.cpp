@@ -596,6 +596,29 @@ IncrementalMatcherCache::restoreMatch(std::string_view input, size_t &position, 
 	return match;
 }
 
+IncrementalMatcherCache::IncrementalMatcherCache(ParseContext &context, const MemorySnapshot *previous) : context(context) {
+	if (!previous)
+		return;
+	previousEntries.reserve(previous->entries.size());
+	for (const auto &[key, value] : previous->entries)
+		previousEntries.emplace(key, value);
+}
+
+IncrementalMatcherCache::MemorySnapshot IncrementalMatcherCache::takeMemorySnapshot() && {
+	MemorySnapshot snapshot;
+	snapshot.entries.reserve(recorded.size());
+	while (!recorded.empty()) {
+		auto entry = recorded.extract(recorded.begin());
+		// Views point into the previous generation. Own their bytes before it
+		// expires so repeated edits never pin historical generations.
+		std::visit([&](auto &value) {
+			snapshot.bytes += entry.key().size() + value.size();
+			snapshot.entries.emplace_back(std::move(entry.key()), std::move(value));
+		}, entry.mapped());
+	}
+	return snapshot;
+}
+
 std::optional<PatternMatch *>
 IncrementalMatcherCache::reuse(PatternReference *reference, MatchOptions options, MatchDependencies *dependencies) {
 	if (!available(options)) {

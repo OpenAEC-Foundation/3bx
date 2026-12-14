@@ -358,14 +358,14 @@ void DynLexServer::recompileMainDocument(const std::string &uri) {
 			prior != analysisResults.end() && index < prior->second.size() ? &prior->second[index] : nullptr;
 		auto result = analyzeLspDocument(uri, analysisProfiles[index], compiledDocuments, previous);
 		reused += result.reused;
-		matcherComputations += result.matcherComputations;
-		matcherHits += result.matcherHits;
-		matcherBytes += result.matcherBytes;
-		syntax.expressionsReused += result.syntax.expressionsReused;
-		syntax.expressionsParsed += result.syntax.expressionsParsed;
-		syntax.definitionsReused += result.syntax.definitionsReused;
-		syntax.temporaryReused += result.syntax.temporaryReused;
-		syntax.bytes += result.syntax.bytes;
+		matcherComputations += result.frontend.matcherComputations;
+		matcherHits += result.frontend.matcherHits;
+		matcherBytes += result.frontend.matcherBytes;
+		syntax.expressionsReused += result.frontend.syntax.expressionsReused;
+		syntax.expressionsParsed += result.frontend.syntax.expressionsParsed;
+		syntax.definitionsReused += result.frontend.syntax.definitionsReused;
+		syntax.temporaryReused += result.frontend.syntax.temporaryReused;
+		syntax.bytes += result.frontend.syntax.bytes;
 		if (!result.reused)
 			uniqueGroupingTrialsSkipped += result.context->uniqueGroupingTrialsSkipped;
 		contexts.push_back(result.context);

@@ -4,6 +4,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace llvm {
@@ -25,6 +26,12 @@ struct WASMObjectPartition {
 	bool containsAssembly = false;
 };
 
+// One successful generation of relocatable objects per browser build profile.
+struct WASMObjectCache {
+	std::unordered_map<std::string, std::string> objects;
+	size_t built = 0, reused = 0;
+};
+
 std::unique_ptr<llvm::TargetMachine> createWASMTargetMachine(ParseContext &context, std::string &errorMessage);
 std::string wasmOutputPath(const ParseContext::Options &options);
 std::unique_ptr<llvm::Module> optimizeWASMModule(
@@ -36,4 +43,4 @@ cloneWASMObjectPartition(const llvm::Module &module, const WASMObjectPartition &
 bool emitWASMObject(ParseContext &context, llvm::Module &module, const std::string &objectPath);
 bool linkWASMObjects(ParseContext &context, std::span<const std::string> objectPaths);
 WASMModuleInput prepareWASMModule(ParseContext &context);
-bool emitWASMModule(ParseContext &context, WASMModuleInput input);
+bool emitWASMModule(ParseContext &context, WASMModuleInput input, WASMObjectCache *cache = nullptr);

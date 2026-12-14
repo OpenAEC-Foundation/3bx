@@ -5,6 +5,9 @@
 #include "codegen/spirv.h"
 #include "codegen/wasm.h"
 #include "compiler/compiler.h"
+#include "compiler/incrementalFrontend.h"
+#include "compiler/recordingFileSystem.h"
+#include "compiler/stableIdentity.h"
 #include "lsp/dynlexServer.h"
 #include "lsp/fileSystem.h"
 #include "parseContext.h"
@@ -28,6 +31,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -145,16 +149,36 @@ class WebLspServer final : public lsp::DynLexServer {
 	WebMessageTransport *webTransport;
 };
 
-struct WebCompilerState {
-	bool initialized = false;
-	std::string entryPath = kMainSourcePath;
-	std::optional<std::string> mainSource;
-	std::vector<std::filesystem::path> importSourcePaths;
+struct WebOutput {
 	std::vector<uint8_t> outputWasm;
 	std::string outputWasmBase64;
 	std::vector<uint8_t> outputShaderSpirv;
 	std::string outputShaderSpirvBase64;
 	std::string shaderReflectionJson = R"({"uniforms":[],"vertexInputs":[],"resources":[]})";
+};
+
+struct WebBuild {
+	std::string entry;
+	IncrementalFrontendResult frontend;
+	WASMObjectCache objects;
+	// Published as a unit only after successful emission. A bad edit cannot
+	// replace the output or its dependency set with a partial one.
+	Json sources, configurations;
+	std::string moduleKey, diagnostics;
+	std::shared_ptr<WebOutput> output;
+};
+
+struct WebCompilerState {
+	bool initialized = false;
+	std::string entryPath = kMainSourcePath;
+	std::optional<std::string> mainSource;
+	std::set<std::string> importSourcePaths;
+	std::shared_ptr<WebOutput> output = std::make_shared<WebOutput>();
+	// Keep one entry per target so alternating vertex/fragment requests reuse
+	// their own state. The batch API has no long-lived compile session.
+	using Profile = std::tuple<WebOutputKind, ParseContext::ShaderStage, bool>;
+	std::optional<std::map<Profile, WebBuild>> builds;
+	Json incremental;
 	std::vector<CompilerLogEntry> compilerLog;
 	std::string diagnosticsJson = R"({"diagnostics":[]})";
 	std::string compilerLogJson = R"({"messages":[]})";
@@ -175,9 +199,14 @@ std::filesystem::path relativeSourcePath(const std::string &name) {
 	return path;
 }
 
-void clearImportSources(WebCompilerState &state) {
+void applyImportChanges(
+	WebCompilerState &state, std::set<std::string> paths, const std::map<std::string, std::string> &writes
+) {
 	std::set<std::filesystem::path> directories;
-	for (const auto &path : state.importSourcePaths) {
+	for (const auto &name : state.importSourcePaths) {
+		if (paths.contains(name))
+			continue;
+		auto path = std::filesystem::path("/workspace") / name;
 		std::filesystem::remove(path);
 		for (auto directory = path.parent_path(); directory != "/workspace"; directory = directory.parent_path())
 			directories.insert(directory);
@@ -186,7 +215,15 @@ void clearImportSources(WebCompilerState &state) {
 		if (std::filesystem::is_empty(*directory))
 			std::filesystem::remove(*directory);
 	}
-	state.importSourcePaths.clear();
+	for (const auto &[name, source] : writes) {
+		const auto path = std::filesystem::path("/workspace") / name;
+		std::filesystem::create_directories(path.parent_path());
+		std::ofstream output(path, std::ios::binary);
+		output.exceptions(std::ios::badbit | std::ios::failbit);
+		output.write(source.data(), static_cast<std::streamsize>(source.size()));
+		output.close();
+	}
+	state.importSourcePaths = std::move(paths);
 }
 
 void appendCompilerLog(std::string level, std::string message) {
@@ -203,6 +240,8 @@ void flushCompilerLogJson() {
 	}
 	nlohmann::json root;
 	root["messages"] = std::move(messages);
+	if (!webState().incremental.is_null())
+		root["incremental"] = webState().incremental;
 	webState().compilerLogJson = root.dump();
 }
 
@@ -463,7 +502,9 @@ bool reflectShaderSpirv(
 	}
 }
 
-bool generateWebProgram(std::unique_ptr<ParseContext> &context, WebDiagnostics &diagnostics) {
+bool generateWebProgram(
+	std::unique_ptr<ParseContext> &context, WebDiagnostics &diagnostics, WebBuild *build, std::string &key
+) {
 	WASMModuleInput input;
 	if (!generateCode(*context, [&](ParseContext &compiled) {
 		input = prepareWASMModule(compiled);
@@ -479,7 +520,20 @@ bool generateWebProgram(std::unique_ptr<ParseContext> &context, WebDiagnostics &
 	backend->projectSyntax = std::move(context->projectSyntax);
 	backend->targetMachine = std::move(context->targetMachine);
 	context = std::move(backend);
-	return emitWASMModule(*context, std::move(input));
+	if (!build)
+		return emitWASMModule(*context, std::move(input));
+	key = stableIdentityDigest(input.bitcode);
+	if (build->output && key == build->moduleKey) {
+		webState().output = build->output;
+		webState().incremental["moduleReused"] = true;
+		return true;
+	}
+	bool success = emitWASMModule(*context, std::move(input), &build->objects);
+	if (success) {
+		webState().incremental["objectsBuilt"] = build->objects.built;
+		webState().incremental["objectsReused"] = build->objects.reused;
+	}
+	return success;
 }
 
 int compileAndEmit(WebOutputKind outputKind, ParseContext::ShaderStage shaderStage, bool traceExecution = false) {
@@ -490,11 +544,7 @@ int compileAndEmit(WebOutputKind outputKind, ParseContext::ShaderStage shaderSta
 		return WebCompileStatusNotInitialized;
 	}
 
-	state.outputWasm.clear();
-	state.outputWasmBase64.clear();
-	state.outputShaderSpirv.clear();
-	state.outputShaderSpirvBase64.clear();
-	state.shaderReflectionJson = R"({"uniforms":[],"vertexInputs":[],"resources":[]})";
+	state.output = std::make_shared<WebOutput>();
 	state.compilerLog.clear();
 	appendCompilerLog("info", "compile request started");
 
@@ -509,14 +559,47 @@ int compileAndEmit(WebOutputKind outputKind, ParseContext::ShaderStage shaderSta
 	auto memoryFileSystem = std::make_unique<lsp::MemoryFileSystem>(std::make_unique<lsp::LocalFileSystem>());
 	if (state.mainSource)
 		memoryFileSystem->setFile(state.entryPath, *state.mainSource);
-	context->fileSystem = std::move(memoryFileSystem);
-
+	WebBuild *build = nullptr;
+	Json sources, configurations;
+	std::string moduleKey;
 	WebDiagnostics diagnostics;
-	bool frontEndSuccess = compile(state.entryPath, *context);
+	bool frontEndSuccess;
+	if (state.builds) {
+		build = &(*state.builds)[{outputKind, shaderStage, traceExecution}];
+		if (build->entry != state.entryPath) {
+			*build = {};
+			build->entry = state.entryPath;
+		}
+		auto recording = std::make_unique<RecordingFileSystem>(std::move(memoryFileSystem));
+		state.incremental = {{"outputReused", false}, {"moduleReused", false}, {"objectsBuilt", 0}, {"objectsReused", 0}};
+		if (build->output && recording->matches(build->sources) && recording->matches(build->configurations)) {
+			state.output = build->output;
+			state.diagnosticsJson = build->diagnostics;
+			state.incremental["outputReused"] = true;
+			appendCompilerLog("info", "reused compiled output");
+			flushCompilerLogJson();
+			return WebCompileStatusOk;
+		}
+		// Validation may have read imports that are absent from this revision.
+		recording->observations.clear();
+		auto &files = *recording;
+		context->fileSystem = std::move(recording);
+		build->frontend = compileIncrementalFrontend(state.entryPath, *context, &build->frontend);
+		frontEndSuccess = build->frontend.syntax.success;
+		state.incremental["expressionsReused"] = build->frontend.syntax.expressionsReused;
+		state.incremental["definitionsReused"] = build->frontend.syntax.definitionsReused;
+		state.incremental["matcherHits"] = build->frontend.matcherHits;
+		sources = std::move(files.observations);
+		configurations = std::move(files.configurationObservations);
+	} else {
+		context->fileSystem = std::move(memoryFileSystem);
+		frontEndSuccess = compile(state.entryPath, *context);
+	}
 	bool codegenSuccess = false;
 	if (frontEndSuccess) {
 		appendCompilerLog("info", "front-end compile finished");
-		codegenSuccess = context->options.emitWASM ? generateWebProgram(context, diagnostics) : generateCode(*context);
+		codegenSuccess =
+			context->options.emitWASM ? generateWebProgram(context, diagnostics, build, moduleKey) : generateCode(*context);
 	} else {
 		appendCompilerLog("error", "front-end compile failed");
 	}
@@ -544,34 +627,43 @@ int compileAndEmit(WebOutputKind outputKind, ParseContext::ShaderStage shaderSta
 		return WebCompileStatusCompileFailed;
 	}
 
-	if (outputKind == WebOutputKind::ProgramWasm) {
+	if (outputKind == WebOutputKind::ProgramWasm && (!build || state.output != build->output)) {
 		std::string readError;
-		if (!readBinaryFile(kOutputWasmPath, state.outputWasm, readError)) {
+		if (!readBinaryFile(kOutputWasmPath, state.output->outputWasm, readError)) {
 			appendCompilerLog("error", "failed to read emitted wasm: " + readError);
 			flushCompilerLogJson();
 			return WebCompileStatusInternalError;
 		}
-		state.outputWasmBase64 = encodeBase64(state.outputWasm);
-		appendCompilerLog("info", "emitted wasm bytes: " + std::to_string(state.outputWasm.size()));
-	} else {
+		state.output->outputWasmBase64 = encodeBase64(state.output->outputWasm);
+		appendCompilerLog("info", "emitted wasm bytes: " + std::to_string(state.output->outputWasm.size()));
+	} else if (outputKind == WebOutputKind::ShaderSpirv) {
 		std::string readError;
-		if (!readBinaryFile(kOutputSpirvPath, state.outputShaderSpirv, readError)) {
+		if (!readBinaryFile(kOutputSpirvPath, state.output->outputShaderSpirv, readError)) {
 			std::cerr << "Shader artifact read failed: " << readError << '\n';
 			appendCompilerLog("error", "An error occurred. Check the browser log.");
 			flushCompilerLogJson();
 			return WebCompileStatusInternalError;
 		}
 		std::string reflectionError;
-		if (!reflectShaderSpirv(state.outputShaderSpirv, *context, state.shaderReflectionJson, reflectionError)) {
+		if (!reflectShaderSpirv(
+				state.output->outputShaderSpirv, *context, state.output->shaderReflectionJson, reflectionError
+			)) {
 			std::cerr << "Shader reflection failed: " << reflectionError << '\n';
 			appendCompilerLog("error", "An error occurred. Check the browser log.");
 			flushCompilerLogJson();
 			return WebCompileStatusInternalError;
 		}
-		state.outputShaderSpirvBase64 = encodeBase64(state.outputShaderSpirv);
-		appendCompilerLog("info", "emitted SPIR-V shader bytes: " + std::to_string(state.outputShaderSpirv.size()));
+		state.output->outputShaderSpirvBase64 = encodeBase64(state.output->outputShaderSpirv);
+		appendCompilerLog("info", "emitted SPIR-V shader bytes: " + std::to_string(state.output->outputShaderSpirv.size()));
 	}
 
+	if (build) {
+		build->sources = std::move(sources);
+		build->configurations = std::move(configurations);
+		build->moduleKey = std::move(moduleKey);
+		build->output = state.output;
+		build->diagnostics = state.diagnosticsJson;
+	}
 	appendCompilerLog("info", "compile request succeeded");
 	flushCompilerLogJson();
 	return WebCompileStatusOk;
@@ -611,7 +703,7 @@ extern "C" {
 // NOLINTBEGIN(readability-identifier-naming)
 EMSCRIPTEN_KEEPALIVE void dynlex_web_init() {
 	WebCompilerState &state = webState();
-	clearImportSources(state);
+	applyImportChanges(state, {}, {});
 	state = {};
 	state.initialized = true;
 	state.mainSource = "print \"\"";
@@ -619,6 +711,11 @@ EMSCRIPTEN_KEEPALIVE void dynlex_web_init() {
 	state.compilerLogJson = R"({"messages":[{"level":"info","message":"compiler initialized"}]})";
 	state.lspExchangeJson = "[]";
 	state.lspServer = std::make_unique<WebLspServer>();
+}
+
+EMSCRIPTEN_KEEPALIVE void dynlex_web_init_incremental() {
+	dynlex_web_init();
+	webState().builds.emplace();
 }
 
 EMSCRIPTEN_KEEPALIVE void dynlex_web_set_main_source(const char *utf8Source) {
@@ -646,26 +743,34 @@ EMSCRIPTEN_KEEPALIVE int dynlex_web_set_entry_file(const char *relativeFilename)
 	}
 }
 
-// Replace the browser workspace's project modules. No application library is
-// embedded in the compiler; the caller explicitly selects an inline or file entry.
-EMSCRIPTEN_KEEPALIVE int dynlex_web_set_import_sources(const char *sourcesJson) {
+// Validate the resulting workspace before applying any changes. Only the patch
+// API accepts null, which removes a file from the previous workspace.
+static int setImportSources(const char *sourcesJson, bool patch) {
 	WebCompilerState &state = webState();
 	if (!state.initialized)
 		dynlex_web_init();
-	std::map<std::string, std::string> sources;
+	std::set<std::string> paths;
+	if (patch)
+		paths = state.importSourcePaths;
+	std::map<std::string, std::string> writes;
 	try {
 		if (!sourcesJson)
 			throw std::invalid_argument("Imported sources need a JSON object");
-		const Json input = Json::parse(sourcesJson);
+		Json input = Json::parse(sourcesJson);
 		if (!input.is_object())
 			throw std::invalid_argument("Imported sources must be a filename-to-source object");
-		for (const auto &[name, value] : input.items()) {
+		for (auto &[name, value] : input.items()) {
 			relativeSourcePath(name);
-			sources.emplace(name, value.get<std::string>());
+			if (patch && value.is_null()) {
+				paths.erase(name);
+			} else {
+				paths.insert(name);
+				writes.emplace(name, std::move(value.get_ref<std::string &>()));
+			}
 		}
-		for (const auto &[name, source] : sources) {
+		for (const auto &name : paths) {
 			for (auto parent = std::filesystem::path(name).parent_path(); !parent.empty(); parent = parent.parent_path()) {
-				if (sources.contains(parent.generic_string()))
+				if (paths.contains(parent.generic_string()))
 					throw std::invalid_argument("An imported source filename cannot also be a directory");
 			}
 		}
@@ -675,17 +780,14 @@ EMSCRIPTEN_KEEPALIVE int dynlex_web_set_import_sources(const char *sourcesJson) 
 		return WebCompileStatusCompileFailed;
 	}
 
-	clearImportSources(state);
-	for (const auto &[name, source] : sources) {
-		const auto path = std::filesystem::path("/workspace") / name;
-		std::filesystem::create_directories(path.parent_path());
-		std::ofstream output(path, std::ios::binary);
-		output.exceptions(std::ios::badbit | std::ios::failbit);
-		output.write(source.data(), static_cast<std::streamsize>(source.size()));
-		output.close();
-		state.importSourcePaths.push_back(path);
-	}
+	applyImportChanges(state, std::move(paths), writes);
 	return WebCompileStatusOk;
+}
+
+EMSCRIPTEN_KEEPALIVE int dynlex_web_set_import_sources(const char *sourcesJson) { return setImportSources(sourcesJson, false); }
+
+EMSCRIPTEN_KEEPALIVE int dynlex_web_update_import_sources(const char *changesJson) {
+	return setImportSources(changesJson, true);
 }
 
 EMSCRIPTEN_KEEPALIVE int dynlex_web_compile_and_emit_wasm() {
@@ -713,25 +815,27 @@ EMSCRIPTEN_KEEPALIVE int dynlex_web_compile_and_emit_shader_spirv(const char *sh
 EMSCRIPTEN_KEEPALIVE const char *dynlex_web_get_diagnostics_json() { return webState().diagnosticsJson.c_str(); }
 
 EMSCRIPTEN_KEEPALIVE const uint8_t *dynlex_web_get_output_wasm_ptr() {
-	if (webState().outputWasm.empty())
+	if (webState().output->outputWasm.empty())
 		return nullptr;
-	return webState().outputWasm.data();
+	return webState().output->outputWasm.data();
 }
 
 EMSCRIPTEN_KEEPALIVE int dynlex_web_get_output_wasm_len() {
-	const size_t size = webState().outputWasm.size();
+	const size_t size = webState().output->outputWasm.size();
 	if (size > static_cast<size_t>(std::numeric_limits<int>::max()))
 		return std::numeric_limits<int>::max();
 	return static_cast<int>(size);
 }
 
-EMSCRIPTEN_KEEPALIVE const char *dynlex_web_get_output_wasm_base64() { return webState().outputWasmBase64.c_str(); }
+EMSCRIPTEN_KEEPALIVE const char *dynlex_web_get_output_wasm_base64() { return webState().output->outputWasmBase64.c_str(); }
 
 EMSCRIPTEN_KEEPALIVE const char *dynlex_web_get_output_shader_spirv_base64() {
-	return webState().outputShaderSpirvBase64.c_str();
+	return webState().output->outputShaderSpirvBase64.c_str();
 }
 
-EMSCRIPTEN_KEEPALIVE const char *dynlex_web_get_shader_reflection_json() { return webState().shaderReflectionJson.c_str(); }
+EMSCRIPTEN_KEEPALIVE const char *dynlex_web_get_shader_reflection_json() {
+	return webState().output->shaderReflectionJson.c_str();
+}
 
 EMSCRIPTEN_KEEPALIVE const char *dynlex_web_get_compiler_log_json() { return webState().compilerLogJson.c_str(); }
 
