@@ -309,16 +309,6 @@ static DataType mathComputationType(DataType resultType, int maximumFloatBytes) 
 	return resultType;
 }
 
-static Section *currentFunctionLifetimeSection(ParseContext &context) {
-	if (!context.currentCodegenInstantiation)
-		return context.mainSection;
-	requireCompilerInvariant(
-		context.currentCodegenInstantiation->body && context.currentCodegenInstantiation->body->sourceSection,
-		"generated function has no inferred source section"
-	);
-	return context.currentCodegenInstantiation->body->sourceSection;
-}
-
 // Intrinsic operands recurse through the dispatcher. Handler calls keep
 // unrelated operation temporaries outside those recursive dispatch frames.
 static bool generateIntrinsicRuntimeValue(ParseContext &context, Expression *expression, llvm::Value *&value) {

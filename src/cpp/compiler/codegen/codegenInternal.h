@@ -68,6 +68,7 @@ llvm::Value *generateStringConstant(ParseContext &context, const std::string &va
 bool managedExpressionResultIsOwned(ParseContext &context, Expression *expression);
 bool retainManagedValue(ParseContext &context, const DataType &type, llvm::Value *value);
 bool releaseManagedValue(ParseContext &context, const DataType &type, llvm::Value *value);
+Section *currentFunctionLifetimeSection(ParseContext &context);
 void registerManagedStorage(ParseContext &context, llvm::Value *address, const DataType &type, Section *ownerSection);
 void registerManagedGlobalStorage(ParseContext &context, llvm::Value *address, const DataType &type);
 void initializeManagedStorage(ParseContext &context, llvm::Value *address, const DataType &type, llvm::Value *ownedValue);
