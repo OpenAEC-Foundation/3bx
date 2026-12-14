@@ -4,6 +4,31 @@ void ExpressionInferenceSupport::inferVoidIntrinsic(IntrinsicKind kind) {
 		failIntrinsicArgumentRequirement(1, "a pointer");
 		return;
 	}
+	if (kind == IntrinsicKind::RequireCompileTime) {
+		CompileTimeValue required = resolveStoredCompileTimeValue(expr->arguments[1], flexBindingFrameStack, &context);
+		CompileTimeValue explanation = resolveStoredCompileTimeValue(expr->arguments[2], flexBindingFrameStack, &context);
+		auto *condition = std::get_if<bool>(&required);
+		auto *message = std::get_if<std::string>(&explanation);
+		if (!condition || !isStructurallyCompileTimeConstant(expr->arguments[1], flexBindingFrameStack, context)) {
+			failIntrinsicArgumentRequirement(1, "a compile-time boolean");
+			return;
+		}
+		if (!message || !isStructurallyCompileTimeConstant(expr->arguments[2], flexBindingFrameStack, context)) {
+			failIntrinsicArgumentRequirement(2, "a compile-time C string");
+			return;
+		}
+		if (!*condition) {
+			Range at = expr->range;
+			for (Expression *call : context.activeFlexCallStack | std::views::reverse) {
+				if (call->range.line->sourceFile != expr->range.line->sourceFile) {
+					at = call->range;
+					break;
+				}
+			}
+			failConfigured(at, "compile time requirement failed", "message", {{"detail", *message}});
+			return;
+		}
+	}
 	CompileTimeValue conditionValue;
 	DataType sectionConditionType;
 	if (kind == IntrinsicKind::Return) {

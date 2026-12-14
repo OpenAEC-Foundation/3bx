@@ -1,0 +1,4 @@
+function return value:
+    replacement: @intrinsic("return", value)
+whether the sample passes: return 1
+the sample passes

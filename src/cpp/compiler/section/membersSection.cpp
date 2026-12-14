@@ -2,11 +2,12 @@
 #include "classSection.h"
 #include "paddingSection.h"
 #include "parseContext.h"
+#include "parseUtils.h"
 #include "pattern/patternReference.h"
 #include "syntaxConfig.h"
 
 // Parse a single field declaration, handling optional "name as type" syntax
-bool parseFieldDeclaration(ParseContext &context, Range fieldRange, ClassSection *section) {
+static bool parseFieldDeclaration(ParseContext &context, Range fieldRange, ClassSection *section, unsigned alignment) {
 	// this is hardcoded syntax and will have to be replaced later.
 	std::string_view fieldText = fieldRange.subString;
 	std::string_view separator = " as ";
@@ -23,12 +24,7 @@ bool parseFieldDeclaration(ParseContext &context, Range fieldRange, ClassSection
 		);
 
 		Range typeRange(fieldRange.line, typeStr);
-		requireCompilerInvariant(
-			fieldRange.line && fieldRange.line->section && fieldRange.line->section->type == SectionType::Members,
-			"class member type expression has no members section"
-		);
-		Section *referenceOwner = fieldRange.line->section;
-		Expression *typeExpr = referenceOwner->detectPatterns(context, typeRange, SectionType::Function);
+		Expression *typeExpr = fieldRange.section()->detectPatterns(context, typeRange, SectionType::Function);
 		if (!typeExpr)
 			return false;
 		visitExpressionTree(typeExpr, [](Expression *expression) {
@@ -45,8 +41,19 @@ bool parseFieldDeclaration(ParseContext &context, Range fieldRange, ClassSection
 		context.addSourceToken(fieldRange, ParseContext::SourceTokenKind::Variable);
 		fieldDefinition = {std::string(fieldText), Range(fieldRange.line, fieldRange.line->patternText), {DataType::Kind::Any}};
 	}
-	fieldDefinition.alignment = static_cast<MembersSection *>(fieldRange.line->section)->takeNextFieldAlignment();
+	fieldDefinition.alignment = alignment;
 	section->classDefinition->fields.push_back(fieldDefinition);
+	return true;
+}
+
+bool parseClassMemberLine(ParseContext &context, CodeLine *line, ClassSection *section) {
+	if (!parseCommaSeparatedListWithRanges(line->patternText, [&](std::string_view item, size_t, size_t) {
+		return parseFieldDeclaration(context, Range(line, item), section, 0);
+	}, [&](std::string_view separator, size_t, size_t) {
+		context.addSourceToken(Range(line, separator), ParseContext::SourceTokenKind::Keyword);
+	}))
+		return false;
+	line->resolved = true;
 	return true;
 }
 
@@ -63,7 +70,7 @@ Section *MembersSection::createSection(ParseContext &context, CodeLine *line) {
 
 bool MembersSection::addItem(ParseContext &context, Range itemRange) {
 	auto *cls = static_cast<ClassSection *>(parent);
-	return parseFieldDeclaration(context, itemRange, cls);
+	return parseFieldDeclaration(context, itemRange, cls, takeNextFieldAlignment());
 }
 
 void MembersSection::addSeparator(ParseContext &context, Range separatorRange) {

@@ -14,9 +14,13 @@ write the string form of "metadata" to the file at file and print line it succee
 print lines (the length of (the error message of it)) and (file is a regular file)
 set entry to the file system entry at file
 print line (entry's modification time)'s seconds > 0
+print line entry exists
+set missingEntry to the file system entry at missing
+print line missingEntry exists
 
 read the file at missing and print line it succeeded
-print line (the length of the error message of it) > 0
+on failure:
+    print line (the length of the error message of it) > 0
 
 create a directory at directory and print line it succeeded
 print line (the length of the error message of it) > 0

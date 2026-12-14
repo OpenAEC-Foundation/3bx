@@ -163,7 +163,7 @@ to copy {string:source} into target at offset {integer:offset}:
         store the character at index in source into target at offset + index
         increment index
 
-to get the count of decimal digits in {integer:value}:
+to get the [count of decimal digits|number of digits] in {integer:value}:
     set remaining to value / (10 as (the type of value))
     set total to 1
     loop while remaining != 0:
@@ -277,6 +277,8 @@ to get the string form of {boolean:value}:
 
 to get the string form of {string:value}:
     return value
+
+[the|] string {C string:value} means: the string form of value
 
 to get the string form of {C string:value}:
     return a new string from value containing (the length of value) bytes

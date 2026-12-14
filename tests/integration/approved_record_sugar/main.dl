@@ -1,0 +1,43 @@
+import lib/array.dl
+
+class [a|] bim layer record:
+    material as a string
+    thickness as a floating-point number
+
+to get a bim layer record with [material] {string:material} and [thickness] {floating-point number:thickness}:
+    return @intrinsic("construct", a bim layer record, material, thickness)
+
+class a collection extent:
+    length as an integer, capacity as an integer
+
+flex function report the layer material of record:
+    replacement:
+        publish record's material
+
+set layer to a bim layer record with material "brick" and thickness 0.1
+print line layer's thickness = 0.1
+report the layer material of layer
+print line it
+
+set extent to @intrinsic("construct", a collection extent, 4, 8)
+set the length and capacity of extent to 7
+print lines extent's length and extent's capacity
+set extent's length and capacity to 9
+print lines extent's length and extent's capacity
+set extentAddress to the address of extent
+set the length and capacity of extentAddress to 11
+print lines extent's length and extent's capacity
+
+set data to storage for 3 copies of (string "sample")
+print line the item at 1 in data
+destroy the first 3 items in data
+deallocate data
+
+set layerPointer to a null bim layer record pointer
+print line layerPointer = 0 as a pointer to a bim layer record
+point layerPointer at layer
+print line layerPointer's material
+
+set references to storage for 2 copies of layerPointer
+destroy the first 2 items in references
+deallocate references

@@ -5,6 +5,7 @@
 #include "expression.h"
 #include "functionSection.h"
 #include "intrinsicInfo.h"
+#include "numericLiteral.h"
 #include "patternElement.h"
 #include "patternTreeNode.h"
 #include "replacementSection.h"
@@ -17,6 +18,7 @@
 #include "llvm/Support/Process.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <climits>
 #include <functional>

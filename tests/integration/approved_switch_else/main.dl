@@ -1,0 +1,15 @@
+import lib/std.dl
+
+to get the label of {integer:value}:
+    match on value:
+        case 0:
+            return 10
+        else:
+            if value > 0:
+                return 20
+            else:
+                return 30
+print line the label of 0
+print line the label of 1
+set arguments to the command line arguments
+print line the label of (the length of arguments - 3)

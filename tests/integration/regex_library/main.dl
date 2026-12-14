@@ -14,3 +14,9 @@ print line ("42" matches the regular expression described by "^\\d+$")
 print line (" 	" matches the regular expression described by "^\\s+$")
 print line ("A" matches the regular expression described by "^\\D$")
 print line ("5" matches the regular expression described by "^[\\d]$")
+
+set source to the string form of "abc"
+set pattern to the string form of "b"
+print line (source matches the regex in pattern)
+print line (source matches the regex in "a.c")
+print line ("abc" matches the regex in "a.c")

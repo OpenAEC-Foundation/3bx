@@ -96,7 +96,7 @@ local class:
 {file system entry:entry} is unsupported means: not entry's support
 {file system entry:entry} lookup succeeded means: entry's success
 {file system entry:entry} lookup failed means: not entry's success
-{file system entry:entry} was found means: entry's presence
+{file system entry:entry} [was found|exists] means: entry's presence
 {file system entry:entry} was absent means: not entry's presence
 {file system entry:entry} is a regular file means: entry's regular file kind
 {file system entry:entry} is not a regular file means: not entry's regular file kind

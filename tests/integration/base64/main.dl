@@ -35,4 +35,11 @@ set decoded to the Base64 URL decoding of (the string form of "Zg==")
 require condition ((decoded's success) and (decoded's value = "f")) reporting "Padded URL Base64 was rejected"
 set decoded to the Base64 URL decoding of (the string form of "Zh")
 require condition (decoded's success = false) reporting "Noncanonical trailing bits were accepted"
+decode "Zg==" from Base64 into destination
+require condition (destination's success and (destination's value = "f")) reporting "The decode command lost the successful result"
+decode "Z!==" from Base64 into destination
+require condition ((destination's success = false) and (destination's error offset = 1)) reporting "The decode command lost the failure result"
+set data to a new string buffer containing 1 byte
+store (255 as a byte) into the data of data at 0
+require condition ((data as URL-safe Base64) = "_w") reporting "URL-safe Base64 must use the URL alphabet without padding"
 print line "Base64 and URL Base64 preserve text and binary data and reject malformed encodings."

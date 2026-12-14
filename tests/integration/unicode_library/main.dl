@@ -117,7 +117,7 @@ set newline to the line number at byte offset 1 in lines
 print the status of newline
 print ":"
 print line the position of newline
-set carriage to the line number at byte offset 2 in lines
+set carriage to the line number for byte 2 in lines
 print the status of carriage
 print ":"
 print line the position of carriage
@@ -144,4 +144,10 @@ set ending to the content end of line 0 in the line index of empty
 print the position of beginning
 print "-"
 print line the position of ending
+print lines (validation succeeded), (validation failed), (decoding succeeded), (decoding failed), (conversion succeeded), (conversion failed), (empty succeeded) and (empty failed)
 free empty
+
+set nativeText to text encoded as UTF-16
+print lines nativeText's success and nativeText's length
+set invalidEncoding to malformed encoded as UTF-16
+print lines invalidEncoding's success and invalidEncoding's error offset

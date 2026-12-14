@@ -50,10 +50,10 @@ local function the allocation of one slot initialized with value:
         initialize value at array
         return array
 
-to get storage for {integer:count} slots initialized with value:
+to get storage for {integer:count} [slots initialized with|copies of] value:
     return the allocation of count slots initialized with value
 
-to get storage for one slot initialized with value:
+to get storage for one [slot initialized with|copy of] value:
     return the allocation of one slot initialized with value
 
 flex function allocate count slots of value:

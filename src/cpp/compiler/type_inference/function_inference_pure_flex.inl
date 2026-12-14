@@ -172,6 +172,9 @@ static PureExpressionExecutionResult executePureFlexCall(
 	} else if (expr->sectionOutcome.read().kind == Expression::SectionOutcome::Kind::None) {
 		result.sectionOutcome.reset();
 	} else {
+		using Kind = Expression::SectionOutcome::Kind;
+		if (result.sectionOutcome.read().kind == Kind::Alternative && expr->sectionOutcome.read().kind == Kind::DefaultCase)
+			result.sectionOutcome.write().kind = Kind::DefaultCase;
 		requireCompilerInvariant(
 			result.sectionOutcome.read().kind == expr->sectionOutcome.read().kind,
 			"pure flex execution produced a different section outcome than inference"

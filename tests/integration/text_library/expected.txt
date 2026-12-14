@@ -10,3 +10,21 @@ hahaha
 3
 green
 red | green | blue
+2
+green
+0
+true
+true
+true
+true
+bb
+2
+3
+1
+4
+true
+true
+true
+3
+3
+-1

@@ -1,4 +1,5 @@
 import text.dl
+import lib/text_scan.dl
 
 set padded to the string form of "  Hello, DynLex!  "
 set clean to padded trimmed
@@ -10,3 +11,42 @@ set text to the string form of "red,green,blue"
 set parts to text split at ","
 print lines (the length of parts), (the item at 1 in parts) and (parts joined with " | ")
 free parts
+
+set words to "  red\tgreen\n " split into words
+print lines (the length of words) and (the item at 1 in words)
+free words
+set words to " \t" split into words
+print line the length of words
+free words
+
+set greeting to string "hello " and repeat greeting 2 times
+print line greeting = "hello hello "
+print line it = greeting
+replace "hello" with "hi" in greeting
+print line greeting = "hi hi "
+print line it = greeting
+
+class an editable buffer:
+    members:
+        content as a string
+
+to get the edited buffer from {a pointer to an editable buffer:buffer} counting {a pointer to an integer:counter}:
+    store (the value at counter) + 1 at counter
+    return buffer
+
+set buffer to @intrinsic("construct", an editable buffer, string "a")
+set visits to 0
+replace "a" with "b" in (the edited buffer from (the address of buffer) counting (the address of visits))'s content
+repeat (the edited buffer from (the address of buffer) counting (the address of visits))'s content 2 times
+print line buffer's content
+print line visits
+
+print line the number of digits in (-123)
+print line the number of digits in 0
+set lines to the lines in "\na\r\n\n"
+print lines (the length of lines), ((the item at 0 in lines) = ""), ((the item at 1 in lines) = "a\r") and ((the item at 3 in lines) = "")
+free lines
+
+print line the next index of "ba" in "ababa" from 2
+print line the next index of "ba" in "ababa" from 3
+print line the next index of "ba" in "ababa" from 4
