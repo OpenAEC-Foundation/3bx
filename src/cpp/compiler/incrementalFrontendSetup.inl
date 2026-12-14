@@ -4,9 +4,9 @@ IncrementalClassification classification(
 	context, matcherCache, frontendState, recording->observations, initialParameterCounts, statistics.classification
 );
 #include "incrementalSourceOwners.inl"
-context.selectCachedBodiesForResolutionReuse = [&]() {
+context.selectCachedBodiesForResolutionReuse = [&](std::unordered_set<const PatternReference *> &keepEager) {
 	auto selectionStart = Clock::now();
-	std::vector<Section *> selected = classification.select();
+	std::vector<Section *> selected = classification.select(keepEager);
 	statistics.cachedBodySelectionMilliseconds += elapsedMilliseconds(selectionStart);
 	return selected;
 };
@@ -28,6 +28,9 @@ context.reuseMatcherResult = [&](PatternReference *reference, MatchOptions optio
 context.recordMatcherResult = [&](PatternReference *reference, MatchOptions options, const PatternMatch *match,
 								  const MatchDependencies *dependencies) {
 	matcherCache.record(reference, std::move(options), match, dependencies);
+};
+context.commitMatcherResult = [&](PatternReference &reference) {
+	matcherCache.commit(reference);
 };
 context.prepareDeferredMatcherReplay = [&](std::list<PatternReference *> &references) {
 	auto projectionStart = Clock::now();

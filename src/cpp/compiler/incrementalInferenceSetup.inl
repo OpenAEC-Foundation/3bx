@@ -10,6 +10,7 @@ priorInference = selectInferenceState(
 	previous ? &*previous : nullptr, previousFailure ? &*previousFailure : nullptr, directory, retainedPayloads, statistics
 );
 if (priorInference) {
+	products.compareWith(priorInference->at("inference_summaries"));
 	const Json &prior = priorInference->at("all_function_projection");
 	const Json &graph = priorInference->at("section_dependency_graph");
 	if (prior.at("final_matcher_tree") != finalMatcherTree ||

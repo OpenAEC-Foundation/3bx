@@ -20,7 +20,7 @@
 
 namespace {
 using Json = IncrementalMatcherCache::Json;
-constexpr std::string_view matcherCacheHeader = "DynLex matcher results v7\n";
+constexpr std::string_view matcherCacheHeader = "DynLex matcher results v8\n";
 
 // A failed lookup can inspect an orphaned trie node left by a definition that
 // was removed during resolution. The next process may build the same active
@@ -233,6 +233,7 @@ std::string IncrementalMatcherCache::precedenceDigest() {
 
 bool IncrementalMatcherCache::available(MatchOptions options) {
 	if (options.acceptLiterals || options.maxSteps ||
+		context.compilationStage < ParseContext::CompilationStage::IndexedPatternDefinitions ||
 		(context.compilationStage > ParseContext::CompilationStage::ResolvedPatternPrecedence && !context.matchingBodyOnDemand))
 		return false;
 	for (const PatternTreeNode *root : context.patternTrees) {
@@ -600,19 +601,12 @@ std::optional<PatternMatch *> IncrementalMatcherCache::restoreResult(
 	try {
 		size_t position = 1;
 		if (value[0] == 0) {
-			reference->incrementalMatcherKey = cacheKey;
 			requireCompilerInvariant(dependencies != nullptr, "cached failure is missing dependency storage");
 			dependencies->clear();
-			std::uint64_t count = readLength(value, position);
-			for (std::uint64_t index = 0; index < count; index++) {
-				auto kind = static_cast<MatchDependency::Kind>(readLength(value, position));
-				PatternTreeNode *node = restoreNode(value, position);
-				std::string literal(readString(value, position));
-				dependencies->push_back({kind, node, node->endpointRevision, std::move(literal)});
-			}
 			if (position != value.size())
 				throw std::runtime_error("trailing incremental matcher cache data");
-			recorded[cacheKey] = value;
+			reference->incrementalMatcherKey = cacheKey;
+			attempts[cacheKey] = value;
 			reusedCount++;
 			prevalidatedCount += prevalidated;
 			if (prevalidated && context.compilationStage == ParseContext::CompilationStage::ResolvedPatternPrecedence)
@@ -631,7 +625,7 @@ std::optional<PatternMatch *> IncrementalMatcherCache::restoreResult(
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - restoreStarted).count();
 		if (position != value.size())
 			throw std::runtime_error("trailing incremental matcher cache data");
-		recorded[cacheKey] = value;
+		attempts[cacheKey] = value;
 		reference->incrementalMatcherKey = cacheKey;
 		reusedCount++;
 		prevalidatedCount += prevalidated;
@@ -641,8 +635,7 @@ std::optional<PatternMatch *> IncrementalMatcherCache::restoreResult(
 			reusedPrecedenceCount++;
 		return new PatternMatch(std::move(match));
 	} catch (const MissingCachedMatcherNode &) {
-		// The cache key covers active definitions; a transient trie path is not
-		// part of that identity. Match again to capture dependencies on this tree.
+		// Rebuild the selected match if one of its paths no longer exists.
 		reference->incrementalMatcherKey = std::move(cacheKey);
 		if (dependencies)
 			dependencies->clear();
@@ -662,7 +655,7 @@ void IncrementalMatcherCache::record(
 		std::string packed(1, '\1');
 		appendLength(packed, match->matchedWithoutSubmatchContinuation);
 		if (appendMatch(packed, *reference, *match)) {
-			recordValue(reference->incrementalMatcherKey, std::move(packed));
+			attempts[reference->incrementalMatcherKey] = std::move(packed);
 		} else
 			reference->incrementalMatcherKey.clear();
 		return;
@@ -671,12 +664,23 @@ void IncrementalMatcherCache::record(
 		reference->incrementalMatcherKey.clear();
 		return;
 	}
-	std::string packed(1, '\0');
-	appendLength(packed, dependencies->size());
-	for (const MatchDependency &dependency : *dependencies) {
-		appendLength(packed, static_cast<int>(dependency.kind));
-		appendNode(packed, dependency.node);
-		appendString(packed, dependency.literal);
+	attempts[reference->incrementalMatcherKey] = std::string(1, '\0');
+}
+
+void IncrementalMatcherCache::commit(PatternReference &reference) {
+	std::string &key = reference.incrementalMatcherKey;
+	if (key.empty() && reference.match && available({})) {
+		// Signature discovery chose this match without hashing the provisional
+		// tree. Give its settled result the now valid request identity.
+		key = this->key(reference, true);
+		record(&reference, {}, reference.match, nullptr);
 	}
-	recordValue(reference->incrementalMatcherKey, std::move(packed));
+	if (key.empty() || recorded.contains(key))
+		return;
+	auto attempt = attempts.extract(key);
+	requireCompilerInvariant(!attempt.empty(), "settled matcher result is missing its product");
+	if (auto *owned = std::get_if<std::string>(&attempt.mapped()))
+		recordValue(key, std::move(*owned));
+	else
+		recorded.insert(std::move(attempt));
 }

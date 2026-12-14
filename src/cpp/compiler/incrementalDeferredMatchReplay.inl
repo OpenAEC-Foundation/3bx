@@ -17,6 +17,7 @@ struct BodyResolutionUnit {
 	std::vector<const lsp::SourceFile *> referenceSources;
 	std::vector<std::vector<PatternElement>> referenceTokens;
 	bool finalOnly = false;
+	bool partial = false;
 };
 
 void prepareDeferredMatchReplay(
@@ -60,6 +61,7 @@ void prepareDeferredMatchReplay(
 				return;
 	}
 	const Json &diagnosticUnits = previous.at("frontend_diagnostic_units");
+	const auto &partialBodies = prior.at("partial_body_units");
 	for (const auto &owner : currentProjection.owners) {
 		const std::string &path = owner.path;
 		const Section *section = owner.section;
@@ -69,6 +71,20 @@ void prepareDeferredMatchReplay(
 			(!stableBindings && !hasNoGlobalAccess(section)) || !prior.at("bodies").contains(path) || !bodies.contains(path) ||
 			bodies.at(path) != prior.at("bodies").at(path))
 			continue;
+		bool diagnosticFree = diagnosticUnits.empty() || !diagnosticUnits.contains(digest(sectionIdentity(*section).dump()));
+		if (diagnosticFree && !owner.deferredReferences.empty() && partialBodies.contains(path)) {
+			BodyResolutionUnit unit;
+			unit.section = const_cast<Section *>(section);
+			unit.path = path;
+			unit.references = owner.references;
+			unit.key = partialBodies.at(path).get<std::string>();
+			unit.partial = true;
+			for (const auto &[index, reference] : owner.deferredReferences) {
+				(void)reference;
+				unit.deferredIndices.push_back(index);
+			}
+			bodyUnits.push_back(std::move(unit));
+		}
 		auto savedEntries = savedReferenceKeys(projection, matcherCache, path);
 		if (!savedEntries)
 			continue;
@@ -95,8 +111,7 @@ void prepareDeferredMatchReplay(
 		unit.lines = owner.lines;
 		unit.finalOnly = !prior.at("body_units").contains(path);
 		const Json &bodyResults = prior.at(unit.finalOnly ? "final_body_units" : "body_units");
-		bool restoreUnit = section->parent == context.mainSection && bodyResults.contains(path) &&
-						   (diagnosticUnits.empty() || !diagnosticUnits.contains(digest(sectionIdentity(*section).dump())));
+		bool restoreUnit = section->parent == context.mainSection && bodyResults.contains(path) && diagnosticFree;
 		size_t deferredIndex = 0;
 		for (size_t index = 0; index < references.size(); index++) {
 			PatternReference *reference = references[index];
@@ -131,17 +146,28 @@ std::vector<ParseContext::RestoredBodyReference> restoreBodyResolutionUnits(
 		auto decoded = matcherCache.restoreBodyResolution(unit.key);
 		if (!decoded)
 			continue;
-		requireCompilerInvariant(decoded->size() == unit.references.size(), "cached body has mismatched reference count");
+		requireCompilerInvariant(
+			unit.partial ? decoded->size() < unit.references.size() : decoded->size() == unit.references.size(),
+			"cached body has mismatched reference count"
+		);
 		std::vector<ParseContext::RestoredBodyReference> staged;
-		for (size_t referenceIndex : unit.deferredIndices) {
-			auto &saved = decoded->at(referenceIndex);
-			requireCompilerInvariant(saved.referenceIndex == referenceIndex, "cached body reference order changed");
-			PatternReference *reference = unit.references.at(referenceIndex);
+		auto deferred = unit.deferredIndices.begin();
+		for (auto &saved : *decoded) {
+			while (deferred != unit.deferredIndices.end() && *deferred < saved.referenceIndex)
+				++deferred;
+			if (deferred == unit.deferredIndices.end())
+				break;
+			if (*deferred != saved.referenceIndex)
+				continue;
+			++deferred;
+			PatternReference *reference = unit.references.at(saved.referenceIndex);
 			ParseContext::RestoredBodyReference restored{reference, {}, {}};
 			if (saved.variable) {
 				if (!saved.matchKey.empty()) {
-					if (!matcherCache.contains(saved.matchKey))
+					if (!matcherCache.contains(saved.matchKey)) {
+						staged.clear();
 						break;
+					}
 					matcherCache.retain(saved.matchKey);
 				}
 				reference->incrementalMatcherKey = saved.matchKey;
@@ -151,13 +177,15 @@ std::vector<ParseContext::RestoredBodyReference> restoreBodyResolutionUnits(
 				MatchDependencies dependencies;
 				reference->prevalidatedMatcherKey = saved.matchKey;
 				auto match = matcherCache.reuse(reference, {}, &dependencies);
-				if (!match || !*match)
+				if (!match || !*match) {
+					staged.clear();
 					break;
+				}
 				restored.match.reset(*match);
 			}
 			staged.push_back(std::move(restored));
 		}
-		if (staged.size() != unit.deferredIndices.size())
+		if (staged.empty() || (!unit.partial && staged.size() != unit.deferredIndices.size()))
 			continue;
 		context.bodyResolutionUnitsReused++;
 		for (auto &reference : staged)

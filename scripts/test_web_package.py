@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as temporary:
         for name in ['scripts/compile_project.mjs', 'scripts/install_release.sh',
                      'packages/manager.mjs', 'packages/browser.mjs', 'packages/archive.mjs',
                      'src/web/compiler/services.js', 'resources/branding/dynlex-icon.svg',
-                     'src/web/ide/public/compiler/runtimeHeap.js',
+                     'src/web/ide/public/compiler/runtimeHeap.js', 'src/web/ide/public/compiler/jemalloc-LICENSE.txt',
                      'shared/call-colors.json', 'metadata/release-manifest.txt']:
             assert name in archive.namelist(), name
 print('Browser compiler package: reproducible, complete, integrity-checked and application-independent.')

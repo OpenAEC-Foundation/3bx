@@ -28,6 +28,7 @@ class IncrementalMatcherCache {
 	PatternMatch *restoreBodyMatch(PatternReference &reference, std::string_view key);
 	void
 	record(PatternReference *reference, MatchOptions options, const PatternMatch *match, const MatchDependencies *dependencies);
+	void commit(PatternReference &reference);
 	struct Snapshot {
 		std::string index;
 		std::vector<std::pair<std::string, std::string>> segments;
@@ -80,6 +81,9 @@ class IncrementalMatcherCache {
 	ParseContext &context;
 	std::unordered_map<std::string_view, std::string_view> previousEntries;
 	std::map<std::string, std::variant<std::string, std::string_view>> recorded;
+	// A later declaration or binding can invalidate an attempted match. Only a
+	// committed resolution boundary can publish its result to the next build.
+	std::map<std::string, std::variant<std::string, std::string_view>> attempts;
 	struct Segment {
 		std::string key;
 		size_t entries = 0;

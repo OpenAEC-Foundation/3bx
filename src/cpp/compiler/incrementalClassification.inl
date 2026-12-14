@@ -44,6 +44,7 @@ class IncrementalClassification {
 		std::optional<bool> sourceLocality;
 		const Section *sourceUnit = nullptr;
 		std::vector<PatternReference *> references;
+		std::vector<size_t> partialBodyEagerIndices;
 		size_t referenceCount = 0;
 		std::vector<size_t> edges;
 	};
@@ -66,7 +67,7 @@ class IncrementalClassification {
 	)
 		: context(context), cache(cache), previous(previous), observations(observations), counts(counts), work(work) {}
 
-	std::vector<Section *> select() {
+	std::vector<Section *> select(std::unordered_set<const PatternReference *> &keepEager) {
 		Timer timer{work};
 		prepare();
 		std::vector<Section *> result;
@@ -112,8 +113,11 @@ class IncrementalClassification {
 			work.parametersReused += outputs.size();
 			if (unit.headerOnly)
 				work.headerOnlyUnitsReused++;
-			else
+			else {
 				result.push_back(&section);
+				for (size_t referenceIndex : unit.partialBodyEagerIndices)
+					keepEager.insert(unit.references.at(referenceIndex));
+			}
 		}
 		for (Unit &unit : units)
 			if (!unit.selected && context.retainedSourceOwners.contains(unit.section))

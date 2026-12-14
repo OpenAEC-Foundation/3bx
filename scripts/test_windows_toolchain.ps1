@@ -124,7 +124,7 @@ if (
     $vcpkgManifest.'builtin-baseline' -ne $vcpkgMetadata.commit -or
     (Compare-Object `
         @($vcpkgDependencyNames | Sort-Object) `
-        @("freetype", "glfw3", "nlohmann-json", "spirv-tools", "vulkan")) -or
+        @("freetype", "glfw3", "jemalloc", "nlohmann-json", "spirv-tools", "vulkan")) -or
     $spirvTools.Count -ne 1 -or
     (Compare-Object @($spirvTools[0].features) @("tools"))
 ) {

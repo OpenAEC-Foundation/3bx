@@ -1,3 +1,4 @@
+#include "compiler/inferenceRecordIdentity.h"
 #include "compiler/inferenceSummaryTypes.h"
 #include <cstdlib>
 #include <new>
@@ -30,6 +31,19 @@ void operator delete(void *pointer, size_t) noexcept { std::free(pointer); }
 void operator delete[](void *pointer, size_t) noexcept { std::free(pointer); }
 
 void testInferenceSummaryWalk() {
+	// Parsing a payload can change the integer tag. Signed zero, integral
+	// floats and the extreme integer values still have distinct cache bytes.
+	const Json scalars = Json::array(
+		{-1, UINT64_MAX, 0, 0u, -0.0, 0.0, 1.0, 1, nullptr, true, false, "café", "a\\b", "a\tb", "a\"b", Json::array()}
+	);
+	for (const Json &a : scalars)
+		for (const Json &b : scalars) {
+			Json left{{"facts", Json::array({a})}}, right{{"facts", Json::array({b})}};
+			bool same = left.dump() == right.dump();
+			require(dynlex::incremental::sameInferenceRecord(left, right) == same);
+			require(dynlex::incremental::StoredInferenceBody(left.dump()).matches(right) == same);
+		}
+
 	Json scope{
 		{"owner", "owner"},
 		{"argument_types", Json::array({"scope"})},

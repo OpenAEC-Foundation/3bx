@@ -158,37 +158,36 @@ class IncrementalInferenceProducts : public InferenceProductHooks {
 	) override {
 		if (instance.inferenceReusedFromCache && !instance.valueSummaryChanged)
 			return;
-		if (!context.hasCompleted(ParseContext::CompilationStage::InferredConstraints) ||
-			!canPersistInferenceSummary(section, key, instance, identities))
-			return;
-		auto identity = inferenceSummaryKey(key, identities);
-		if (!identity)
+		if (!context.hasCompleted(ParseContext::CompilationStage::InferredConstraints))
 			return;
 		requireCompilerInvariant(discardedStorage && discardedClasses, "discarded query has no immutable snapshot");
 		InferenceStorageIdentities &storage = *discardedStorage;
-		Json summary = captureSectionInferenceSummary(
-			section, identities, storage, globalInputQueries, sourceIdentities, store, nullptr, nullptr, &*identity
-		);
-		if (!summary.contains(*identity))
+		auto summary =
+			captureInferenceSummary(section, key, instance, identities, storage, globalInputQueries, sourceIdentities, store);
+		if (!summary)
 			return;
+		const std::string &identity = summary->identity;
 		if (!sources)
 			sources = std::make_unique<InferenceBodySources>(context, identities);
 		auto sourceRecords = [&]() -> auto & {
 			return *sources;
 		};
-		Json &record = summary.at(*identity);
+		Json &record = summary->record;
 		if (instance.failure)
 			record["failure"] = captureInferenceFailure(*instance.failure, *sources);
 		const auto &path = paths.at(section);
 		Json body = nullptr;
-		if (recorded.contains(path) && recorded.at(path).contains(*identity)) {
-			const Json &previous = recorded.at(path).at(*identity);
-			const Json *retained = store.load(previous);
+		const Json *previous = nullptr;
+		if (recorded.contains(path) && recorded.at(path).contains(identity)) {
+			previous = &recorded.at(path).at(identity);
+			const Json *retained = store.load(*previous);
 			requireCompilerInvariant(retained, "newly captured inference observations disappeared");
 			mergeInferenceObservedValues(record, *retained);
 			if (bodyRetained)
-				body = previous.at("body");
+				body = previous->at("body");
 		}
+		if (!previous && priorReferences && priorReferences->contains(path) && priorReferences->at(path).contains(identity))
+			previous = &priorReferences->at(path).at(identity);
 		if (instance.inferenceReusedFromCache)
 			body = producers.at(instance.inferenceProductIdentity).reference.at("body");
 		std::vector<Diagnostic> diagnostics = pendingDiagnostics[instance.storageScope];
@@ -208,24 +207,26 @@ class IncrementalInferenceProducts : public InferenceProductHooks {
 			Json encodedBody = writer.capture(instance);
 			body = store.saveBody(
 				std::move(encodedBody), writer.valueReferenceCount(), writer.instantiationReferenceCount(),
-				writer.captureMilliseconds()
+				writer.captureMilliseconds(), previous
 			);
 		}
 		Json classes = captureInferenceFactClasses(record, identities, classSnapshot);
-		recorded[path][*identity] = store.save(record, std::move(body), std::move(classes), std::move(*captured));
-		queryInputProofs[path][*identity] = globalInputQueries.captureQuery(instance.storageScope);
-		publications.emplace_back(path, *identity);
-		queryScopes[instance.storageScope] = {path, *identity};
+		recorded[path][identity] =
+			store.save(identity, record, std::move(body), std::move(classes), std::move(*captured), previous);
+		queryInputProofs[path][identity] = globalInputQueries.captureQuery(instance.storageScope);
+		publications.emplace_back(path, identity);
+		queryScopes[instance.storageScope] = {path, identity};
 		if (instance.inferenceReusedFromCache)
-			selectedVariants[path][*identity] = selection(instance.inferenceProductIdentity).get<std::set<std::string>>();
+			selectedVariants[path][identity] = selection(instance.inferenceProductIdentity).get<std::set<std::string>>();
 		else {
 			std::vector<Section *> inferred;
 			collectInferredSectionDependencies(instance.body.get(), inferred);
-			auto &selected = selectedVariants[path][*identity];
+			auto &selected = selectedVariants[path][identity];
 			for (const Section *dependency : inferred)
 				selected.insert(paths.at(dependency));
 		}
 	}
+	void compareWith(const Json &prior) { priorReferences = &prior; }
 	const Json &references() const { return recorded; }
 	const Scopes &scopes() const { return queryScopes; }
 	const auto &variants() const { return selectedVariants; }
@@ -259,6 +260,7 @@ class IncrementalInferenceProducts : public InferenceProductHooks {
 	InferenceClassSnapshot *discardedClasses = nullptr;
 	InferenceStorageIdentities *discardedStorage = nullptr;
 	std::map<Scope, std::vector<Diagnostic>, std::owner_less<Scope>> pendingDiagnostics;
+	const Json *priorReferences = nullptr;
 	Json recorded = Json::object();
 	Json queryInputProofs = Json::object();
 	Json retainedReferences = Json::object(), retainedUnits = Json::object();

@@ -25,56 +25,146 @@ std::string sourceMatchInputs(const Json &projection, const std::string &path) {
 	return products;
 }
 
-Json patternNodeIdentity(const PatternTreeNode *node) {
-	Json path = Json::array();
-	for (const PatternTreeNode *current = node; current && current->parentNode; current = current->parentNode)
-		path.push_back(Json::array({static_cast<int>(current->type), current->text, current->isArgumentPack}));
-	std::reverse(path.begin(), path.end());
-	return path;
-}
+// Stream the canonical JSON used by the on-disk fingerprint. Object members
+// follow Json's sorted key order. A trie node has one immutable path during
+// projection, even when many nested matches refer to it.
+class ResolvedMatchWriter {
+  public:
+	explicit ResolvedMatchWriter(const std::map<const Section *, std::string> &paths) : paths(paths) {}
 
-Json resolvedMatchIdentity(const PatternMatch &match, const std::map<const Section *, std::string> &paths) {
-	Json definitions = Json::array();
-	for (const PatternDefinition *definition : match.matchingDefinitions)
-		definitions.push_back(Json::array({paths.at(definition->section), definition->toString()}));
-	Json passed = Json::array();
-	for (const PatternTreeNode *node : match.nodesPassed)
-		passed.push_back(patternNodeIdentity(node));
-	Json variables = Json::array();
-	for (const VariableMatch &variable : match.discoveredVariables)
-		variables.push_back(Json::array({variable.name, variable.lineStartPos, variable.lineEndPos}));
-	Json literals = Json::array();
-	for (const AcceptedLiteralMatch &literal : match.acceptedLiterals)
-		literals.push_back(patternNodeIdentity(literal.node));
-	Json children = Json::array();
-	for (const PatternMatch &child : match.subMatches)
-		children.push_back(resolvedMatchIdentity(child, paths));
-	Json arguments = Json::array();
-	for (const MatchedArgument &argument : match.orderedArguments) {
-		Json expression = nullptr;
-		if (argument.expression) {
-			Range range = argument.expression.range();
-			expression = Json::array({range.start(), range.end(), std::string(range.subString)});
+	std::string fingerprint(const PatternReference &reference) {
+		bytes.clear();
+		bytes += '[';
+		string(reference.pattern.text);
+		bytes += ',';
+		number(static_cast<int>(reference.patternType));
+		bytes += ',';
+		number(static_cast<int>(reference.purpose));
+		bytes += ',';
+		if (reference.match)
+			match(*reference.match);
+		else {
+			bytes += "null";
+			if (reference.patternElements.size() == 1 &&
+				reference.patternElements.front().type == PatternElement::Type::Variable) {
+				bytes += ',';
+				string(reference.patternElements.front().text);
+			}
 		}
-		arguments.push_back(
-			Json::array(
-				{argument.argumentIndex, static_cast<int>(argument.kind), argument.itemIndex, argument.isPackElement,
-				 expression}
-			)
-		);
+		bytes += ']';
+		return digest(bytes);
 	}
-	return Json{
-		{"end", patternNodeIdentity(match.matchedEndNode)},
-		{"definitions", std::move(definitions)},
-		{"start", match.lineStartPos},
-		{"finish", match.lineEndPos},
-		{"passed", std::move(passed)},
-		{"variables", std::move(variables)},
-		{"literals", std::move(literals)},
-		{"children", std::move(children)},
-		{"arguments", std::move(arguments)}
-	};
-}
+
+  private:
+	template <class T> void number(T value) {
+		char buffer[std::numeric_limits<T>::digits10 + 3];
+		auto result = std::to_chars(std::begin(buffer), std::end(buffer), value);
+		bytes.append(buffer, result.ptr);
+	}
+
+	void string(std::string_view value) {
+		// Delegate escaping and UTF-8 validation to the cache's JSON codec.
+		if (std::ranges::any_of(value, [](unsigned char ch) {
+			return ch < 0x20 || ch >= 0x80 || ch == '"' || ch == '\\';
+		})) {
+			bytes += Json(value).dump();
+			return;
+		}
+		bytes += '"';
+		bytes += value;
+		bytes += '"';
+	}
+
+	template <typename Range, typename Write> void array(const Range &values, Write write) {
+		bytes += '[';
+		bool first = true;
+		for (const auto &value : values) {
+			if (!first)
+				bytes += ',';
+			first = false;
+			write(value);
+		}
+		bytes += ']';
+	}
+
+	void node(const PatternTreeNode *value) {
+		auto [entry, added] = nodePaths.try_emplace(value);
+		if (added) {
+			Json path = Json::array();
+			for (auto *current = value; current && current->parentNode; current = current->parentNode)
+				path.push_back(Json::array({static_cast<int>(current->type), current->text, current->isArgumentPack}));
+			std::reverse(path.begin(), path.end());
+			entry->second = path.dump();
+		}
+		bytes += entry->second;
+	}
+
+	void match(const PatternMatch &value) {
+		bytes += R"({"arguments":)";
+		array(value.orderedArguments, [&](const MatchedArgument &argument) {
+			bytes += '[';
+			number(argument.argumentIndex);
+			bytes += ',';
+			number(static_cast<int>(argument.kind));
+			bytes += ',';
+			number(argument.itemIndex);
+			bytes += argument.isPackElement ? ",true," : ",false,";
+			if (argument.expression) {
+				Range range = argument.expression.range();
+				bytes += '[';
+				number(range.start());
+				bytes += ',';
+				number(range.end());
+				bytes += ',';
+				string(range.subString);
+				bytes += ']';
+			} else
+				bytes += "null";
+			bytes += ']';
+		});
+		bytes += R"(,"children":)";
+		array(value.subMatches, [&](const PatternMatch &child) {
+			match(child);
+		});
+		bytes += R"(,"definitions":)";
+		array(value.matchingDefinitions, [&](const PatternDefinition *definition) {
+			auto [entry, added] = definitions.try_emplace(definition);
+			if (added)
+				entry->second = Json::array({paths.at(definition->section), definition->toString()}).dump();
+			bytes += entry->second;
+		});
+		bytes += R"(,"end":)";
+		node(value.matchedEndNode);
+		bytes += R"(,"finish":)";
+		number(value.lineEndPos);
+		bytes += R"(,"literals":)";
+		array(value.acceptedLiterals, [&](const AcceptedLiteralMatch &literal) {
+			node(literal.node);
+		});
+		bytes += R"(,"passed":)";
+		array(value.nodesPassed, [&](const PatternTreeNode *passed) {
+			node(passed);
+		});
+		bytes += R"(,"start":)";
+		number(value.lineStartPos);
+		bytes += R"(,"variables":)";
+		array(value.discoveredVariables, [&](const VariableMatch &variable) {
+			bytes += '[';
+			string(variable.name);
+			bytes += ',';
+			number(variable.lineStartPos);
+			bytes += ',';
+			number(variable.lineEndPos);
+			bytes += ']';
+		});
+		bytes += '}';
+	}
+
+	const std::map<const Section *, std::string> &paths;
+	std::unordered_map<const PatternTreeNode *, std::string> nodePaths;
+	std::unordered_map<const PatternDefinition *, std::string> definitions;
+	std::string bytes;
+};
 
 struct ResolvedReferenceMatches {
 	std::string fingerprint;
@@ -110,6 +200,7 @@ ResolvedReferenceMatches resolvedReferenceMatches(
 	std::vector<std::string_view> identities;
 	newIdentities.reserve(references.size());
 	identities.reserve(references.size());
+	ResolvedMatchWriter writer(paths);
 	for (const PatternReference *reference : references) {
 		std::optional<std::string_view> key = reference->match ? matcherCache.resultKey(reference) : std::nullopt;
 		auto old = key ? priorByKey.find(*key) : priorByKey.end();
@@ -123,14 +214,7 @@ ResolvedReferenceMatches resolvedReferenceMatches(
 				continue;
 			}
 		}
-		Json identity = Json::array(
-			{reference->pattern.text, static_cast<int>(reference->patternType), static_cast<int>(reference->purpose)}
-		);
-		identity.push_back(reference->match ? resolvedMatchIdentity(*reference->match, paths) : Json(nullptr));
-		if (!reference->match && reference->patternElements.size() == 1 &&
-			reference->patternElements.front().type == PatternElement::Type::Variable)
-			identity.push_back(reference->patternElements.front().text);
-		newIdentities.push_back(digest(identity.dump()));
+		newIdentities.push_back(writer.fingerprint(*reference));
 		identities.push_back(newIdentities.back());
 	}
 	return {matcherCache.recordMatchIdentities(identities), matcherCache.recordReferenceKeys(references)};
@@ -175,5 +259,6 @@ savedReferenceKeys(const Json &projection, IncrementalMatcherCache &matcherCache
 	if (projection.at("match_entries").contains(path))
 		return matcherCache.restoreReferenceKeys(projection.at("match_entries").at(path).get_ref<const std::string &>());
 	const Json &outlines = projection.at("matcher_projection").at("on_demand_outlines");
-	return outlines.contains(path) ? matcherCache.restoreReferenceKeys(outlines.at(path).get_ref<const std::string &>()) : nullptr;
+	return outlines.contains(path) ? matcherCache.restoreReferenceKeys(outlines.at(path).get_ref<const std::string &>())
+								   : nullptr;
 }

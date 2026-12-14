@@ -320,7 +320,7 @@ assert.equal(
 );
 assert.deepEqual(
   vcpkgManifest.dependencies.map((dependency) => typeof dependency === "string" ? dependency : dependency.name).sort(),
-  ["freetype", "glfw3", "nlohmann-json", "spirv-tools", "vulkan"],
+  ["freetype", "glfw3", "jemalloc", "nlohmann-json", "spirv-tools", "vulkan"],
 );
 assert.deepEqual(
   vcpkgManifest.dependencies.find((dependency) => dependency.name === "spirv-tools").features,

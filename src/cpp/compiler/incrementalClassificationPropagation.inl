@@ -19,6 +19,19 @@ bool IncrementalClassification::canReuse(Unit &unit) {
 		// These bodies never contributed evidence to parameter classification.
 		return references && references->size() == unit.referenceCount;
 	}
+	const Json &partialBodies = matcher.at("partial_body_units");
+	if (partialBodies.contains(unit.path)) {
+		const auto &key = partialBodies.at(unit.path).get_ref<const std::string &>();
+		if (auto resolved = cache.restoreBodyResolution(key)) {
+			for (const auto &reference : *resolved) {
+				if (!reference.matchKey.empty() && !cache.contains(reference.matchKey))
+					return false;
+				unit.partialBodyEagerIndices.push_back(reference.referenceIndex);
+			}
+			return true;
+		}
+		return false;
+	}
 	if (!matcher.at("body_units").contains(unit.path) ||
 		!cache.contains(matcher.at("body_units").at(unit.path).get_ref<const std::string &>()))
 		return false;

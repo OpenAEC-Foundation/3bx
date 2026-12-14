@@ -22,6 +22,7 @@ tests/required/*/main
 
 node_modules
 src/web/ide/public/compiler/*
+!src/web/ide/public/compiler/jemalloc-LICENSE.txt
 !src/web/ide/public/compiler/dynlex_web.js
 !src/web/ide/public/compiler/dynlex_web.wasm
 !src/web/ide/public/compiler/dynlex_wgsl_translator.wasm

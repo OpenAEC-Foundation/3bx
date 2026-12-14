@@ -37,6 +37,11 @@ cache location instead. Build that toolchain independently with:
 ./scripts/build_llvm.sh native
 ```
 
+Native and browser compiler builds link jemalloc by default. On Windows,
+jemalloc supplies the compiler's C++ allocation operators and the CRT manages
+its C buffers. Configure with `-DDYNLEX_USE_JEMALLOC=OFF` for allocator
+comparisons or AddressSanitizer builds.
+
 The normal build uses `-O2` while retaining debug information and compiler
 invariants. Use `./scripts/build.sh --debug` when an unoptimized executable is
 needed for source-level debugging.

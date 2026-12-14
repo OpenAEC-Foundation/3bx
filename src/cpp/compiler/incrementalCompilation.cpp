@@ -27,6 +27,7 @@
 #include "incrementalUnitSelection.h"
 #include "inferenceFailure.h"
 #include "inferenceProductHooks.h"
+#include "inferenceRecordIdentity.h"
 #include "inferenceSummaryTypes.h"
 #include "lsp/fileSystem.h"
 #include "lsp/sourceFile.h"
@@ -84,6 +85,7 @@
 #include <array>
 #include <bit>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <deque>
 #include <exception>
@@ -91,6 +93,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -106,6 +109,7 @@ namespace {
 using Json = nlohmann::json;
 using dynlex::incremental::forEachInferenceSummaryType;
 using dynlex::incremental::remapInferenceSummaryTypes;
+using dynlex::incremental::sameInferenceRecord;
 namespace fs = std::filesystem;
 constexpr uintmax_t maximumEntryBytes = IncrementalCacheEntry::maximumBytes;
 using Clock = std::chrono::steady_clock;
@@ -696,6 +700,7 @@ bool compileIncrementally(
 			statistics.matcherRestoreMilliseconds = matcherCache.restoreTimeMilliseconds();
 			context.reuseMatcherResult = {};
 			context.recordMatcherResult = {};
+			context.commitMatcherResult = {};
 			context.prepareDeferredMatcherReplay = {};
 			context.restoreDeferredBodyUnits = {};
 			context.preparePrecedenceMatcherReplay = {};

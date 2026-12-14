@@ -1,3 +1,25 @@
+struct FailedMatch {
+	MatchDependencies observations;
+	size_t indexRevision;
+};
+using FailedMatchDependencies = std::unordered_map<PatternReference *, FailedMatch>;
+
+static bool matchDependenciesChanged(const MatchDependencies &dependencies) {
+	return std::ranges::any_of(dependencies, [](const MatchDependency &dependency) {
+		switch (dependency.kind) {
+		case MatchDependency::Kind::Endpoint:
+			return dependency.node->endpointRevision != dependency.endpointRevision;
+		case MatchDependency::Kind::ArgumentChild:
+			return dependency.node->argumentChild != nullptr;
+		case MatchDependency::Kind::ArgumentPackChild:
+			return dependency.node->argumentPackChild != nullptr;
+		case MatchDependency::Kind::LiteralChild:
+			return dependency.node->literalChildren.contains(dependency.literal);
+		}
+		crashCompilerBug("unknown failed match dependency kind");
+	});
+}
+
 // A failed reference waits on the trie edges and endpoints observed by its
 // matcher. Tree insertion wakes only references whose recorded condition
 // actually changed; the current matcher still makes the final decision.
@@ -6,11 +28,11 @@ class FailedReferenceWorklist {
 	explicit FailedReferenceWorklist(FailedMatchDependencies &dependencies) : dependencies(dependencies) {}
 
 	void park(PatternReference *reference) {
-		const auto &failed = dependencies.at(reference);
+		const auto &observations = dependencies.at(reference).observations;
 		if (seen.insert(reference).second)
 			blocked.push_back(reference);
 		waiting.insert(reference);
-		for (const MatchDependency &dependency : failed)
+		for (const MatchDependency &dependency : observations)
 			watchers[{dependency.node, dependency.kind, dependency.literal}].push_back(reference);
 	}
 
@@ -102,7 +124,7 @@ class FailedReferenceWorklist {
 		if (found == watchers.end())
 			return;
 		for (PatternReference *reference : found->second) {
-			if (waiting.contains(reference) && matchDependenciesChanged(dependencies.at(reference)))
+			if (waiting.contains(reference) && matchDependenciesChanged(dependencies.at(reference).observations))
 				wake(reference);
 		}
 	}

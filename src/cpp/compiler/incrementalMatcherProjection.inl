@@ -91,6 +91,7 @@ struct InitialMatcherProjection {
 			{"source_match_results", Json::object()},
 			{"constraint_sources", Json::object()},
 			{"body_units", Json::object()},
+			{"partial_body_units", Json::object()},
 			{"on_demand_outlines", Json::object()},
 			{"final_body_units", Json::object()},
 			{"header_definitions", Json::object()},
@@ -178,8 +179,8 @@ struct InitialMatcherProjection {
 		return headers;
 	}
 
-	void captureSourceMatchResults(Json &product,
-		const std::string &path, const std::vector<PatternReference *> &references, const Json &expanded,
+	void captureSourceMatchResults(
+		Json &product, const std::string &path, const std::vector<PatternReference *> &references, const Json &expanded,
 		const std::map<const Section *, std::string> &paths, IncrementalMatcherCache &matcherCache, bool retained = false
 	) {
 		const Json &entries = product.at("source_match_units").at(path);
@@ -225,6 +226,13 @@ struct InitialMatcherProjection {
 					// These reference identities describe the outline alone. A
 					// settled body result is recorded separately after demand.
 					value.at("on_demand_outlines")[owner.path] = matcherCache.recordReferenceKeys(owner.references);
+				} else {
+					std::vector<std::pair<size_t, PatternReference *>> resolved;
+					for (size_t index = 0; index < owner.references.size(); index++)
+						if (owner.references[index]->resolved)
+							resolved.emplace_back(index, owner.references[index]);
+					if (auto key = matcherCache.recordBodyResolution(resolved))
+						value.at("partial_body_units")[owner.path] = std::move(*key);
 				}
 				continue;
 			}
@@ -287,8 +295,8 @@ struct InitialMatcherProjection {
 		IncrementalMatcherCache &matcherCache
 	) {
 		if (owner.demandEligible && std::ranges::all_of(owner.references, [](const PatternReference *reference) {
-				return reference->resolved;
-			})) {
+			return reference->resolved;
+		})) {
 			std::vector<std::pair<size_t, PatternReference *>> references;
 			for (size_t index = 0; index < owner.references.size(); index++)
 				references.emplace_back(index, owner.references[index]);

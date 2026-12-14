@@ -185,6 +185,8 @@ class IncrementalBodyDemand {
 	std::vector<ParseContext::RestoredBodyReference>
 	restore(std::vector<BodyResolutionUnit> &units, std::string_view tree, std::list<PatternReference *> &references) {
 		std::erase_if(units, [&](BodyResolutionUnit &unit) {
+			if (unit.partial)
+				return false;
 			if (unit.finalOnly) {
 				if (context.retainedSourceOwners.contains(unit.section))
 					context.pendingBodyMatches.try_emplace(unit.section);
@@ -209,14 +211,13 @@ class IncrementalBodyDemand {
 		if (finalCandidates.empty() || context.pendingBodyMatches.empty() ||
 			prior->at("precedence_signature") != cache.precedenceSignature())
 			return true;
-		auto changes = paths.compare(
-			prior->at("final_matcher_tree").get_ref<const std::string &>(), matcherTreeSignature(context)
-		);
+		auto changes =
+			paths.compare(prior->at("final_matcher_tree").get_ref<const std::string &>(), matcherTreeSignature(context));
 		for (auto &unit : finalCandidates) {
 			auto pendingBody = context.pendingBodyMatches.find(unit.section);
 			if (pendingBody == context.pendingBodyMatches.end() ||
-				(changes && changes->mayAffect(
-								*unit.section, &prior->at("matcher_projection").at("numeric_spellings").at(unit.path))) ||
+				(changes &&
+				 changes->mayAffect(*unit.section, &prior->at("matcher_projection").at("numeric_spellings").at(unit.path))) ||
 				!cache.retainBodyResolutionDependencies(unit.key))
 				continue;
 			if (context.retainedSourceOwners.contains(unit.section)) {
@@ -227,7 +228,9 @@ class IncrementalBodyDemand {
 				continue;
 			}
 			auto decoded = cache.restoreBodyResolution(unit.key);
-			requireCompilerInvariant(decoded && decoded->size() == unit.references.size(), "settled body lost its match product");
+			requireCompilerInvariant(
+				decoded && decoded->size() == unit.references.size(), "settled body lost its match product"
+			);
 			std::unordered_map<const PatternReference *, size_t> indices;
 			for (size_t index = 0; index < unit.references.size(); index++)
 				indices.emplace(unit.references[index], index);

@@ -89,9 +89,13 @@ void compileWithMatcher(const std::string &uri, LspAnalysisResult &result, const
 		result.matcherComputations++;
 		matcher.record(reference, options, match, dependencies);
 	};
+	context.commitMatcherResult = [&](PatternReference &reference) {
+		matcher.commit(reference);
+	};
 	auto detach = llvm::scope_exit([&]() {
 		context.reuseMatcherResult = {};
 		context.recordMatcherResult = {};
+		context.commitMatcherResult = {};
 	});
 	result.syntax = compileWithParsedSyntaxProducts(context, previous ? previous->syntax.products : nullptr, [&] {
 		return compile(uri, context);

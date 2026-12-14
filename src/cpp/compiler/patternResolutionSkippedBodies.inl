@@ -2,11 +2,11 @@ using SkippedCachedBodies = std::unordered_map<Section *, std::vector<PatternRef
 
 static void skipCachedBodyReferences(
 	ParseContext &context, std::list<PatternReference *> &bodyReferences, SkippedCachedBodies &skipped,
-	std::vector<PatternReference *> &definitionReferences
+	std::vector<PatternReference *> &definitionReferences, std::unordered_set<const PatternReference *> &keepEager
 ) {
 	if (!context.selectCachedBodiesForResolutionReuse)
 		return;
-	std::vector<Section *> selected = context.selectCachedBodiesForResolutionReuse();
+	std::vector<Section *> selected = context.selectCachedBodiesForResolutionReuse(keepEager);
 	std::unordered_set<Section *> owners(selected.begin(), selected.end());
 	for (Section *owner : selected)
 		if (context.retainedSourceOwners.contains(owner)) {
@@ -65,7 +65,8 @@ static void deferSkippedBodyReferences(
 // has no direct call. Later inference can request it through a function value.
 static void replayCachedBodies(
 	ParseContext &context, std::list<PatternReference *> &deferred, SkippedCachedBodies &skipped,
-	std::unordered_set<PatternReference *> &declarationIndependent
+	std::unordered_set<PatternReference *> &declarationIndependent,
+	const std::unordered_set<const PatternReference *> &keepEager
 ) {
 	if (skipped.empty())
 		return;
@@ -86,5 +87,7 @@ static void replayCachedBodies(
 	size_t before = deferred.size();
 	deferSkippedBodyReferences(context, deferred, skipped, sections);
 	if (context.options.bodyCheckMode != BodyCheckMode::All)
-		declarationIndependent.insert(std::next(deferred.begin(), before), deferred.end());
+		for (auto reference = std::next(deferred.begin(), before); reference != deferred.end(); ++reference)
+			if (!keepEager.contains(*reference))
+				declarationIndependent.insert(*reference);
 }

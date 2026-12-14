@@ -3,6 +3,7 @@
   "dependencies": [
     "freetype",
     "glfw3",
+    "jemalloc",
     "nlohmann-json",
     {
       "name": "spirv-tools",

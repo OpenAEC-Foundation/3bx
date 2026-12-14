@@ -185,26 +185,7 @@ bool definitionCouldMatchReference(const PatternDefinition &definition, const Pa
 	return false;
 }
 
-using FailedMatchDependencies = std::unordered_map<PatternReference *, MatchDependencies>;
-
 #include "patternResolutionDefinitionPreparation.inl"
-
-static bool matchDependenciesChanged(const MatchDependencies &dependencies) {
-	return std::ranges::any_of(dependencies, [](const MatchDependency &dependency) {
-		switch (dependency.kind) {
-		case MatchDependency::Kind::Endpoint:
-			return dependency.node->endpointRevision != dependency.endpointRevision;
-		case MatchDependency::Kind::ArgumentChild:
-			return dependency.node->argumentChild != nullptr;
-		case MatchDependency::Kind::ArgumentPackChild:
-			return dependency.node->argumentPackChild != nullptr;
-		case MatchDependency::Kind::LiteralChild:
-			return dependency.node->literalChildren.contains(dependency.literal);
-		}
-		crashCompilerBug("unknown failed match dependency kind");
-	});
-}
-
 #include "patternResolutionFailedWorklist.inl"
 
 static bool isArgumentExpressionReference(const PatternReference *reference) {
@@ -259,7 +240,12 @@ static bool resolveReferences(
 		PatternMatch *match = nullptr;
 		MatchDependencies dependencies;
 		auto failedMatch = failedMatchDependencies.find(reference);
-		bool shouldRetry = failedMatch == failedMatchDependencies.end() || matchDependenciesChanged(failedMatch->second);
+		bool shouldRetry = failedMatch == failedMatchDependencies.end();
+		if (!shouldRetry) {
+			const auto &[observations, indexRevision] = failedMatch->second;
+			shouldRetry =
+				observations.empty() ? indexRevision != context.patternIndexRevision : matchDependenciesChanged(observations);
+		}
 		if (shouldRetry) {
 			if (failedMatch != failedMatchDependencies.end())
 				failedMatchDependencies.erase(failedMatch);
@@ -354,7 +340,9 @@ static bool resolveReferences(
 			if ((!isArgumentExpressionReference(reference) && !isDataSectionBodyReference(*reference)) ||
 				(!allowUnmatchedVariables && !findEnclosingParameterCandidate(reference, varName))) {
 				if (shouldRetry)
-					failedMatchDependencies.emplace(reference, std::move(dependencies));
+					failedMatchDependencies.emplace(
+						reference, FailedMatch{std::move(dependencies), context.patternIndexRevision}
+					);
 				if (failedWorklist) {
 					failedWorklist->park(reference);
 					return true;
@@ -374,12 +362,14 @@ static bool resolveReferences(
 			TRACE_RESOLUTION(std::string(phase) + " resolved-as-variable " + referenceTraceId(reference));
 			resolvedAny = true;
 		} else if (shouldRetry) {
-			failedMatchDependencies.emplace(reference, std::move(dependencies));
+			failedMatchDependencies.emplace(reference, FailedMatch{std::move(dependencies), context.patternIndexRevision});
 		}
 		if (failedWorklist && !reference->resolved) {
 			failedWorklist->park(reference);
 			return true;
 		}
+		if (reference->resolved && context.matchingBodyOnDemand && context.commitMatcherResult)
+			context.commitMatcherResult(*reference);
 		return reference->resolved;
 	});
 	return resolvedAny;
@@ -455,7 +445,8 @@ bool resolvePatterns(ParseContext &context) {
 	context.mainSection->collectPatternReferencesAndSections(bodyReferences, globalReferences, unResolvedSections);
 	std::vector<PatternReference *> definitionReferences(bodyReferences.begin(), bodyReferences.end());
 	SkippedCachedBodies skippedCachedBodies;
-	skipCachedBodyReferences(context, bodyReferences, skippedCachedBodies, definitionReferences);
+	std::unordered_set<const PatternReference *> keepEager;
+	skipCachedBodyReferences(context, bodyReferences, skippedCachedBodies, definitionReferences, keepEager);
 	std::list<PatternReference *> deferredBodyReferences;
 	std::unordered_set<PatternReference *> declarationIndependent;
 	for (auto reference = bodyReferences.begin(); reference != bodyReferences.end();) {
@@ -581,6 +572,7 @@ bool resolvePatterns(ParseContext &context) {
 		if (context.demandBodiesForDefinition)
 			context.demandBodiesForDefinition(*definition);
 		context.patternTrees[(size_t)treeType]->addPatternDefinition(definition, treeType);
+		context.patternIndexRevision++;
 		failedBodyWorklist.notifyAddedDefinition(*definition);
 		TRACE_RESOLUTION("add " + definitionTraceId(definition) + " tree=" + std::to_string((int)treeType));
 		invalidateStaleMatches(definition, treeType);
@@ -615,6 +607,7 @@ bool resolvePatterns(ParseContext &context) {
 		tree->removePatternDefinition(&definition);
 		mutation();
 		tree->addPatternDefinition(&definition, treeType);
+		context.patternIndexRevision++;
 		TRACE_RESOLUTION("reindex " + definitionTraceId(&definition) + " tree=" + std::to_string((int)treeType));
 		invalidateStaleMatches(&definition, treeType);
 		staleInvalidationOccurred = true;
@@ -856,7 +849,8 @@ bool resolvePatterns(ParseContext &context) {
 			emitUnresolvedPatternDiagnostics();
 			return false;
 		}
-		replayCachedBodies(context, deferredBodyReferences, skippedCachedBodies, declarationIndependent);
+		context.compilationStage = ParseContext::CompilationStage::IndexedPatternDefinitions;
+		replayCachedBodies(context, deferredBodyReferences, skippedCachedBodies, declarationIndependent, keepEager);
 		if (context.prepareDeferredMatcherReplay && context.patternPrecedenceRevision == 0)
 			context.prepareDeferredMatcherReplay(deferredBodyReferences);
 		{
@@ -913,18 +907,21 @@ bool resolvePatterns(ParseContext &context) {
 	};
 
 	int precedencePass = 0;
+	auto commitMatches = [&](auto &&self, Section &section, bool beforePrecedence) -> void {
+		for (PatternReference *reference : section.patternReferences) {
+			if (!beforePrecedence || precedencePass == 0)
+				context.commitMatcherResult(*reference);
+			if (beforePrecedence)
+				reference->initialMatcherKey = precedencePass == 0 ? reference->incrementalMatcherKey : "";
+		}
+		for (Section *child : section.children)
+			self(self, *child, beforePrecedence);
+	};
 	while (true) {
 		if (!resolveReferencesAndDefinitions())
 			return false;
-		if (context.recordMatcherResult) {
-			const auto captureInitialKeys = [&](auto &&self, Section *section) -> void {
-				for (PatternReference *reference : section->patternReferences)
-					reference->initialMatcherKey = precedencePass == 0 ? reference->incrementalMatcherKey : "";
-				for (Section *child : section->children)
-					self(self, child);
-			};
-			captureInitialKeys(captureInitialKeys, context.mainSection);
-		}
+		if (context.commitMatcherResult)
+			commitMatches(commitMatches, *context.mainSection, true);
 		if (precedencePass == 0 && !prepareDeferredSectionBodies(context))
 			return false;
 		auto precedenceStart = ResolutionClock::now();
@@ -980,11 +977,14 @@ bool resolvePatterns(ParseContext &context) {
 			return false;
 		}
 	}
+	if (context.commitMatcherResult)
+		commitMatches(commitMatches, *context.mainSection, false);
 
 	emitExplicitDefinitionParameterAmbiguityWarnings(context);
 	for (const auto &[owner, references] : context.pendingBodyMatches)
 		context.bodyReferencesDeferredToInference += context.retainedSourceOwners.contains(owner)
-			? context.retainedSourceOwners.at(owner).referenceCount : references.size();
+														 ? context.retainedSourceOwners.at(owner).referenceCount
+														 : references.size();
 	// Expand and bind completed bodies. Pending bodies do both on demand.
 	context.sourceSyntaxResolutionComplete = true;
 	for (CodeLine *line : context.codeLines) {

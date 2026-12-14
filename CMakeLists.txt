@@ -6,6 +6,7 @@ include(cmake/ProjectVersion.cmake)
 project (dynlex VERSION ${DYNLEX_VERSION})
 
 include(GNUInstallDirs)
+include(cmake/CompilerAllocator.cmake)
 
 if(WIN32)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -472,6 +473,7 @@ if(NOT EMSCRIPTEN)
     add_dependencies(dynlex_compiler_objects dynlex_runtime)
     add_executable (${PROJECT_NAME} src/cpp/main.cpp $<TARGET_OBJECTS:dynlex_compiler_objects>
                                     ${PROJECT_HEADERS} ${PROJECT_CONFIGS})
+    dynlex_link_compiler_allocator(${PROJECT_NAME})
     add_dependencies(${PROJECT_NAME} dynlex_runtime)
     target_compile_definitions(${PROJECT_NAME} PRIVATE
         DYNLEX_RUNTIME_LIBRARY_BUILD_PATH="${DYNLEX_RUNTIME_LIBRARY_BUILD_PATH}"
@@ -710,6 +712,7 @@ if(DYNLEX_WEB)
     list(FILTER DYNLEX_WEB_SOURCES EXCLUDE REGEX "src/cpp/compiler/codegen/native\\.cpp$")
 
     add_executable(dynlex_web ${DYNLEX_WEB_SOURCES} ${PROJECT_HEADERS} ${PROJECT_CONFIGS})
+    dynlex_link_compiler_allocator(dynlex_web)
     set_target_properties(dynlex_web PROPERTIES
         OUTPUT_NAME "dynlex_web"
         SUFFIX ".js"
@@ -770,6 +773,9 @@ if(WIN32)
 endif()
 
 if(TARGET ${PROJECT_NAME})
+    if(DYNLEX_USE_JEMALLOC)
+        install(FILES src/web/ide/public/compiler/jemalloc-LICENSE.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/dynlex/licenses)
+    endif()
     install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 if(TARGET dynlex_runtime)

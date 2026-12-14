@@ -338,7 +338,7 @@ jobs:
         run: |
           . scripts/llvm_toolchain.sh
           tar -C "$DYNLEX_LLVM_WEB_INSTALL_DIR/.." -czf "$RUNNER_TEMP/llvm-web.tar.gz" install
-          tar -C src/web/ide/public/compiler -czf "$RUNNER_TEMP/dynlex-web-compiler.tar.gz" dynlex_web.js dynlex_web.wasm dynlex_wgsl_translator.wasm
+          tar -C src/web/ide/public/compiler -czf "$RUNNER_TEMP/dynlex-web-compiler.tar.gz" dynlex_web.js dynlex_web.wasm dynlex_wgsl_translator.wasm jemalloc-LICENSE.txt
           python3 scripts/package_web_compiler.py --output "$RUNNER_TEMP/dynlex-web-sdk.zip"
           sha256sum "$RUNNER_TEMP/llvm-web.tar.gz" "$RUNNER_TEMP/dynlex-web-compiler.tar.gz" "$RUNNER_TEMP/dynlex-web-sdk.zip"
 

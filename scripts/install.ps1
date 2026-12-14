@@ -342,7 +342,7 @@ function Ensure-Vcpkg {
     $manifestDependencies = @($manifest.dependencies | ForEach-Object {
         if ($_ -is [string]) { $_ } else { $_.name }
     })
-    foreach ($dependency in @("freetype", "glfw3", "nlohmann-json", "spirv-tools", "vulkan")) {
+    foreach ($dependency in @("freetype", "glfw3", "jemalloc", "nlohmann-json", "spirv-tools", "vulkan")) {
         if ($dependency -notin $manifestDependencies) {
             throw "vcpkg.json is missing required dependency '$dependency'."
         }

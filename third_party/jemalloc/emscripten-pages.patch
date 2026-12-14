@@ -1,0 +1,41 @@
+--- a/src/pages.c
++++ b/src/pages.c
+@@ -286,6 +286,19 @@
+ 	assert(alignment >= PAGE);
+ 	assert(ALIGNMENT_ADDR2BASE(addr, alignment) == addr);
+ 
++#ifdef __EMSCRIPTEN__
++	/* The single-threaded compiler owns the program break. sbrk grows the
++	 * Emscripten heap and refreshes the JavaScript views after memory.grow. */
++	uintptr_t top = (uintptr_t)sbrk(0);
++	size_t padding = -top & (alignment - 1);
++	if ((addr != NULL && (uintptr_t)addr != top + padding)
++	    || size > INTPTR_MAX - padding
++	    || sbrk((intptr_t)(padding + size)) == (void *)-1) {
++		return NULL;
++	}
++	*commit = true;
++	return (void *)(top + padding);
++#endif
+ #if defined(__FreeBSD__) && defined(MAP_EXCL)
+ 	/*
+ 	 * FreeBSD has mechanisms both to mmap at specific address without
+@@ -348,7 +361,9 @@
+ 	assert(PAGE_ADDR2BASE(addr) == addr);
+ 	assert(PAGE_CEILING(size) == size);
+ 
++#ifndef __EMSCRIPTEN__
+ 	os_pages_unmap(addr, size);
++#endif
+ }
+ 
+ static bool
+@@ -911,7 +926,7 @@
+ 		mmap_flags |= MAP_NORESERVE;
+ 	}
+ #	endif
+-#elif defined(__NetBSD__)
++#elif defined(__NetBSD__) || defined(__EMSCRIPTEN__)
+ 	os_overcommits = true;
+ #else
+ 	os_overcommits = false;

@@ -11,7 +11,7 @@ if [[ ! -x "$COMPILER" ]]; then
     echo "ASan compiler not found at: $COMPILER"
     echo "Build it first, for example:"
     echo "  cmake -S . -B build-asan -G Ninja \\"
-    echo "    -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' \\"
+    echo "    -DDYNLEX_USE_JEMALLOC=OFF -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' \\"
     echo "    -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' && cmake --build build-asan -j"
     exit 1
 fi

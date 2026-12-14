@@ -1,4 +1,6 @@
 static void emitUnresolvedPatternReference(ParseContext &context, PatternReference *reference) {
+	if (context.commitMatcherResult)
+		context.commitMatcherResult(*reference);
 	Diagnostic diagnostic = reference->purpose == PatternReference::Purpose::TypeConstraint
 								? unknownTypeConstraintDiagnostic(context, reference->range(), reference->range().subString)
 								: Diagnostic(

@@ -9,7 +9,7 @@ from pathlib import Path
 def matcher_records(segment, kinds=None):
     """Inspect selected matcher records without reconstructing compiler objects."""
     packed = segment.read_bytes().split(b"\n", 2)[2]
-    header = b"DynLex matcher results v7\n"
+    header = b"DynLex matcher results v8\n"
     assert packed.startswith(header)
     position = len(header)
     result = {}
@@ -66,11 +66,91 @@ def check_matcher_fingerprint_work(root, build):
         assert edited[0]["matcher_cache_hits"] >= 1, "unrelated definition changed the reference's candidate fingerprint"
         assert edited[1:] == build(False, entry=main)[1:]
     check_matcher_segment_reuse(root, build)
+    check_settled_matcher_products(root, build)
+    check_mixed_body_resolution_reuse(root, build)
     check_classification_segment_eviction(root, build)
     check_precedence_rematch_work(root, build)
     check_body_matching_on_demand(root, build)
     check_body_check_modes(root, build)
     check_execution_matching_on_demand(root, build)
+
+
+def check_settled_matcher_products(root, build):
+    def failed_lookups(stats, failed=False):
+        manifest_path = Path(stats["cache_entry"])
+        if failed:
+            manifest_path = manifest_path.with_name(manifest_path.name.replace("program-", "errors-", 1))
+        manifest = json.loads(manifest_path.read_bytes().split(b"\n", 2)[2])
+        index = manifest_path.parent / f"matcher-{manifest['matcher_key']}.entry"
+        failures = []
+        for entry in json.loads(index.read_bytes().split(b"\n", 2)[2]).values():
+            segment = index.with_name(f"matcher-segment-{entry['payload']}.entry")
+            failures.extend(matcher_records(segment, {0}).values())
+        return failures
+
+    main = root / "settled_matcher_products.dl"
+    source = '''to get [scaled] input:
+    @intrinsic("return", @intrinsic("add", input, 1))
+to get [doubled] input:
+    @intrinsic("return", scaled input)
+@intrinsic("discard", "before")
+@intrinsic("return", @intrinsic("subtract", doubled 5, 6))
+'''
+    main.write_text(source)
+    cold = build(entry=main)
+    assert not failed_lookups(cold[0]), "signature discovery persisted a provisional missing lookup"
+
+    main.write_text(source.replace('"before"', '"after"'))
+    edited = build(entry=main)
+    assert edited[0]["classification_units_reused"] >= 2
+    assert edited[0]["body_resolution_match_computations"] == 0
+    assert edited[1:] == build(False, entry=main)[1:]
+
+    main = root / "settled_missing_lookup.dl"
+    missing = 'unresolved 1\n@intrinsic("discard", "before")\n'
+    main.write_text(missing)
+    failed = build(entry=main, success=False)
+    assert failed_lookups(failed[0], failed=True) == [b"\0"], "settled miss persisted search observations"
+    edited = missing.replace('"before"', '"after"')
+    main.write_text(edited)
+    reused = build(entry=main, success=False)
+    assert reused[0]["matcher_cache_hits"] == 1, "unrelated edit discarded a settled miss"
+    assert reused[1:] == build(False, entry=main, success=False)[1:]
+    main.write_text(edited + 'to unresolved {value}: @intrinsic("discard", value)\n')
+    assert build(entry=main)[1:] == build(False, entry=main)[1:]
+
+
+def check_mixed_body_resolution_reuse(root, build):
+    main = root / "mixed_body_resolution_reuse.dl"
+    source = '''to get [normalized] {value}:
+    @intrinsic("return", value)
+to [mixed] input:
+    @intrinsic("discard", normalized input)
+    delayed action
+@intrinsic("discard", "before")
+'''
+    main.write_text(source)
+    cold = build(entry=main)
+    assert cold[0]["body_resolution_match_computations"] > 0
+
+    edited = source.replace('"before"', '"after"')
+    main.write_text(edited)
+    warm = build(entry=main)
+    assert warm[0]["body_resolution_match_computations"] == 0, "unchanged early body matches were recomputed"
+    assert warm[1:] == build(False, entry=main)[1:]
+
+    main.write_text(edited + 'mixed 5\n')
+    demanded = build(entry=main, success=False)
+    assert f"{main.name}:5:5-19:" in demanded[1]
+    assert demanded[1:] == build(False, entry=main, success=False)[1:]
+
+    repaired = edited + 'to delayed action: @intrinsic("discard", 0)\nmixed 5\n'
+    main.write_text(repaired)
+    assert build(entry=main)[1:] == build(False, entry=main)[1:]
+    main.write_text(repaired + 'to get [normalized] [input]:\n    @intrinsic("return", 0)\n')
+    changed = build(entry=main, success=False)
+    assert "'input' isn't a parameter" in changed[1]
+    assert changed[1:] == build(False, entry=main, success=False)[1:]
 
 
 def check_precedence_rematch_work(root, build):

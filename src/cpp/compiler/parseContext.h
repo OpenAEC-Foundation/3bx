@@ -141,6 +141,7 @@ struct ParseContext {
 	// Installed by native incremental builds while the frontend is being compiled.
 	std::function<std::optional<PatternMatch *>(PatternReference *, MatchOptions, MatchDependencies *)> reuseMatcherResult;
 	std::function<void(PatternReference *, MatchOptions, const PatternMatch *, const MatchDependencies *)> recordMatcherResult;
+	std::function<void(PatternReference &)> commitMatcherResult;
 	std::function<void(std::list<PatternReference *> &)> prepareDeferredMatcherReplay;
 	std::function<std::vector<RestoredBodyReference>(std::list<PatternReference *> &)> restoreDeferredBodyUnits;
 	std::function<bool(const Section *)> deferredBodyResolution;
@@ -171,7 +172,7 @@ struct ParseContext {
 	void publishSourceVariableReferences();
 	void materializeSourceOwnerReferences(Section *owner);
 	std::function<void(const std::vector<PatternReference *> &)> preparePrecedenceMatcherReplay;
-	std::function<std::vector<Section *>()> selectCachedBodiesForResolutionReuse;
+	std::function<std::vector<Section *>(std::unordered_set<const PatternReference *> &)> selectCachedBodiesForResolutionReuse;
 	std::function<std::vector<Section *>()> invalidateCachedClassifications;
 	size_t cachedBodyResolutionReferencesSkipped = 0;
 	std::function<bool(Section &)> reuseInitialVariableLikeCounts;
@@ -268,6 +269,7 @@ struct ParseContext {
 	// - NotStarted: no compiler-owned artifacts are guaranteed to exist.
 	// - ImportedFiles: importedFiles, mainSourceFile, codeLines, and diagnostics gathered during file loading are valid.
 	// - AnalyzedSections: mainSection exists and the section tree / CodeLine.section assignments are valid.
+	// - IndexedPatternDefinitions: signature discovery has settled the declaration tree.
 	// - ResolvedFunctionPatterns: pattern definitions and references inside definition bodies are valid.
 	// - ResolvedGlobalPatterns: top-level pattern references are also valid.
 	// - ResolvedPatternPrecedence: syntax families and their precedence partial order are valid.
@@ -278,6 +280,7 @@ struct ParseContext {
 		NotStarted,
 		ImportedFiles,
 		AnalyzedSections,
+		IndexedPatternDefinitions,
 		ResolvedFunctionPatterns,
 		ResolvedGlobalPatterns,
 		ResolvedPatternPrecedence,
@@ -459,6 +462,8 @@ struct ParseContext {
 	// we use global pattern trees which can store multiple end nodes (exclusion based).
 	// this is to prevent having to search all pattern trees of every scope, or merging trees per scope.
 	PatternTreeNode *patternTrees[(int)SectionType::Count]{};
+	// In-memory only. A restored miss can be retried if the index changes during this resolution.
+	size_t patternIndexRevision = 0;
 	std::vector<std::unique_ptr<PatternFamily>> patternFamilies;
 	// Incremented when precedence families are rebuilt during pattern resolution.
 	std::uint64_t patternPrecedenceRevision = 0;

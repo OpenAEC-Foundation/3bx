@@ -383,6 +383,8 @@ generated functions. It stores declaration digests and content keys for only the
 reference tables that differ from the expanded projection. Both boundaries share
 content-addressed binary reference tables in the matcher store. A function's ordered
 resolved-match identities are another binary unit whose key is its match fingerprint.
+Fresh identities hash the canonical reference bytes in argument and submatch order.
+References in the same projection share serialized trie paths and definition identities.
 Unchanged functions carry these keys forward without copying or serializing their
 individual reference records. A changed function decodes only its previous tables
 and retains matching references' identities through string views. The matcher index
@@ -416,14 +418,23 @@ retain their result identities; equivalent expanded-function reference units sha
 the same product. A changed match, variable classification or argument grouping
 changes the semantic result fingerprint and propagates to its consumers.
 
-Incremental matcher keys reuse each parsed reference's candidate literal spellings and numeric literal arguments.
-Each indexed definition contributes to a tree of its required literal words. A reference fingerprints only
-the signatures whose words occur in its matcher input, including wildcard-start patterns. A new overload
-therefore invalidates a cached result when it could match that input, even if the previous result was a failure.
-Required-literal paths and query literals are sorted and unique, so candidate-signature traversal probes
-only literals after the current path's last literal. Each matcher request computes its input fingerprint
-once and carries it through result recording. `matcher_key_computations` and `matcher_signature_lookups`
-report fingerprint work separately from matcher executions.
+Signature discovery uses the ordinary in-memory worklist until declaration
+outputs settle. Cached parameter classifications that survive the declaration
+dependency checks seed that pass. The matcher skips persistent lookup work while
+these provisional definitions are being built. At the resolution boundaries it
+publishes the selected results. A resolved variable retains its binding as the
+result. A settled miss stores the outcome alone. The declaration fingerprints
+determine when that outcome can be reused. If the index changes again within the
+same resolution, the resolver retries the restored miss against the new index.
+
+Changed declaration products invalidate settled body units whose matches or
+candidate sets could change. Individual settled lookups use candidate fingerprints
+when a whole unit cannot replay. These fingerprints include the definition
+signatures whose required literals can occur in the reference, including numeric
+spellings and wildcard-start patterns. Adding an overload can invalidate a cached
+success or failure. Required-literal paths and query literals are sorted and
+unique. `matcher_key_computations` and `matcher_signature_lookups` report work on
+these fingerprints separately from matcher executions.
 Lexical scope is fingerprinted again for every lookup, so a new declaration can invalidate the previous match.
 Resolved declaration projections audit settled signature inputs once at the frontend boundary. A shared value
 stream describes identities, pattern elements, choices, implicit promotions, locality, conversions, return contracts
@@ -1849,9 +1860,11 @@ unchanged; its references remain on the ordinary resolution worklist.
 `classification_header_only_units_reused` counts these separate header restorations.
 After indexing, selected bodies rejoin the deferred worklist. A changed pattern tree
 validates each body's lookup dependencies rather than restarting the declaration
-phase. Affected references run the resolver; unaffected bodies replay their complete
-cached resolution before expression expansion and
-variable-group materialization. This preserves valid body trees for later
+phase. Bodies that mix eager and on-demand references save the settled subset with
+its source ordinals. If the declaration graph and source inputs still validate,
+the next build restores that subset and keeps the remaining references on demand.
+If the body match needs to run again, its previously eager references still resolve
+before inference. This preserves valid body trees for later
 function-value queries and keeps lexical bindings available to validation and
 inference. `cached_body_resolution_references_skipped` counts the early
 resolver visits bypassed by this replay. `classification_parameters_reused` and
@@ -2159,8 +2172,10 @@ Only a variant consumed by preinference or ordinary inference loads its record;
 retaining other variants does not expand their types or observed values.
 Each record interns its structural types, including nested class layouts,
 array elements, and callback signatures. Loading restores the identities used
-by inference validation and summary keys. Freshly inferred variants are encoded
-individually, and an unchanged interface reuses the same stored record.
+by inference validation and summary keys. A discarded trial captures its concrete
+variant directly. Publication compares its complete facts with prior records for
+that invocation before interning types and encoding a new summary. Diagnostics
+and the selected body have independent references.
 `inference_summary_units_loaded`, `inference_summary_units_encoded`, and
 `inference_summary_units_written` expose this work, with
 `inference_summary_load_ms` and `inference_summary_encode_ms` timings.
