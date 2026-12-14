@@ -29,6 +29,7 @@ failed=0
     cases = {
         "numeric_literals": ("required",),
         "class_layout": ("required",),
+        "llvm_optimizer": ("required",),
         "compiler_identity": ("required",),
         "dap_restart": ("required",),
         "storage_scope_index": ("required",),

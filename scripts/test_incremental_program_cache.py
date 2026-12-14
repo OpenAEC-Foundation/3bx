@@ -451,6 +451,11 @@ def check_program_payloads(root, build):
     assert all((path, key) in required for path, variants in units.items() for key in variants), \
         "dependency capture built aggregate units outside the retained output closure"
     bitcode = edited_program["generated_ir"]
+    assert bitcode.startswith(b"DLIR\x01\x00\x00\x00"), "cached LLVM module has no naming-state envelope"
+    _, function_count = struct.unpack_from("<2I", bitcode, 8)
+    bitcode_offset = 16 + 4 * function_count
+    assert bitcode_offset < len(bitcode), "cached LLVM naming-state table has no bitcode payload"
+    bitcode = bitcode[bitcode_offset:]
     if bitcode.startswith(b"\xde\xc0\x17\x0b"):
         # LLVM wraps Mach-O bitcode in a header with the raw payload's extent.
         _, version, offset, size, _ = struct.unpack_from("<5I", bitcode)

@@ -1,4 +1,5 @@
 #pragma once
+#include "incrementalModuleNames.h"
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/IR/LLVMContext.h"
@@ -11,18 +12,22 @@
 #include <string>
 #include <string_view>
 
-inline std::string serializeCachedModule(const llvm::Module &module) {
-	std::string bitcode;
+inline std::string serializeCachedModule(const llvm::Module &module, bool preserveUseListOrder = false) {
+	auto bitcode = captureLLVMModuleNameState(module);
 	llvm::raw_string_ostream output(bitcode);
-	llvm::WriteBitcodeToFile(module, output);
+	llvm::WriteBitcodeToFile(module, output, preserveUseListOrder);
 	output.flush();
 	return bitcode;
 }
 
-inline std::unique_ptr<llvm::Module> parseCachedModule(std::string_view bitcode, llvm::LLVMContext &context) {
-	llvm::MemoryBufferRef buffer(llvm::StringRef(bitcode.data(), bitcode.size()), "cached LLVM module");
-	auto parsed = llvm::parseBitcodeFile(buffer, context);
+inline std::unique_ptr<llvm::Module>
+parseCachedModule(std::string_view bitcode, llvm::LLVMContext &context, llvm::ParserCallbacks callbacks = {}) {
+	const auto stateSize = llvmModuleNameStateSize(bitcode);
+	auto payload = bitcode.substr(stateSize);
+	llvm::MemoryBufferRef buffer(llvm::StringRef(payload.data(), payload.size()), "cached LLVM module");
+	auto parsed = llvm::parseBitcodeFile(buffer, context, std::move(callbacks));
 	if (!parsed)
 		throw std::runtime_error("invalid cached LLVM bitcode: " + llvm::toString(parsed.takeError()));
+	restoreLLVMModuleNameState(**parsed, bitcode.substr(0, stateSize));
 	return std::move(*parsed);
 }

@@ -102,7 +102,7 @@ def check_incremental_wasm_output(root, compiler, flags):
     assert path.stat().st_mtime_ns == timestamp
 
 
-def check_wasm_optimized_function_reuse(root, compiler):
+def check_wasm_optimized_function_reuse(root, compiler, *, flags=("-O2",)):
     root.mkdir()
     entry = root / "main.dl"
     output = root / "main.dl.wasm"
@@ -118,18 +118,23 @@ function unchanged {integer32:first} and {integer32:second}:
 @intrinsic("return", 41)
 '''
 
-    def build(flags):
-        return subprocess.run([str(compiler), entry.name, "--emit-wasm", "-O2", *flags],
+    def build(cache_flags):
+        return subprocess.run([str(compiler), entry.name, "--emit-wasm", *flags, *cache_flags],
                               cwd=root, capture_output=True, text=True, check=True, timeout=30)
 
     cache = ["--cache-dir", str(root / "cache"), "--incremental-stats"]
     entry.write_text(source)
-    build(cache)
+    initial = build(cache)
+    initial_stats, = (json.loads(line[13:]) for line in initial.stderr.splitlines()
+                     if line.startswith("incremental: "))
+    assert initial_stats["llvm_optimizer_pipelines_executed"] > 0
     before = output.read_bytes()
     entry.write_text(source.replace("return\", 41", "return\", 42"))
     edited = build(cache)
     stats, = (json.loads(line[13:]) for line in edited.stderr.splitlines() if line.startswith("incremental: "))
     assert stats["functions_ir_reused"] > 0
+    assert stats["llvm_optimizer_pipelines_reused"] > 0, stats
+    assert stats["llvm_optimizer_pipelines_executed"] == 1, stats
     assert stats["objects_built"] == 1 and stats["objects_reused"] == 1
     assert stats["native_functions_lowered"] == 1
     after = output.read_bytes()

@@ -1407,29 +1407,54 @@ missing/damaged destination or a changed output path restores the text directly;
 an evicted text artifact regenerates it from saved IR. Streams replay cached text
 on each invocation. Ordinary and incremental LLVM emission canonicalize symbol order before
 optimization and share final rendering, with explicit output I/O errors. Private debug-cache products never enter the output.
-`llvm_outputs_built` and `llvm_outputs_restored` expose artifact work. Changed LLVM
-output still runs whole-module optimization; semantic and function IR reuse do
-not imply incremental optimization for this output mode.
+`llvm_outputs_built` and `llvm_outputs_restored` expose artifact work.
+
+For optimized LLVM text, standalone objects and native CLI WebAssembly output,
+the compiler can reuse LLVM's function simplification pipeline inside the
+ordinary module pass sequence. A snapshot belongs to one compiler, input,
+target and option set. Atomic replacement keeps one snapshot per configuration
+under the same 512 MiB eviction budget as the other products. An eviction
+causes the next optimization to record a new snapshot.
+
+Each function's input includes its IR, referenced declarations and initializers,
+debug ownership, value naming state and cached analysis results. The compiler
+checks these inputs and the previous pipeline's symbol lookups (including
+absence), module flags, named metadata and name allocations. A matching run
+can restore the optimized body, assumption cache and appended module symbols
+or skip a pipeline which previously left the body unchanged. Changed inputs,
+unreplayable mutations and further visits to a function after call graph changes
+run LLVM normally. Module passes, including inlining, still run. Optimized
+native executables continue to reuse ThinLTO units separately. Neither
+`-O0` nor `--no-incremental` records optimizer snapshots.
+
+`llvm_optimizer_pipelines_reused` and `llvm_optimizer_pipelines_executed`
+count actual simplification runs skipped and performed under replay.
+`llvm_optimizer_bodies_restored` and `llvm_optimizer_unchanged_bodies_reused`
+split the skipped runs. Snapshot size, load and store time are available as
+`llvm_optimizer_snapshot_bytes`, `llvm_optimizer_load_ms` and
+`llvm_optimizer_store_ms`. Cached bitcode carries a versioned header with
+the module and function name counters so removed names still affect the
+next LLVM-generated name exactly as in a fresh build.
+
 Native object output shares the frontend and unoptimized function-IR products.
 The complete object is an independently cached artifact. An unchanged object
 stays in place, and a missing or changed destination restores its bytes directly.
-An evicted artifact is lowered from saved IR. A changed object uses whole-module
-optimization and lowering, with `objects_built` and `objects_reused` reporting
+An evicted artifact is lowered from saved IR. A changed object uses the shared
+optimizer and whole-module lowering, with `objects_built` and `objects_reused` reporting
 that work. The compiler skips linking. Standard output receives the cached bytes
 on each invocation. On a cache miss, a temporary seekable file lets the object
 writer and ELF debug post-processing finish before the binary stream is written.
 WebAssembly output from the native CLI uses its own target configuration and
 reuses frontend results and unoptimized function IR. Clean and incremental
-builds both read the serialized IR before whole-module optimization. LLVM
-derives its initial value naming and use order from that representation.
+builds both read the serialized IR before optimization. LLVM derives its
+initial value naming and use order from that representation.
 The optimizer's result is split into up to sixteen code
 groups and a separate static-data group. Components constrained by LLVM aliases,
 COMDATs, or block addresses stay together. The compiler gives local symbols
 hidden linker-visible names so references can cross object boundaries.
 
 Each group's bitcode and target configuration identify its relocatable object.
-An active edit still runs whole-module optimization and prepares the groups
-for comparison. Groups whose inputs match saved objects skip machine lowering.
+An active edit runs the shared optimizer and prepares the groups for comparison. Groups whose inputs match saved objects skip machine lowering.
 Unchanged object keys and a valid destination skip linking. Destination changes,
 output damage and standard output link the saved objects for the current
 destination, keeping the module name selected by the linker. If an object was

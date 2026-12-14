@@ -61,6 +61,9 @@ def check_incremental_object_output(root, compiler, flags):
         definitions.write_text(source.replace("item, 1)", f"item, {number})"))
         edited = parity()
         assert edited[0]["functions_ir_reused"] > 0
+        if "-O0" not in flags:
+            assert edited[0]["llvm_optimizer_pipelines_reused"] > 0, edited[0]
+            assert edited[0]["llvm_optimizer_pipelines_executed"] > 0, edited[0]
         assert edited[0]["objects_built"] == 1 and edited[2] != first[2]
 
     for damage in (None, b"damaged object"):

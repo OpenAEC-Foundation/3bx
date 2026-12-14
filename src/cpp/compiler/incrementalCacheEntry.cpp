@@ -96,7 +96,7 @@ llvmfs::FileLocker lockCheckpoint(llvm::raw_fd_stream &control, const fs::path &
 }
 
 bool isCacheEntryName(std::string_view name) {
-	constexpr std::array<std::string_view, 16> prefixes{
+	constexpr std::array<std::string_view, 17> prefixes{
 		"object-",
 		"program-",
 		"payload-",
@@ -112,7 +112,8 @@ bool isCacheEntryName(std::string_view name) {
 		"inference-summary-",
 		"inference-body-",
 		"inference-class-",
-		"llvm-output-"
+		"llvm-output-",
+		"llvm-optimizer-"
 	};
 	if (!name.ends_with(".entry"))
 		return false;

@@ -125,10 +125,16 @@ if(NOT LLVM_ENABLE_RTTI)
     # LLVM's ValueMap callback subclasses must use the library's RTTI setting.
     # Other compiler files use RTTI for DynLex's own section hierarchy.
     if(MSVC)
-        set_property(SOURCE src/cpp/compiler/incrementalCompilation.cpp src/cpp/compiler/incrementalModulePartition.cpp APPEND PROPERTY COMPILE_OPTIONS /GR-)
+        set(DYNLEX_LLVM_NO_RTTI_FLAG /GR-)
     else()
-        set_property(SOURCE src/cpp/compiler/incrementalCompilation.cpp src/cpp/compiler/incrementalModulePartition.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-rtti)
+        set(DYNLEX_LLVM_NO_RTTI_FLAG -fno-rtti)
     endif()
+    set_property(SOURCE
+        src/cpp/compiler/incrementalCompilation.cpp
+        src/cpp/compiler/incrementalModulePartition.cpp
+        src/cpp/compiler/codegen/llvmOptimizer.cpp
+        APPEND PROPERTY COMPILE_OPTIONS ${DYNLEX_LLVM_NO_RTTI_FLAG}
+    )
 endif()
 message(STATUS "Found LLVM ${LLVM_PACKAGE_VERSION}")
 message(STATUS "Using LLVMConfig.cmake in: ${LLVM_DIR}")
@@ -180,6 +186,7 @@ string(STRIP "${DYNLEX_LLD_TOOLCHAIN_ID}" DYNLEX_LLD_TOOLCHAIN_ID)
 if(NOT DYNLEX_LLD_TOOLCHAIN_ID STREQUAL DYNLEX_EXPECTED_LLVM_TOOLCHAIN_ID)
     message(FATAL_ERROR "WebAssembly linker does not match the pinned LLVM profile")
 endif()
+set(LLD_DIR "${DYNLEX_LLVM_INSTALL_DIR}/lib/cmake/lld" CACHE PATH "Linker from the selected LLVM installation" FORCE)
 find_package(LLD REQUIRED CONFIG
     PATHS "${DYNLEX_LLVM_INSTALL_DIR}/lib/cmake/lld" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 include_directories(SYSTEM ${LLD_INCLUDE_DIRS})
@@ -600,8 +607,20 @@ if(NOT EMSCRIPTEN)
         src/cpp/compiler/incrementalModulePartition.cpp
     )
     target_include_directories(dynlex_incremental_module_partition_test PRIVATE src/cpp)
-    dynlex_link_llvm(dynlex_incremental_module_partition_test core support asmparser transformutils)
+    dynlex_link_llvm(dynlex_incremental_module_partition_test core support asmparser transformutils bitreader bitwriter)
     set_target_properties(dynlex_incremental_module_partition_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+    )
+
+    add_executable(
+        dynlex_llvm_optimizer_test EXCLUDE_FROM_ALL
+        tests/cpp/llvmOptimizerTest.cpp
+        src/cpp/compiler/codegen/llvmOptimizer.cpp
+        src/cpp/compiler/incrementalModulePartition.cpp
+    )
+    target_include_directories(dynlex_llvm_optimizer_test PRIVATE src/cpp)
+    dynlex_link_llvm(dynlex_llvm_optimizer_test passes analysis asmparser bitreader bitwriter core support transformutils)
+    set_target_properties(dynlex_llvm_optimizer_test PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
     )
 
@@ -649,6 +668,7 @@ if(NOT EMSCRIPTEN)
         dynlex_class_layout_test
         dynlex_incremental_cache_entry_test
         dynlex_cached_cbor_test
+        dynlex_llvm_optimizer_test
         dynlex_compiler_identity_test
         dynlex_storage_scope_index_test
     )

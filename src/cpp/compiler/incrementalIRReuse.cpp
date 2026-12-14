@@ -3,6 +3,7 @@
 #include "codegen/libraryDependencies.h"
 #include "incrementalDebugIR.h"
 #include "incrementalModuleBitcode.h"
+#include "incrementalModuleNames.h"
 #include "parseContext.h"
 #include "section.h"
 #include "variableStorage.h"
@@ -443,9 +444,12 @@ bool IncrementalIRReuse::import(ParseContext &context, const nlohmann::json &cur
 		if (!function || function->isDeclaration())
 			throw std::runtime_error("cached function IR was not linked: " + name);
 		function->setLinkage(previousModule->getFunction(name)->getLinkage());
+		copyLLVMFunctionNameState(*previousModule->getFunction(name), *function);
 		restoreRequiredLibraries(context, *function);
 	}
-	if (reusedRoot)
+	if (reusedRoot) {
 		context.mainLLVMFunction = context.llvmModule->getFunction("main");
+		copyLLVMFunctionNameState(*previousModule->getFunction("main"), *context.mainLLVMFunction);
+	}
 	return true;
 }

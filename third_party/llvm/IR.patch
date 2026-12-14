@@ -1,0 +1,645 @@
+diff --git a/llvm/include/llvm/IR/IRDependencyObserver.h b/llvm/include/llvm/IR/IRDependencyObserver.h
+new file mode 100644
+index 0000000000..4b610ec614
+--- /dev/null
++++ b/llvm/include/llvm/IR/IRDependencyObserver.h
+@@ -0,0 +1,103 @@
++//===- IRDependencyObserver.h - Scoped IR dependency observation --*- C++
++//-*-===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_IR_IRDEPENDENCYOBSERVER_H
++#define LLVM_IR_IRDEPENDENCYOBSERVER_H
++
++#include "llvm/ADT/StringRef.h"
++#include "llvm/Support/Compiler.h"
++
++namespace llvm {
++struct AnalysisKey;
++class GlobalValue;
++class Metadata;
++class MDNode;
++class Module;
++class NamedMDNode;
++class Value;
++class ValueSymbolTable;
++class IRDependencyObserver;
++
++namespace detail {
++LLVM_REQUIRE_CONSTANT_INITIALIZATION LLVM_ABI extern thread_local
++    IRDependencyObserver *ActiveIRDependencyObserver;
++}
++
++/// Observe semantic IR queries and mutations during a scoped computation.
++/// Referenced objects remain owned by their IR. Observers must copy any data
++/// needed after notification and must not mutate IR from a notification.
++/// Callback-internal queries are not observed; a callback may explicitly
++/// install a nested observation scope when it wants to observe its own
++/// computation.
++class LLVM_ABI IRDependencyObserver {
++public:
++  enum class NamedMetadataChange {
++    Create,
++    Erase,
++    AppendOperand,
++    SetOperand,
++    ClearOperands
++  };
++
++  virtual ~IRDependencyObserver() = default;
++
++  static IRDependencyObserver *getCurrent() {
++    return detail::ActiveIRDependencyObserver;
++  }
++
++  virtual void symbolRead(const Module &, StringRef, const GlobalValue *) {}
++  virtual void namedMetadataRead(const Module &, StringRef,
++                                 const NamedMDNode *) {}
++  virtual void moduleFlagRead(const Module &, StringRef, const Metadata *) {}
++  /// Parent can be null for a detached named node. Index and Operand describe
++  /// AppendOperand/SetOperand; they are zero/null for whole-node changes.
++  virtual void namedMetadataChanging(const Module *Parent, StringRef,
++                                     NamedMetadataChange, unsigned Index,
++                                     const MDNode *Operand) {}
++  virtual void valueNameRequested(const ValueSymbolTable &, const Value &,
++                                  StringRef) {}
++  virtual void valueNameAttempted(const ValueSymbolTable &, StringRef,
++                                  bool Occupied) {}
++  virtual void valueNameRemoving(const ValueSymbolTable &, StringRef) {}
++  /// An analysis-specific semantic query. Key identifies the analysis type;
++  /// Result is borrowed for this notification and Category is defined by it.
++  virtual void analysisRead(const AnalysisKey *Key, const void *Result,
++                            unsigned Category) {}
++};
++
++/// Observation belongs to the current thread and is restored on scope exit.
++/// Passing null explicitly suspends an enclosing observer.
++class ScopedIRDependencyObservation {
++  IRDependencyObserver *Previous;
++
++public:
++  explicit ScopedIRDependencyObservation(
++      IRDependencyObserver *Observer) noexcept
++      : Previous(detail::ActiveIRDependencyObserver) {
++    detail::ActiveIRDependencyObserver = Observer;
++  }
++  ScopedIRDependencyObservation(const ScopedIRDependencyObservation &) = delete;
++  ScopedIRDependencyObservation &
++  operator=(const ScopedIRDependencyObservation &) = delete;
++  ~ScopedIRDependencyObservation() {
++    detail::ActiveIRDependencyObserver = Previous;
++  }
++};
++
++namespace detail {
++template <typename Callback> void observeIR(Callback &&Notify) {
++  if (auto *Observer = IRDependencyObserver::getCurrent()) {
++    ScopedIRDependencyObservation Pause(nullptr);
++    Notify(*Observer);
++  }
++}
++} // namespace detail
++} // namespace llvm
++
++#endif // LLVM_IR_IRDEPENDENCYOBSERVER_H
+diff --git a/llvm/include/llvm/IR/Module.h b/llvm/include/llvm/IR/Module.h
+index 4f7e33969f..73989f6c5d 100644
+--- a/llvm/include/llvm/IR/Module.h
++++ b/llvm/include/llvm/IR/Module.h
+@@ -518,7 +518,7 @@ public:
+ 
+   /// Returns the NamedMDNode in the module that represents module-level flags.
+   /// This method returns null if there are no module-level flags.
+-  NamedMDNode *getModuleFlagsMetadata() const { return ModuleFlags; }
++  LLVM_ABI NamedMDNode *getModuleFlagsMetadata() const;
+ 
+   /// Returns the NamedMDNode in the module that represents module-level flags.
+   /// If module-level flags aren't found, it creates the named metadata that
+diff --git a/llvm/include/llvm/IR/ProfileSummary.h b/llvm/include/llvm/IR/ProfileSummary.h
+index 34012151f7..6b13b34fdd 100644
+--- a/llvm/include/llvm/IR/ProfileSummary.h
++++ b/llvm/include/llvm/IR/ProfileSummary.h
+@@ -85,7 +85,7 @@ public:
+                            bool AddPartialProfileRatioField = true);
+   /// Construct profile summary from metdata.
+   LLVM_ABI static ProfileSummary *getFromMD(Metadata *MD);
+-  const SummaryEntryVector &getDetailedSummary() { return DetailedSummary; }
++  const SummaryEntryVector &getDetailedSummary() const { return DetailedSummary; }
+   uint32_t getNumFunctions() const { return NumFunctions; }
+   uint64_t getMaxFunctionCount() const { return MaxFunctionCount; }
+   uint32_t getNumCounts() const { return NumCounts; }
+diff --git a/llvm/include/llvm/IR/ValueSymbolTable.h b/llvm/include/llvm/IR/ValueSymbolTable.h
+index b792ee64a0..10d08a2f4d 100644
+--- a/llvm/include/llvm/IR/ValueSymbolTable.h
++++ b/llvm/include/llvm/IR/ValueSymbolTable.h
+@@ -67,6 +67,14 @@ public:
+   ValueSymbolTable(int MaxNameSize = -1) : vmap(0), MaxNameSize(MaxNameSize) {}
+   LLVM_ABI ~ValueSymbolTable();
+ 
++  /// Current sequence used to allocate conflict-free value names.
++  uint32_t getUniqueNameCounter() const { return LastUnique; }
++
++  /// Restore uniquing state together with cached symbol-table contents. Names
++  /// that were created and then removed still advance this counter, so copying
++  /// the surviving values alone does not preserve subsequent generated names.
++  void restoreUniqueNameCounter(uint32_t Counter) { LastUnique = Counter; }
++
+   /// @}
+   /// @name Accessors
+   /// @{
+diff --git a/llvm/lib/IR/CMakeLists.txt b/llvm/lib/IR/CMakeLists.txt
+index 9cc45ef0e1..4e66a8bb04 100644
+--- a/llvm/lib/IR/CMakeLists.txt
++++ b/llvm/lib/IR/CMakeLists.txt
+@@ -38,6 +38,7 @@ add_llvm_component_library(LLVMCore
+   Intrinsics.cpp
+   NVVMIntrinsicUtils.cpp
+   IRBuilder.cpp
++  IRDependencyObserver.cpp
+   IRPrintingPasses.cpp
+   SSAContext.cpp
+   InlineAsm.cpp
+diff --git a/llvm/lib/IR/IRDependencyObserver.cpp b/llvm/lib/IR/IRDependencyObserver.cpp
+new file mode 100644
+index 0000000000..e1666adccb
+--- /dev/null
++++ b/llvm/lib/IR/IRDependencyObserver.cpp
+@@ -0,0 +1,15 @@
++//===- IRDependencyObserver.cpp - Scoped IR dependency observation
++//----------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#include "llvm/IR/IRDependencyObserver.h"
++
++using namespace llvm;
++
++LLVM_REQUIRE_CONSTANT_INITIALIZATION thread_local IRDependencyObserver
++    *llvm::detail::ActiveIRDependencyObserver = nullptr;
+diff --git a/llvm/lib/IR/Metadata.cpp b/llvm/lib/IR/Metadata.cpp
+index 491c788fc4..e00d7711ff 100644
+--- a/llvm/lib/IR/Metadata.cpp
++++ b/llvm/lib/IR/Metadata.cpp
+@@ -37,6 +37,7 @@
+ #include "llvm/IR/Function.h"
+ #include "llvm/IR/GlobalObject.h"
+ #include "llvm/IR/GlobalVariable.h"
++#include "llvm/IR/IRDependencyObserver.h"
+ #include "llvm/IR/Instruction.h"
+ #include "llvm/IR/LLVMContext.h"
+ #include "llvm/IR/MDBuilder.h"
+@@ -1530,16 +1531,36 @@ MDNode *NamedMDNode::getOperand(unsigned i) const {
+   return cast_or_null<MDNode>(N);
+ }
+ 
+-void NamedMDNode::addOperand(MDNode *M) { getNMDOps(Operands).emplace_back(M); }
++void NamedMDNode::addOperand(MDNode *M) {
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.namedMetadataChanging(
++        getParent(), getName(),
++        IRDependencyObserver::NamedMetadataChange::AppendOperand,
++        getNumOperands(), M);
++  });
++  getNMDOps(Operands).emplace_back(M);
++}
+ 
+ void NamedMDNode::setOperand(unsigned I, MDNode *New) {
+   assert(I < getNumOperands() && "Invalid operand number");
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.namedMetadataChanging(
++        getParent(), getName(),
++        IRDependencyObserver::NamedMetadataChange::SetOperand, I, New);
++  });
+   getNMDOps(Operands)[I].reset(New);
+ }
+ 
+ void NamedMDNode::eraseFromParent() { getParent()->eraseNamedMetadata(this); }
+ 
+-void NamedMDNode::clearOperands() { getNMDOps(Operands).clear(); }
++void NamedMDNode::clearOperands() {
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.namedMetadataChanging(
++        getParent(), getName(),
++        IRDependencyObserver::NamedMetadataChange::ClearOperands, 0, nullptr);
++  });
++  getNMDOps(Operands).clear();
++}
+ 
+ StringRef NamedMDNode::getName() const { return StringRef(Name); }
+ 
+diff --git a/llvm/lib/IR/Module.cpp b/llvm/lib/IR/Module.cpp
+index 40ef7e354d..49026ced63 100644
+--- a/llvm/lib/IR/Module.cpp
++++ b/llvm/lib/IR/Module.cpp
+@@ -29,6 +29,7 @@
+ #include "llvm/IR/GlobalIFunc.h"
+ #include "llvm/IR/GlobalValue.h"
+ #include "llvm/IR/GlobalVariable.h"
++#include "llvm/IR/IRDependencyObserver.h"
+ #include "llvm/IR/LLVMContext.h"
+ #include "llvm/IR/Metadata.h"
+ #include "llvm/IR/ModuleSummaryIndex.h"
+@@ -175,7 +176,11 @@ Module::createRNG(const StringRef Name) const {
+ /// the specified name, of arbitrary type.  This method returns null
+ /// if a global with the specified name is not found.
+ GlobalValue *Module::getNamedValue(StringRef Name) const {
+-  return cast_or_null<GlobalValue>(getValueSymbolTable().lookup(Name));
++  auto *Value = cast_or_null<GlobalValue>(getValueSymbolTable().lookup(Name));
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.symbolRead(*this, Name, Value);
++  });
++  return Value;
+ }
+ 
+ unsigned Module::getNumNamedValues() const {
+@@ -299,7 +304,11 @@ GlobalIFunc *Module::getNamedIFunc(StringRef Name) const {
+ /// specified name. This method returns null if a NamedMDNode with the
+ /// specified name is not found.
+ NamedMDNode *Module::getNamedMetadata(StringRef Name) const {
+-  return NamedMDSymTab.lookup(Name);
++  auto *Node = NamedMDSymTab.lookup(Name);
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.namedMetadataRead(*this, Name, Node);
++  });
++  return Node;
+ }
+ 
+ /// getOrInsertNamedMetadata - Return the first named MDNode in the module
+@@ -307,7 +316,15 @@ NamedMDNode *Module::getNamedMetadata(StringRef Name) const {
+ /// NamedMDNode with the specified name is not found.
+ NamedMDNode *Module::getOrInsertNamedMetadata(StringRef Name) {
+   NamedMDNode *&NMD = NamedMDSymTab[Name];
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.namedMetadataRead(*this, Name, NMD);
++  });
+   if (!NMD) {
++    detail::observeIR([&](IRDependencyObserver &Observer) {
++      Observer.namedMetadataChanging(
++          this, Name, IRDependencyObserver::NamedMetadataChange::Create, 0,
++          nullptr);
++    });
+     NMD = new NamedMDNode(Name);
+     NMD->setParent(this);
+     insertNamedMDNode(NMD);
+@@ -320,6 +337,14 @@ NamedMDNode *Module::getOrInsertNamedMetadata(StringRef Name) {
+ /// eraseNamedMetadata - Remove the given NamedMDNode from this module and
+ /// delete it.
+ void Module::eraseNamedMetadata(NamedMDNode *NMD) {
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.namedMetadataChanging(
++        this, NMD->getName(), IRDependencyObserver::NamedMetadataChange::Erase,
++        0, nullptr);
++  });
++  // Destruction clears operand storage internally; the observable operation
++  // is the owning module's erase, not a second edit of the erased collection.
++  ScopedIRDependencyObservation Cleanup(nullptr);
+   NamedMDSymTab.erase(NMD->getName());
+   if (NMD == ModuleFlags)
+     ModuleFlags = nullptr;
+@@ -356,22 +381,36 @@ getModuleFlagsMetadata(SmallVectorImpl<ModuleFlagEntry> &Flags) const {
+ /// Return the corresponding value if Key appears in module flags, otherwise
+ /// return null.
+ Metadata *Module::getModuleFlag(StringRef Key) const {
+-  const NamedMDNode *ModFlags = getModuleFlagsMetadata();
+-  if (!ModFlags)
+-    return nullptr;
+-  for (const MDNode *Flag : ModFlags->operands()) {
+-    if (Key == cast<MDString>(Flag->getOperand(1))->getString())
+-      return Flag->getOperand(2);
+-  }
+-  return nullptr;
++  Metadata *Value = nullptr;
++  if (ModuleFlags)
++    for (const MDNode *Flag : ModuleFlags->operands())
++      if (Key == cast<MDString>(Flag->getOperand(1))->getString()) {
++        Value = Flag->getOperand(2);
++        break;
++      }
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.moduleFlagRead(*this, Key, Value);
++  });
++  return Value;
++}
++
++NamedMDNode *Module::getModuleFlagsMetadata() const {
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.namedMetadataRead(*this, "llvm.module.flags", ModuleFlags);
++  });
++  return ModuleFlags;
+ }
+ 
+ /// getOrInsertModuleFlagsMetadata - Returns the NamedMDNode in the module that
+ /// represents module-level flags. If module-level flags aren't found, it
+ /// creates the named metadata that contains them.
+ NamedMDNode *Module::getOrInsertModuleFlagsMetadata() {
+-  if (ModuleFlags)
++  if (ModuleFlags) {
++    detail::observeIR([&](IRDependencyObserver &Observer) {
++      Observer.namedMetadataRead(*this, "llvm.module.flags", ModuleFlags);
++    });
+     return ModuleFlags;
++  }
+   return getOrInsertNamedMetadata("llvm.module.flags");
+ }
+ 
+diff --git a/llvm/lib/IR/ValueSymbolTable.cpp b/llvm/lib/IR/ValueSymbolTable.cpp
+index 3bf52f6ef0..9ac2824148 100644
+--- a/llvm/lib/IR/ValueSymbolTable.cpp
++++ b/llvm/lib/IR/ValueSymbolTable.cpp
+@@ -14,6 +14,7 @@
+ #include "llvm/ADT/SmallString.h"
+ #include "llvm/Config/llvm-config.h"
+ #include "llvm/IR/GlobalValue.h"
++#include "llvm/IR/IRDependencyObserver.h"
+ #include "llvm/IR/Module.h"
+ #include "llvm/IR/Type.h"
+ #include "llvm/IR/Value.h"
+@@ -72,6 +73,9 @@ ValueName *ValueSymbolTable::makeUniqueName(Value *V,
+     }
+     // Try insert the vmap entry with this suffix.
+     auto IterBool = vmap.insert(std::make_pair(UniqueName.str(), V));
++    detail::observeIR([&](IRDependencyObserver &Observer) {
++      Observer.valueNameAttempted(*this, UniqueName, !IterBool.second);
++    });
+     if (IterBool.second)
+       return &*IterBool.first;
+   }
+@@ -83,7 +87,14 @@ void ValueSymbolTable::reinsertValue(Value *V) {
+   assert(V->hasName() && "Can't insert nameless Value into symbol table");
+ 
+   // Try inserting the name, assuming it won't conflict.
+-  if (vmap.insert(V->getValueName())) {
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.valueNameRequested(*this, *V, V->getName());
++  });
++  bool Inserted = vmap.insert(V->getValueName());
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.valueNameAttempted(*this, V->getName(), !Inserted);
++  });
++  if (Inserted) {
+     // LLVM_DEBUG(dbgs() << " Inserted value: " << V->getValueName() << ": " <<
+     // *V << "\n");
+     return;
+@@ -101,6 +112,9 @@ void ValueSymbolTable::reinsertValue(Value *V) {
+ }
+ 
+ void ValueSymbolTable::removeValueName(ValueName *V) {
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.valueNameRemoving(*this, V->getKey());
++  });
+   // LLVM_DEBUG(dbgs() << " Removing Value: " << V->getKeyData() << "\n");
+   // Remove the value from the symbol table.
+   vmap.remove(V);
+@@ -114,7 +128,13 @@ ValueName *ValueSymbolTable::createValueName(StringRef Name, Value *V) {
+     Name = Name.substr(0, std::max(1u, (unsigned)MaxNameSize));
+ 
+   // In the common case, the name is not already in the symbol table.
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.valueNameRequested(*this, *V, Name);
++  });
+   auto IterBool = vmap.insert(std::make_pair(Name, V));
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.valueNameAttempted(*this, Name, !IterBool.second);
++  });
+   if (IterBool.second) {
+     // LLVM_DEBUG(dbgs() << " Inserted value: " << Entry.getKeyData() << ": "
+     //           << *V << "\n");
+diff --git a/llvm/unittests/IR/CMakeLists.txt b/llvm/unittests/IR/CMakeLists.txt
+index d62ce66ef9..85e17f1401 100644
+--- a/llvm/unittests/IR/CMakeLists.txt
++++ b/llvm/unittests/IR/CMakeLists.txt
+@@ -11,6 +11,7 @@ set(LLVM_LINK_COMPONENTS
+ 
+ add_llvm_unittest(IRTests
+   AbstractCallSiteTest.cpp
++  IRDependencyObserverTest.cpp
+   AsmWriterTest.cpp
+   AttributesTest.cpp
+   BasicBlockTest.cpp
+diff --git a/llvm/unittests/IR/IRDependencyObserverTest.cpp b/llvm/unittests/IR/IRDependencyObserverTest.cpp
+new file mode 100644
+index 0000000000..d420b6c2f3
+--- /dev/null
++++ b/llvm/unittests/IR/IRDependencyObserverTest.cpp
+@@ -0,0 +1,212 @@
++//===- IRDependencyObserverTest.cpp - IR query and mutation observations
++//----===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#include "llvm/IR/IRDependencyObserver.h"
++#include "llvm/IR/Constants.h"
++#include "llvm/IR/Instructions.h"
++#include "llvm/Transforms/Utils/Cloning.h"
++#include "llvm/IR/GlobalVariable.h"
++#include "llvm/IR/LLVMContext.h"
++#include "llvm/IR/Metadata.h"
++#include "llvm/IR/Module.h"
++#include "llvm/IR/ValueSymbolTable.h"
++#include "gtest/gtest.h"
++#include <string>
++#include <thread>
++#include <vector>
++
++using namespace llvm;
++
++namespace {
++struct Recorder : IRDependencyObserver {
++  std::vector<std::string> Reads, Names;
++  std::vector<NamedMetadataChange> Changes;
++  std::vector<unsigned> Indices;
++  bool QueryInsideCallback = false;
++
++  void symbolRead(const Module &M, StringRef Name,
++                  const GlobalValue *Value) override {
++    EXPECT_EQ(getCurrent(), nullptr);
++    Reads.push_back("symbol:" + Name.str() + (Value ? ":present" : ":absent"));
++    if (QueryInsideCallback)
++      M.getNamedValue("callback-internal");
++  }
++  void namedMetadataRead(const Module &, StringRef Name,
++                         const NamedMDNode *Value) override {
++    Reads.push_back("named:" + Name.str() + (Value ? ":present" : ":absent"));
++  }
++  void moduleFlagRead(const Module &, StringRef Name,
++                      const Metadata *Value) override {
++    Reads.push_back("flag:" + Name.str() + (Value ? ":present" : ":absent"));
++  }
++  void namedMetadataChanging(const Module *Parent, StringRef,
++                             NamedMetadataChange Change, unsigned Index,
++                             const MDNode *) override {
++    if (Parent) {
++      Changes.push_back(Change);
++      Indices.push_back(Index);
++    }
++  }
++  void valueNameRequested(const ValueSymbolTable &, const Value &,
++                          StringRef Name) override {
++    Names.push_back("request:" + Name.str());
++  }
++  void valueNameAttempted(const ValueSymbolTable &, StringRef Name,
++                          bool Occupied) override {
++    Names.push_back("attempt:" + Name.str() +
++                    (Occupied ? ":occupied" : ":free"));
++  }
++  void valueNameRemoving(const ValueSymbolTable &, StringRef Name) override {
++    Names.push_back("remove:" + Name.str());
++  }
++};
++
++TEST(IRDependencyObserverTest, PositiveNegativeQueriesAndCallbackIsolation) {
++  LLVMContext Context;
++  Module M("queries", Context);
++  new GlobalVariable(M, Type::getInt32Ty(Context), false,
++                     GlobalValue::ExternalLinkage, nullptr, "present");
++  M.getOrInsertNamedMetadata("present");
++  M.addModuleFlag(Module::Warning, "present", 1);
++  Recorder R;
++  R.QueryInsideCallback = true;
++  {
++    ScopedIRDependencyObservation Scope(&R);
++    M.getNamedValue("present");
++    M.getNamedValue("missing");
++    M.getNamedMetadata("present");
++    M.getNamedMetadata("missing");
++    M.getModuleFlag("present");
++    M.getModuleFlag("missing");
++    M.getModuleFlagsMetadata();
++    M.getOrInsertModuleFlagsMetadata();
++  }
++  EXPECT_EQ(R.Reads, (std::vector<std::string>{
++                         "symbol:present:present", "symbol:missing:absent",
++                         "named:present:present", "named:missing:absent",
++                         "flag:present:present", "flag:missing:absent",
++                         "named:llvm.module.flags:present",
++                         "named:llvm.module.flags:present"}));
++  EXPECT_EQ(IRDependencyObserver::getCurrent(), nullptr);
++}
++
++TEST(IRDependencyObserverTest, MetadataMutations) {
++  LLVMContext Context;
++  Module M("mutations", Context);
++  auto *First = MDNode::get(Context, MDString::get(Context, "first"));
++  auto *Second = MDNode::get(Context, MDString::get(Context, "second"));
++  Recorder R;
++  {
++    ScopedIRDependencyObservation Scope(&R);
++    auto *Node = M.getOrInsertNamedMetadata("data");
++    Node->addOperand(First);
++    Node->addOperand(Second);
++    Node->setOperand(1, First);
++    Node->clearOperands();
++    M.eraseNamedMetadata(Node);
++  }
++  using Change = IRDependencyObserver::NamedMetadataChange;
++  EXPECT_EQ(R.Changes,
++            (std::vector<Change>{Change::Create, Change::AppendOperand,
++                                 Change::AppendOperand, Change::SetOperand,
++                                 Change::ClearOperands, Change::Erase}));
++  EXPECT_EQ(R.Indices, (std::vector<unsigned>{0, 0, 1, 1, 0, 0}));
++}
++
++TEST(IRDependencyObserverTest, ValueNameAllocationAndRemoval) {
++  LLVMContext Context;
++  Module M("names", Context);
++  Recorder R;
++  {
++    ScopedIRDependencyObservation Scope(&R);
++    auto *First =
++        new GlobalVariable(M, Type::getInt32Ty(Context), false,
++                           GlobalValue::ExternalLinkage, nullptr, "item");
++    auto *Second =
++        new GlobalVariable(M, Type::getInt32Ty(Context), false,
++                           GlobalValue::ExternalLinkage, nullptr, "item");
++    EXPECT_NE(First->getName(), Second->getName());
++    EXPECT_GT(M.getValueSymbolTable().getUniqueNameCounter(), 0u);
++    First->eraseFromParent();
++    Second->eraseFromParent();
++  }
++  EXPECT_NE(llvm::find(R.Names, "attempt:item:occupied"), R.Names.end());
++  EXPECT_NE(llvm::find(R.Names, "attempt:item:free"), R.Names.end());
++  EXPECT_NE(llvm::find(R.Names, "remove:item"), R.Names.end());
++  EXPECT_EQ(llvm::count(R.Names, "request:item"), 2);
++}
++
++TEST(IRDependencyObserverTest, NestedScopesAndSuspension) {
++  LLVMContext Context;
++  Module M("nesting", Context);
++  Recorder Outer, Inner;
++  {
++    ScopedIRDependencyObservation Scope(&Outer);
++    M.getNamedValue("outer-first");
++    {
++      ScopedIRDependencyObservation Scope(&Inner);
++      M.getNamedValue("inner");
++    }
++    {
++      ScopedIRDependencyObservation Pause(nullptr);
++      M.getNamedValue("unobserved");
++    }
++    M.getNamedValue("outer-last");
++  }
++  EXPECT_EQ(Outer.Reads.size(), 2u);
++  EXPECT_EQ(Inner.Reads.size(), 1u);
++}
++
++TEST(IRDependencyObserverTest, IndependentThreads) {
++  Recorder Outer, Inner;
++  ScopedIRDependencyObservation Scope(&Outer);
++  std::thread Worker([&] {
++    EXPECT_EQ(IRDependencyObserver::getCurrent(), nullptr);
++    LLVMContext Context;
++    Module M("worker", Context);
++    ScopedIRDependencyObservation Scope(&Inner);
++    M.getNamedValue("worker");
++  });
++  Worker.join();
++  EXPECT_EQ(IRDependencyObserver::getCurrent(), &Outer);
++  EXPECT_TRUE(Outer.Reads.empty());
++  EXPECT_EQ(Inner.Reads.size(), 1u);
++}
++TEST(IRDependencyObserverTest, RestoreFunctionNameSequence) {
++  LLVMContext Context;
++  Module M("local-names", Context);
++  auto *I32 = Type::getInt32Ty(Context);
++  auto *F = Function::Create(FunctionType::get(I32, {I32}, false),
++                             GlobalValue::ExternalLinkage, "f", M);
++  F->getArg(0)->setName("taken");
++  auto *BB = BasicBlock::Create(Context, "entry", F);
++  ReturnInst::Create(Context, F->getArg(0), BB);
++  auto Add = [](Function &F, StringRef Name) {
++    return BinaryOperator::CreateAdd(F.getArg(0),
++        ConstantInt::get(F.getArg(0)->getType(), 1), Name,
++        F.getEntryBlock().getTerminator()->getIterator());
++  };
++  auto *First = Add(*F, "temporary");
++  auto *Second = Add(*F, "temporary");
++  First->eraseFromParent();
++  Second->eraseFromParent();
++  auto Counter = F->getValueSymbolTable()->getUniqueNameCounter();
++  ASSERT_GT(Counter, 0u);
++  auto WithoutState = CloneModule(M);
++  auto WithState = CloneModule(M);
++  auto &Restored = *WithState->getFunction("f");
++  EXPECT_LT(Restored.getValueSymbolTable()->getUniqueNameCounter(), Counter);
++  Restored.getValueSymbolTable()->restoreUniqueNameCounter(Counter);
++  auto *FreshValue = Add(*F, "taken");
++  auto *MissingStateValue = Add(*WithoutState->getFunction("f"), "taken");
++  auto *RestoredValue = Add(Restored, "taken");
++  EXPECT_NE(FreshValue->getName(), MissingStateValue->getName());
++  EXPECT_EQ(FreshValue->getName(), RestoredValue->getName());
++}
++} // namespace

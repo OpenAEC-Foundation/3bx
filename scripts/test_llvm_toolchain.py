@@ -12,7 +12,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = PROJECT_DIR / "scripts"
 PINNED_REPOSITORY = "https://github.com/OpenAEC-Foundation/llvm-project.git"
 PINNED_REVISION = "5bd80996805552ae907c6e7d8190f27a3983b706"
-PINNED_SCHEMA = "2"
+PINNED_SCHEMA = "3"
 BASH_EXECUTABLE = os.environ.get("DYNLEX_TEST_BASH")
 if not BASH_EXECUTABLE:
     raise RuntimeError("DYNLEX_TEST_BASH must name the Bash executable selected by scripts/test.sh")
@@ -33,6 +33,41 @@ def native_paths(shell_paths: list[str]) -> list[Path]:
 
 
 class LlvmToolchainTests(unittest.TestCase):
+    def test_profile_patches_private_sources_and_resumes_interrupted_builds(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="dynlex-llvm-patches-") as directory:
+            root = Path(directory)
+            patches = root / "third_party/llvm"
+            patches.mkdir(parents=True)
+            for name in ("llvm", "cmake", "libc", "third-party"):
+                (root / "source" / name).mkdir(parents=True)
+            (root / "source/llvm/test").mkdir()
+            original = root / "source/llvm/input"
+            original.write_bytes(b"original\n")
+            (patches / "IR.patch").write_bytes(
+                b"--- a/llvm/input\n+++ b/llvm/input\n@@ -1 +1 @@\n-original\n+patched\n"
+            )
+            completed = subprocess.run(
+                [BASH_EXECUTABLE, "-c", '''
+set -euo pipefail
+export DYNLEX_LLVM_CACHE_DIR="$PWD"
+. "$1"
+DYNLEX_LLVM_PROJECT_DIR="$PWD"
+prepare() { dynlex_prepare_llvm_profile "$DYNLEX_LLVM_NATIVE_BUILD_DIR" "$DYNLEX_LLVM_NATIVE_INSTALL_DIR" native; }
+prepare
+touch native/build/compiled
+prepare
+test -f native/build/compiled
+DYNLEX_LLVM_TOOLCHAIN_SCHEMA=changed
+prepare
+test ! -f native/build/compiled
+''', BASH_EXECUTABLE, str(SCRIPTS_DIR / "llvm_toolchain.sh")],
+                cwd=root, capture_output=True, text=True,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+            self.assertFalse((root / "native/build/source/llvm/test").exists())
+            self.assertEqual(original.read_bytes(), b"original\n")
+            self.assertEqual((root / "native/build/source/llvm/input").read_bytes(), b"patched\n")
+
     def test_native_backend_follows_the_bootstrap_target_under_emulation(self) -> None:
         cases = (
             ("x86_64", "aarch64-pc-windows-msvc", "AArch64"),
@@ -99,6 +134,36 @@ done
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
             self.assertEqual(completed.stdout.splitlines(),
                              ["CURRENT", "STALE", "STALE", "CURRENT", "CURRENT", "CURRENT"])
+
+    def test_changing_llvm_install_reselects_its_matching_lld_package(self) -> None:
+        cmake = (PROJECT_DIR / "CMakeLists.txt").read_text(encoding="utf-8")
+        start = cmake.index('set(DYNLEX_LLD_TOOLCHAIN_MARKER ')
+        end = cmake.index('include_directories(SYSTEM ${LLD_INCLUDE_DIRS})', start)
+        selection = cmake[start:end]
+        with tempfile.TemporaryDirectory(prefix="dynlex-lld-selection-") as temporary_directory:
+            root = Path(temporary_directory)
+            identity = f"{PINNED_REVISION}:{PINNED_SCHEMA}:native"
+            for name in ("old", "new"):
+                prefix = root / name
+                package = prefix / "lib" / "cmake" / "lld"
+                package.mkdir(parents=True)
+                (prefix / ".dynlex-lld-toolchain").write_text(identity, encoding="utf-8")
+                (package / "LLDConfig.cmake").write_text(
+                    f'set(LLD_INCLUDE_DIRS "{prefix.as_posix()}/include")\n', encoding="utf-8")
+            source = root / "project"
+            source.mkdir()
+            (source / "CMakeLists.txt").write_text(
+                'cmake_minimum_required(VERSION 3.25)\nproject(LldSelection NONE)\n'
+                f'set(DYNLEX_LLVM_INSTALL_DIR "{(root / "new").as_posix()}")\n'
+                f'set(DYNLEX_EXPECTED_LLVM_TOOLCHAIN_ID "{identity}")\n'
+                + selection + '\nfile(WRITE "${CMAKE_BINARY_DIR}/selected.txt" "${LLD_INCLUDE_DIRS}")\n',
+                encoding="utf-8")
+            build = root / "build"
+            subprocess.run(
+                ["cmake", "-S", str(source), "-B", str(build), "-G", "Ninja",
+                 f'-DLLD_DIR={(root / "old" / "lib" / "cmake" / "lld").as_posix()}'],
+                check=True, capture_output=True, text=True)
+            self.assertEqual((build / "selected.txt").read_text(), (root / "new" / "include").as_posix())
 
     def test_windows_checkout_keeps_shell_inputs_lf_terminated(self) -> None:
         with tempfile.TemporaryDirectory(prefix="dynlex-lf-checkout-") as temporary_directory:

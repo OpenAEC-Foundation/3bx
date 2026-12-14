@@ -4,3 +4,4 @@ tests/integration/command_line_arguments/arguments.txt -text -eol whitespace=cr-
 
 # Unified diff context lines begin with one space, including empty lines.
 third_party/jemalloc/*.patch whitespace=-space-before-tab,-blank-at-eol
+third_party/llvm/*.patch whitespace=-space-before-tab,-blank-at-eol

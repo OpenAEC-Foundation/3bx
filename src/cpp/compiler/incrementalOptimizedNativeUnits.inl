@@ -171,8 +171,10 @@ void loadNativeUnitSnapshot(Json &previous, const ProgramPayloads &retainedPaylo
 	statistics.cachePayloadLoadMilliseconds += elapsedMilliseconds(start);
 }
 
-bool buildStandaloneObject(ParseContext &context, const fs::path &directory, BuildStatistics &statistics) {
-	optimizeWholeModuleOutput(context, statistics);
+bool buildStandaloneObject(
+	ParseContext &context, const fs::path &directory, const std::string &environment, BuildStatistics &statistics
+) {
+	optimizeWholeModuleOutput(context, directory, environment, statistics);
 	const auto start = Clock::now();
 	std::string bytes;
 	if (!emitNativeObject(context, &bytes))
@@ -192,12 +194,13 @@ bool buildWASMLinkedOutput(
 ) {
 	const auto optimizationStart = Clock::now();
 	llvm::LLVMContext llvmContext;
-	auto module = optimizeWASMModule(context, llvmContext, identifier, generatedIR);
+	const std::string environment = compilerIdentity + options.dump();
+	auto module = readWASMModule(llvmContext, identifier, generatedIR);
+	optimizeCachedLLVMModule(context, *module, directory, environment, statistics);
 	statistics.optimizationMilliseconds += elapsedMilliseconds(optimizationStart);
 	const auto start = Clock::now();
 	TemporaryObjects temporary;
 	const auto partitions = prepareWASMObjectPartitions(*module);
-	const std::string environment = compilerIdentity + options.dump();
 	std::vector<std::string> paths;
 	paths.reserve(partitions.size());
 	for (const WASMObjectPartition &partition : partitions) {
@@ -261,7 +264,7 @@ bool buildCompilerOutput(
 	if (context.options.emitLLVM)
 		return buildLLVMArtifact(context, directory, compilerIdentity, options, generatedIR, statistics);
 	if (context.options.emitObject)
-		return buildStandaloneObject(context, directory, statistics);
+		return buildStandaloneObject(context, directory, compilerIdentity + options.dump(), statistics);
 	if (!context.options.optimizationLevel)
 		return emitPartitions(
 			context, directory, retainedPayloads, compilerIdentity, options, libraries, statistics, previous, functionReuse,

@@ -195,7 +195,7 @@ run_auxiliary_test() {
     local test_name="$1"
     local test_suite=integration
     case "$test_name" in
-    elf_binary_guard|dl_file_discovery|fixture_compile_budget|fixture_runner|process_runner_contracts|required_focus|suite_groups|diagnostic_expectations|process_error_mode|dependency_installer|runtime_feature_macros|embedded_directory|project_version|llvm_toolchain|build_arguments|entrypoint_checker|numeric_literals|class_layout|compiler_identity|storage_scope_index|incremental_compilation|incremental_required_schedule|incremental_cache_entries|data_declaration_cache|data_declaration_schedule|cache_codec|import_root_consistency|pattern_precedence|associative_grouping|compiler_stack|nested_timeout|timeout_output|project_package_imports|project_package_manager|benchmark_staging|dap_restart)
+    elf_binary_guard|dl_file_discovery|fixture_compile_budget|fixture_runner|process_runner_contracts|required_focus|suite_groups|diagnostic_expectations|process_error_mode|dependency_installer|runtime_feature_macros|embedded_directory|project_version|llvm_toolchain|build_arguments|entrypoint_checker|numeric_literals|class_layout|llvm_optimizer|compiler_identity|storage_scope_index|incremental_compilation|incremental_required_schedule|incremental_cache_entries|data_declaration_cache|data_declaration_schedule|cache_codec|import_root_consistency|pattern_precedence|associative_grouping|compiler_stack|nested_timeout|timeout_output|project_package_imports|project_package_manager|benchmark_staging|dap_restart)
         test_suite=required ;;
     incremental_regression_base|incremental_regression_dependencies|incremental_regression_native)
         test_suite=compiler-regressions ;;
@@ -306,6 +306,7 @@ run_auxiliary_test "project_version" 10 python3 -B "$SCRIPT_DIR/test_project_ver
 run_auxiliary_test "entrypoint_checker" 60 python3 -B "$SCRIPT_DIR/test_entrypoint_checker.py" "$COMPILER"
 run_auxiliary_test "numeric_literals" 30 python3 -B "$SCRIPT_DIR/test_numeric_literals.py" "$PROJECT_DIR"
 run_auxiliary_test "class_layout" 30 python3 -B "$SCRIPT_DIR/test_class_layout.py" "$PROJECT_DIR"
+run_auxiliary_test "llvm_optimizer" 10 python3 -B "$SCRIPT_DIR/test_llvm_optimizer.py" "$PROJECT_DIR"
 run_auxiliary_test "compiler_identity" 10 python3 -B "$SCRIPT_DIR/test_compiler_identity.py" "$PROJECT_DIR"
 run_auxiliary_test "storage_scope_index" 10 python3 -B "$SCRIPT_DIR/test_storage_scope_index.py" "$PROJECT_DIR" "$COMPILER"
 run_auxiliary_test "incremental_module_partition" 30 python3 -B "$SCRIPT_DIR/test_incremental_module_partition.py" "$PROJECT_DIR"

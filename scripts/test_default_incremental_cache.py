@@ -103,6 +103,8 @@ def check_default_cache(compiler, root):
     check_compiler_identity(compiler, root / "compiler-identity")
     from test_incremental_llvm_output import check_incremental_llvm_output, check_incremental_llvm_debug_output, check_incremental_llvm_ordering
     check_incremental_llvm_output(root / "llvm-artifact", compiler)
+    for level in (1, 2, 3):
+        check_incremental_llvm_output(root / f"llvm-optimized-{level}", compiler, f"-O{level}")
     check_incremental_llvm_debug_output(root / "llvm-debug", compiler)
     check_incremental_llvm_ordering(root / "llvm-ordering", compiler)
     from test_incremental_object_output import check_incremental_object_output
@@ -112,3 +114,5 @@ def check_default_cache(compiler, root):
     check_incremental_wasm_output(root / "wasm-artifact", compiler, ["-O0"])
     check_incremental_wasm_output(root / "wasm-debug", compiler, ["-O2", "-g"])
     check_wasm_optimized_function_reuse(root / "wasm-optimized-function", compiler)
+    for name, flags in (("O1", ("-O1",)), ("O3", ("-O3",)), ("debug", ("-O2", "-g"))):
+        check_wasm_optimized_function_reuse(root / f"wasm-function-{name}", compiler, flags=flags)

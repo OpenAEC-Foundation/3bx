@@ -1,0 +1,240 @@
+diff --git a/llvm/include/llvm/Passes/PassBuilder.h b/llvm/include/llvm/Passes/PassBuilder.h
+index 83d5dbbed7..61e14dec89 100644
+--- a/llvm/include/llvm/Passes/PassBuilder.h
++++ b/llvm/include/llvm/Passes/PassBuilder.h
+@@ -205,6 +205,17 @@ public:
+   LLVM_ABI FunctionPassManager buildFunctionSimplificationPipeline(
+       OptimizationLevel Level, ThinOrFullLTOPhase Phase);
+ 
++  using FunctionPipelineTransform = std::function<FunctionPassManager(
++      FunctionPassManager, OptimizationLevel, ThinOrFullLTOPhase)>;
++
++  /// Wrap the completed simplification pipeline without copying its passes.
++  /// Transforms are applied in registration order; the last wrapper is
++  /// outermost.
++  void registerFunctionSimplificationPipelineTransformCallback(
++      FunctionPipelineTransform Transform) {
++    FunctionSimplificationPipelineTransforms.push_back(std::move(Transform));
++  }
++
+   /// Construct the core LLVM module canonicalization and simplification
+   /// pipeline.
+   ///
+@@ -738,6 +749,10 @@ public:
+                                                        StringRef PassName);
+ 
+ private:
++  FunctionPassManager
++  buildFunctionSimplificationPipelineImpl(OptimizationLevel Level,
++                                          ThinOrFullLTOPhase Phase);
++
+   // O1 pass pipeline
+   FunctionPassManager
+   buildO1FunctionSimplificationPipeline(OptimizationLevel Level,
+@@ -862,6 +877,9 @@ private:
+   // Callbacks to parse `filter` parameter in register allocation passes
+   SmallVector<std::function<RegAllocFilterFunc(StringRef)>, 2>
+       RegClassFilterParsingCallbacks;
++
++  SmallVector<FunctionPipelineTransform, 2>
++      FunctionSimplificationPipelineTransforms;
+ };
+ 
+ /// This utility template takes care of adding require<> and invalidate<>
+diff --git a/llvm/lib/Passes/PassBuilderPipelines.cpp b/llvm/lib/Passes/PassBuilderPipelines.cpp
+index 9eea552fd2..31a3d2551f 100644
+--- a/llvm/lib/Passes/PassBuilderPipelines.cpp
++++ b/llvm/lib/Passes/PassBuilderPipelines.cpp
+@@ -623,6 +623,15 @@ PassBuilder::buildO1FunctionSimplificationPipeline(OptimizationLevel Level,
+ FunctionPassManager
+ PassBuilder::buildFunctionSimplificationPipeline(OptimizationLevel Level,
+                                                  ThinOrFullLTOPhase Phase) {
++  auto Pipeline = buildFunctionSimplificationPipelineImpl(Level, Phase);
++  for (auto &Transform : FunctionSimplificationPipelineTransforms)
++    Pipeline = Transform(std::move(Pipeline), Level, Phase);
++  return Pipeline;
++}
++
++FunctionPassManager
++PassBuilder::buildFunctionSimplificationPipelineImpl(OptimizationLevel Level,
++                                                     ThinOrFullLTOPhase Phase) {
+   assert(Level != OptimizationLevel::O0 && "Must request optimizations!");
+ 
+   // The O1 pipeline has a separate pipeline creation function to simplify
+diff --git a/llvm/unittests/Passes/CMakeLists.txt b/llvm/unittests/Passes/CMakeLists.txt
+index e96a4e12b9..4fa5d23482 100644
+--- a/llvm/unittests/Passes/CMakeLists.txt
++++ b/llvm/unittests/Passes/CMakeLists.txt
+@@ -6,3 +6,6 @@ endif()
+ 
+ add_subdirectory(PassBuilderBindings)
+ add_subdirectory(Plugins)
++
++set(LLVM_LINK_COMPONENTS Analysis AsmParser Core Passes Support TransformUtils)
++add_llvm_unittest(FunctionPipelineTransformTests FunctionPipelineTransformTest.cpp)
+diff --git a/llvm/unittests/Passes/FunctionPipelineTransformTest.cpp b/llvm/unittests/Passes/FunctionPipelineTransformTest.cpp
+new file mode 100644
+index 0000000000..88dfaad67f
+--- /dev/null
++++ b/llvm/unittests/Passes/FunctionPipelineTransformTest.cpp
+@@ -0,0 +1,160 @@
++//===- FunctionPipelineTransformTest.cpp - Composable pipeline wrappers
++//-----===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#include "llvm/AsmParser/Parser.h"
++#include "llvm/IR/Constants.h"
++#include "llvm/IR/IRDependencyObserver.h"
++#include "llvm/IR/Instructions.h"
++#include "llvm/IR/LLVMContext.h"
++#include "llvm/IR/Module.h"
++#include "llvm/Passes/PassBuilder.h"
++#include "llvm/Support/SourceMgr.h"
++#include "gtest/gtest.h"
++#include <string>
++#include <vector>
++
++using namespace llvm;
++
++namespace {
++struct Wrapper : RequiredPassInfoMixin<Wrapper> {
++  FunctionPassManager Pipeline;
++  std::vector<std::string> &Trace;
++  std::string Name;
++
++  Wrapper(FunctionPassManager Pipeline, std::vector<std::string> &Trace,
++          std::string Name)
++      : Pipeline(std::move(Pipeline)), Trace(Trace), Name(std::move(Name)) {}
++
++  PreservedAnalyses run(Function &F, FunctionAnalysisManager &Analyses) {
++    Trace.push_back(Name + ":before");
++    auto Result = Pipeline.run(F, Analyses);
++    Trace.push_back(Name + ":after");
++    return Result;
++  }
++};
++
++TEST(FunctionPipelineTransformTest, LevelsPhasesAndWrapperComposition) {
++  for (auto Level :
++       {OptimizationLevel::O1, OptimizationLevel::O2, OptimizationLevel::O3})
++    for (auto Phase :
++         {ThinOrFullLTOPhase::None, ThinOrFullLTOPhase::ThinLTOPreLink,
++          ThinOrFullLTOPhase::ThinLTOPostLink,
++          ThinOrFullLTOPhase::FullLTOPreLink,
++          ThinOrFullLTOPhase::FullLTOPostLink}) {
++      LLVMContext Context;
++      SMDiagnostic Error;
++      auto M = parseAssemblyString(R"(
++        define i32 @example(i32 %argument) {
++          %sum = add i32 %argument, 0
++          ret i32 %sum
++        }
++      )",
++                                   Error, Context);
++      ASSERT_TRUE(M) << Error.getMessage().str();
++      LoopAnalysisManager Loops;
++      FunctionAnalysisManager Functions;
++      CGSCCAnalysisManager SCCs;
++      ModuleAnalysisManager Modules;
++      PassBuilder Builder;
++      Builder.registerModuleAnalyses(Modules);
++      Builder.registerCGSCCAnalyses(SCCs);
++      Builder.registerFunctionAnalyses(Functions);
++      Builder.registerLoopAnalyses(Loops);
++      Builder.crossRegisterProxies(Loops, Functions, SCCs, Modules);
++      std::vector<std::string> Trace, Construction;
++      for (StringRef Name : {"first", "second"})
++        Builder.registerFunctionSimplificationPipelineTransformCallback(
++            [&, Name](FunctionPassManager Pipeline, OptimizationLevel SeenLevel,
++                      ThinOrFullLTOPhase SeenPhase) {
++              EXPECT_EQ(SeenLevel, Level);
++              EXPECT_EQ(SeenPhase, Phase);
++              Construction.push_back(Name.str());
++              FunctionPassManager Result;
++              Result.addPass(Wrapper(std::move(Pipeline), Trace, Name.str()));
++              return Result;
++            });
++      auto Pipeline = Builder.buildFunctionSimplificationPipeline(Level, Phase);
++      auto *Function = M->getFunction("example");
++      Pipeline.run(*Function, Functions);
++      EXPECT_EQ(Construction, (std::vector<std::string>{"first", "second"}));
++      EXPECT_EQ(Trace,
++                (std::vector<std::string>{"second:before", "first:before",
++                                          "first:after", "second:after"}));
++      auto *Return =
++          cast<ReturnInst>(Function->getEntryBlock().getTerminator());
++      EXPECT_EQ(Return->getReturnValue(), Function->getArg(0));
++    }
++}
++} // namespace
++
++namespace {
++struct PipelineObserver : IRDependencyObserver {
++  std::vector<std::pair<std::string, bool>> Symbols;
++  void symbolRead(const Module &, StringRef Name,
++                  const GlobalValue *Value) override {
++    Symbols.emplace_back(Name.str(), Value != nullptr);
++  }
++};
++
++struct ObservedPipeline : RequiredPassInfoMixin<ObservedPipeline> {
++  FunctionPassManager Pipeline;
++  PipelineObserver &Observer;
++  ObservedPipeline(FunctionPassManager Pipeline, PipelineObserver &Observer)
++      : Pipeline(std::move(Pipeline)), Observer(Observer) {}
++  PreservedAnalyses run(Function &F, FunctionAnalysisManager &Analyses) {
++    ScopedIRDependencyObservation Scope(&Observer);
++    return Pipeline.run(F, Analyses);
++  }
++};
++
++TEST(FunctionPipelineTransformTest, ObservesLibraryRewriteInputs) {
++  LLVMContext Context;
++  SMDiagnostic Error;
++  auto M = parseAssemblyString(R"(
++    target triple = "x86_64-unknown-linux-gnu"
++    @format = private unnamed_addr constant [7 x i8] c"hello\0A\00"
++    declare i32 @printf(ptr, ...)
++    define i32 @example() {
++      %unused = call i32 (ptr, ...) @printf(ptr @format)
++      ret i32 0
++    }
++  )",
++                               Error, Context);
++  ASSERT_TRUE(M) << Error.getMessage().str();
++  M->setDataLayout("e-p:64:64");
++  LoopAnalysisManager Loops;
++  FunctionAnalysisManager Functions;
++  CGSCCAnalysisManager SCCs;
++  ModuleAnalysisManager Modules;
++  PassBuilder Builder;
++  Builder.registerModuleAnalyses(Modules);
++  Builder.registerCGSCCAnalyses(SCCs);
++  Builder.registerFunctionAnalyses(Functions);
++  Builder.registerLoopAnalyses(Loops);
++  Builder.crossRegisterProxies(Loops, Functions, SCCs, Modules);
++  PipelineObserver Observer;
++  Builder.registerFunctionSimplificationPipelineTransformCallback(
++      [&](FunctionPassManager Pipeline, OptimizationLevel, ThinOrFullLTOPhase) {
++        FunctionPassManager Result;
++        Result.addPass(ObservedPipeline(std::move(Pipeline), Observer));
++        return Result;
++      });
++  auto Pipeline = Builder.buildFunctionSimplificationPipeline(
++      OptimizationLevel::O2, ThinOrFullLTOPhase::None);
++  auto *Function = M->getFunction("example");
++  Pipeline.run(*Function, Functions);
++  EXPECT_NE(
++      llvm::find(Observer.Symbols, std::make_pair(std::string("puts"), false)),
++      Observer.Symbols.end());
++  ASSERT_TRUE(M->getFunction("puts"));
++  auto *Call = cast<CallInst>(&Function->getEntryBlock().front());
++  EXPECT_EQ(Call->getCalledFunction()->getName(), "puts");
++  EXPECT_EQ(IRDependencyObserver::getCurrent(), nullptr);
++}
++} // namespace

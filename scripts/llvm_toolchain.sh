@@ -272,21 +272,43 @@ dynlex_validate_managed_directory() {
 	esac
 }
 
-dynlex_reset_llvm_profile() {
+dynlex_prepare_llvm_profile() {
+	local profile="$3"
 	local build_directory="$1"
 	local install_directory="$2"
 	dynlex_validate_managed_directory "$build_directory"
 	dynlex_validate_managed_directory "$install_directory"
-	cmake -E remove_directory "$build_directory"
+	# Keep the pinned checkout pristine. Native and web builds apply the same
+	# LLVM changes, including when building from packaged sources without Git.
+	local input="$build_directory/source"
+	local identity
+	identity="$(dynlex_llvm_marker_contents "$profile")"
+	if [ ! -f "$input/.dynlex-patched" ] || [ "$(cat "$input/.dynlex-patched")" != "$identity" ]; then
+		cmake -E remove_directory "$build_directory"
+		mkdir -p "$input/llvm"
+		cp -R "$DYNLEX_LLVM_SOURCE_DIR"/{cmake,libc,third-party} "$input/"
+		# LLVM_INCLUDE_TESTS is off. Skip the large regression corpus, but
+		# keep unittests because the patches include their upstream tests.
+		local component components=()
+		for component in "$DYNLEX_LLVM_SOURCE_DIR"/llvm/*; do
+			if [ "${component##*/}" != test ]; then
+				components+=("$component")
+			fi
+		done
+		cp -R "${components[@]}" "$input/llvm/"
+		# Give git apply a local root even inside a DynLex worktree.
+		git init -q "$input"
+		git -C "$input" apply "$DYNLEX_LLVM_PROJECT_DIR"/third_party/llvm/*.patch
+		printf '%s\n' "$identity" >"$input/.dynlex-patched"
+	fi
 	cmake -E remove_directory "$install_directory"
-	mkdir -p "$build_directory"
 }
 
 dynlex_common_llvm_cmake_arguments() {
 	local build_directory="$1"
 	local install_directory="$2"
 	printf '%s\n' \
-		-S "$DYNLEX_LLVM_SOURCE_DIR/llvm" \
+		-S "$build_directory/source/llvm" \
 		-B "$build_directory" \
 		-G Ninja \
 		-DCMAKE_BUILD_TYPE=Release \
@@ -336,7 +358,7 @@ dynlex_build_native_llvm() {
 	dynlex_prepare_llvm_source
 	dynlex_resolve_bootstrap_compilers
 	dynlex_require_command ninja
-	dynlex_reset_llvm_profile "$DYNLEX_LLVM_NATIVE_BUILD_DIR" "$DYNLEX_LLVM_NATIVE_INSTALL_DIR"
+	dynlex_prepare_llvm_profile "$DYNLEX_LLVM_NATIVE_BUILD_DIR" "$DYNLEX_LLVM_NATIVE_INSTALL_DIR" native
 
 	local host_target
 	host_target="$(dynlex_host_llvm_target)"
@@ -353,7 +375,7 @@ dynlex_build_native_llvm() {
 		-DLLVM_BUILD_TOOLS=ON \
 		"-DLLVM_TARGETS_TO_BUILD=$host_target;WebAssembly;SPIRV" \
 		"-DLLVM_DISTRIBUTION_COMPONENTS=llvm-libraries;llvm-headers;cmake-exports;llvm-tblgen;llvm-dwarfdump"
-	cmake --build "$DYNLEX_LLVM_NATIVE_BUILD_DIR" --target install-distribution --parallel "$(dynlex_parallel_jobs)"
+	cmake --build "$DYNLEX_LLVM_NATIVE_BUILD_DIR" --target install-distribution --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-$(dynlex_parallel_jobs)}"
 
 	dynlex_llvm_marker_contents native >"$DYNLEX_LLVM_NATIVE_INSTALL_DIR/.dynlex-llvm-toolchain"
 	dynlex_llvm_install_is_current native "$DYNLEX_LLVM_NATIVE_INSTALL_DIR"
@@ -368,7 +390,7 @@ dynlex_build_web_llvm() {
 	dynlex_build_native_llvm
 	dynlex_require_command emcmake
 	dynlex_require_command emcc
-	dynlex_reset_llvm_profile "$DYNLEX_LLVM_WEB_BUILD_DIR" "$DYNLEX_LLVM_WEB_INSTALL_DIR"
+	dynlex_prepare_llvm_profile "$DYNLEX_LLVM_WEB_BUILD_DIR" "$DYNLEX_LLVM_WEB_INSTALL_DIR" web
 
 	local common_arguments=()
 	while IFS= read -r argument; do
@@ -380,7 +402,7 @@ dynlex_build_web_llvm() {
 		"-DLLVM_NATIVE_TOOL_DIR=$DYNLEX_LLVM_NATIVE_INSTALL_DIR/bin" \
 		"-DLLVM_TABLEGEN=$DYNLEX_LLVM_NATIVE_INSTALL_DIR/bin/llvm-tblgen$DYNLEX_LLVM_HOST_EXECUTABLE_SUFFIX" \
 		"-DLLVM_DISTRIBUTION_COMPONENTS=llvm-libraries;llvm-headers;cmake-exports"
-	cmake --build "$DYNLEX_LLVM_WEB_BUILD_DIR" --target install-distribution --parallel "$(dynlex_parallel_jobs)"
+	cmake --build "$DYNLEX_LLVM_WEB_BUILD_DIR" --target install-distribution --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-$(dynlex_parallel_jobs)}"
 
 	dynlex_llvm_marker_contents web >"$DYNLEX_LLVM_WEB_INSTALL_DIR/.dynlex-llvm-toolchain"
 	dynlex_llvm_install_is_current web "$DYNLEX_LLVM_WEB_INSTALL_DIR"

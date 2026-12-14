@@ -7,6 +7,45 @@ import subprocess
 from pathlib import Path
 
 
+def check_incremental_llvm_nested_calls(root, compiler):
+    root.mkdir()
+    main = root / "main.dl"
+    output = root / "program.ll"
+    source = '''byte means: @intrinsic("type", "int", 8)
+text means: @intrinsic("add pointer depth", byte)
+flex section while condition:
+    replacement: @intrinsic("loop while", condition)
+to get length of {text:input}:
+    @intrinsic("store", index, 0)
+    while @intrinsic("not equal", @intrinsic("dereference", @intrinsic("add", input, index)), 0):
+        @intrinsic("store", index, @intrinsic("add", index, 1))
+    @intrinsic("return", index)
+to get collected {text:input}:
+    @intrinsic("store", length0, length of (@intrinsic("add", input, 0)))
+    @intrinsic("store", length1, length of (@intrinsic("add", input, 1)))
+    @intrinsic("return", @intrinsic("add", length0, length1))
+@intrinsic("store", input, @intrinsic("call", "libc", "getenv", text, "PATH"))
+@intrinsic("return", @intrinsic("add", collected input, 17))
+'''
+
+    def build(fresh=False):
+        flags = (["--no-incremental"] if fresh else
+                 ["--cache-dir", str(root / "cache"), "--incremental-stats"])
+        run = subprocess.run([str(compiler), str(main), "-O2", "--emit-llvm", "-o", str(output), *flags],
+                             cwd=root, capture_output=True, text=True, check=True, timeout=10)
+        lines = run.stderr.splitlines(keepends=True)
+        stats = next((json.loads(line[13:]) for line in lines if line.startswith("incremental: ")), None)
+        diagnostics = "".join(line for line in lines if not line.startswith("incremental: "))
+        return stats, diagnostics, output.read_bytes()
+
+    main.write_text(source)
+    build()
+    main.write_text(source.replace(", 17)", ", 19)"))
+    cached = build()
+    assert cached[0]["functions_ir_reused"] >= 2, cached[0]
+    assert cached[1:] == build(True)[1:], "reusing nested callees changed LLVM text or diagnostics"
+
+
 def check_incremental_llvm_output(root, compiler, optimization="-O0"):
     root.mkdir()
     cache = root / "cache"
@@ -63,6 +102,11 @@ def check_incremental_llvm_output(root, compiler, optimization="-O0"):
         assert edited[0]["source_preparation_files_reused"] >= 1
         assert edited[0]["functions_ir_reused"] >= 1
         assert edited[0]["llvm_outputs_built"] == 1
+        snapshots = list(cache.rglob("llvm-optimizer-*.entry"))
+        assert len(snapshots) == int(optimization != "-O0"), snapshots
+        if optimization != "-O0":
+            assert edited[0]["llvm_optimizer_pipelines_executed"] > 0, edited[0]
+            assert edited[0]["llvm_optimizer_pipelines_reused"] > 0, edited[0]
         assert edited[0]["objects_built"] == 0 and edited[0]["link_ms"] == 0
 
     helper.write_text('to get base item:\n    missing provider item\n')

@@ -1,12 +1,15 @@
 #include "compiler/incrementalModulePartition.h"
+#include "compiler/incrementalModuleBitcode.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalAlias.h"
 #include "llvm/IR/GlobalIFunc.h"
 #include "llvm/IR/GlobalVariable.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/IR/ValueSymbolTable.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
@@ -30,7 +33,54 @@ static std::unique_ptr<llvm::Module> parse(llvm::LLVMContext &context, const std
 	return module;
 }
 
+static void checkNameState() {
+	llvm::LLVMContext context;
+	auto module = parse(context, "define i32 @f(i32 %taken) { entry: ret i32 %taken }");
+	auto *function = module->getFunction("f");
+	auto add = [](llvm::Function &owner, llvm::StringRef name) {
+		return llvm::BinaryOperator::CreateAdd(
+			owner.getArg(0), llvm::ConstantInt::get(owner.getArg(0)->getType(), 1), name,
+			owner.getEntryBlock().getTerminator()->getIterator()
+		);
+	};
+	auto *first = add(*function, "temporary");
+	auto *second = add(*function, "temporary");
+	first->eraseFromParent();
+	second->eraseFromParent();
+	const auto sequence = function->getValueSymbolTable()->getUniqueNameCounter();
+	expect(sequence > 0, "fixture did not advance the local name sequence");
+	auto *temporary = new llvm::GlobalVariable(
+		*module, llvm::Type::getInt32Ty(context), false, llvm::GlobalValue::ExternalLinkage, nullptr, "f"
+	);
+	temporary->eraseFromParent();
+	const auto globalSequence = module->getValueSymbolTable().getUniqueNameCounter();
+	expect(globalSequence > 0, "fixture did not advance the global name sequence");
+	llvm::LLVMContext restoredContext;
+	const llvm::Module &immutable = *module;
+	auto restored = parseCachedModule(serializeCachedModule(immutable), restoredContext);
+	expect(module->named_metadata_empty(), "cache serialization changed the source module metadata");
+	expect(restored->named_metadata_empty(), "cache state leaked into restored module metadata");
+	expect(restored->getValueSymbolTable().getUniqueNameCounter() == globalSequence, "cached module lost its name sequence");
+	auto *restoredFunction = restored->getFunction("f");
+	expect(
+		restoredFunction->getValueSymbolTable()->getUniqueNameCounter() == sequence, "cached function lost its name sequence"
+	);
+	std::array<const llvm::GlobalValue *, 1> definitions{restoredFunction};
+	ModulePartitionCloneWork work;
+	auto copy = cloneModulePartition(*restored, definitions, work);
+	expect(
+		copy->getFunction("f")->getValueSymbolTable()->getUniqueNameCounter() == sequence,
+		"cloned function lost its name sequence"
+	);
+	auto *freshValue = add(*function, "taken");
+	auto *cachedValue = add(*restoredFunction, "taken");
+	auto *clonedValue = add(*copy->getFunction("f"), "taken");
+	expect(freshValue->getName() == cachedValue->getName(), "cached function allocated a different local name");
+	expect(freshValue->getName() == clonedValue->getName(), "cloned function allocated a different local name");
+}
+
 int main() {
+	checkNameState();
 	llvm::LLVMContext context;
 	const std::string source = R"(
         @value = global i32 9, align 16, !test !0
@@ -129,5 +179,92 @@ int main() {
 		cycleCopy->getGlobalVariable("left")->getInitializer() == cycleCopy->getGlobalVariable("right"), "foreign cycle edge"
 	);
 	expect(cycleCopy->getGlobalVariable("right")->getInitializer() == cycleCopy->getGlobalVariable("left"), "cycle was split");
+	// Optimizer inputs need the referenced data definitions without unrelated
+	// module annotations or callee bodies.
+	ModuleCloneOptions inputOptions;
+	inputOptions.references = ModuleCloneReferences::GlobalInitializers;
+	inputOptions.copyNamedMetadata = false;
+	ModulePartitionCloneWork inputWork;
+	auto input = cloneModulePartition(*module, selected, inputWork, inputOptions);
+	expect(!llvm::verifyModule(*input, &llvm::errs()), "invalid optimizer input projection");
+	expect(inputWork.definitions == 3 && inputWork.declarations == 1, "wrong initializer/metadata closure");
+	expect(input->getGlobalVariable("value")->hasInitializer(), "missing referenced initializer");
+	expect(input->getGlobalVariable("meta")->hasInitializer(), "missing metadata-referenced initializer");
+	expect(!input->getNamedGlobal("annotation") && !input->getNamedMetadata("named"), "copied unobserved annotation");
+	expect(input->getFunction("target")->isDeclaration(), "input projection copied a callee body");
+
+	auto recursiveData = parse(context, R"(
+        @a = constant ptr @b
+        @b = constant ptr @a
+        define ptr @reader() { ret ptr @a }
+    )");
+	std::array<const llvm::GlobalValue *, 1> reader{recursiveData->getFunction("reader")};
+	ModulePartitionCloneWork recursiveWork;
+	auto recursiveInput = cloneModulePartition(*recursiveData, reader, recursiveWork, inputOptions);
+	expect(!llvm::verifyModule(*recursiveInput, &llvm::errs()), "invalid recursive input projection");
+	expect(recursiveWork.definitions == 3, "recursive initializer closure was incomplete");
+	expect(
+		recursiveInput->getGlobalVariable("b")->getInitializer() == recursiveInput->getGlobalVariable("a"),
+		"recursive initializer retained a foreign value"
+	);
+
+	// Replay replaces only a selected body and binds its references to the
+	// current module. It must retain the source function's local use order.
+	auto bodies = parse(context, R"(
+        @data = global i32 7
+        define i32 @body(i32 %x) {
+            %a = add i32 %x, 1
+            %b = add i32 %x, 2
+            %c = load i32, ptr @data
+            %d = add i32 %a, %b
+            %e = add i32 %d, %c
+            ret i32 %e
+        }
+    )");
+	std::array<const llvm::GlobalValue *, 1> bodyDefinitions{bodies->getFunction("body")};
+	ModulePartitionCloneWork bodyWork;
+	auto destination = cloneModulePartition(*bodies, bodyDefinitions, bodyWork);
+	auto &originalBody = *bodies->getFunction("body");
+	originalBody.getArg(0)->reverseUseList();
+	ModulePartitionCloneWork replayWork;
+	{
+		ModuleIRCloner replay(*destination, replayWork, ModuleCloneReferences::Existing);
+		replay.copyFunction(originalBody, *destination->getFunction("body"), true);
+		replay.finish();
+	}
+	expect(!llvm::verifyModule(*destination, &llvm::errs()), "body replay retained foreign references");
+	expect(replayWork.definitions == 1 && replayWork.declarations == 0, "body replay allocated declarations");
+	auto beforeUse = originalBody.getArg(0)->use_begin();
+	for (const auto &use : destination->getFunction("body")->getArg(0)->uses()) {
+		expect(beforeUse != originalBody.getArg(0)->use_end(), "body replay added a use");
+		expect(
+			use.getUser()->getName() == beforeUse->getUser()->getName() && use.getOperandNo() == beforeUse->getOperandNo(),
+			"body replay changed local use order"
+		);
+		++beforeUse;
+	}
+	expect(beforeUse == originalBody.getArg(0)->use_end(), "body replay lost a use");
+	llvm::Module anonymous("anonymous", context);
+	auto *anonymousFunction = llvm::Function::Create(
+		llvm::FunctionType::get(llvm::Type::getVoidTy(context), false), llvm::GlobalValue::ExternalLinkage, "", anonymous
+	);
+	auto *anonymousBlock = llvm::BasicBlock::Create(context, "", anonymousFunction);
+	llvm::ReturnInst::Create(context, anonymousBlock);
+	std::array<const llvm::GlobalValue *, 1> anonymousDefinitions{anonymousFunction};
+	ModulePartitionCloneWork anonymousWork;
+	auto anonymousCopy = cloneModulePartition(anonymous, anonymousDefinitions, anonymousWork);
+	expect(!llvm::verifyModule(*anonymousCopy, &llvm::errs()), "invalid anonymous definition clone");
+	expect(!anonymousCopy->empty() && !anonymousCopy->begin()->isDeclaration(), "lost anonymous function body");
+	ModulePartitionCloneWork publicationWork;
+	{
+		ModuleIRCloner publication(*bodies, publicationWork);
+		auto &published = publication.declareGlobal(*bodies->getNamedGlobal("data"), true, "data");
+		expect(
+			&published != bodies->getNamedGlobal("data") && published.getName() != "data",
+			"explicit publication bound an occupied name"
+		);
+		publication.finish();
+	}
+	expect(!llvm::verifyModule(*bodies, &llvm::errs()), "invalid published definition");
 	return 0;
 }

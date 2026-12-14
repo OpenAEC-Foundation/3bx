@@ -96,6 +96,8 @@ with tempfile.TemporaryDirectory(prefix="dynlex-incremental-test-") as temporary
         return stats, diagnostics, runtime.stdout.replace(b"\r\n", b"\n") if runtime else None
 
     if mode == ["--required"]:
+        from test_incremental_llvm_output import check_incremental_llvm_nested_calls
+        check_incremental_llvm_nested_calls(root / "llvm-nested-calls", compiler)
         check_required_builds(root, compiler, main, source, cache, output, build)
         print("Incremental cold, warm, eviction, edit and managed-global checks passed")
         raise SystemExit(0)
