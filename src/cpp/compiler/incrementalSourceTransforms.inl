@@ -90,6 +90,8 @@ class IncrementalSourceTransforms final : public SourceTransformHooks {
 				  &syntax.actionShorthand,
 				  &syntax.valueShorthand,
 				  &syntax.replacementShorthand,
+				  &syntax.conditionShorthand,
+				  &syntax.replacementConditionShorthand,
 				  &syntax.sectionOpener,
 				  &syntax.functionName,
 				  &syntax.conversionName,

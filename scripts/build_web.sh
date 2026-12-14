@@ -18,12 +18,8 @@ for dep in emcmake emcc cmake ninja git cargo curl patch; do
     fi
 done
 
-compiler="$(PATH="$PROJECT_DIR/build:$PATH" command -v "${DYNLEX_PROJECT_COMPILER:-dynlex}")" || {
-    echo "Build or install the native DynLex compiler to prepare the shader translator." >&2
-    exit 1
-}
 mkdir -p "$BUILD_DIR"
-"$compiler" "$SCRIPT_DIR/prepare_shader_translator.dl" -o "$BUILD_DIR/prepare-shader-translator"
+"$SCRIPT_DIR/build_web_tool.sh" prepare_shader_translator "$BUILD_DIR/prepare-shader-translator"
 "$BUILD_DIR/prepare-shader-translator" --project "$PROJECT_DIR"
 dynlex_ensure_llvm_toolchain web
 

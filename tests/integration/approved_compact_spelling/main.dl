@@ -1,0 +1,34 @@
+import lib/list.dl
+import lib/matrix.dl
+import lib/ordinal.dl
+
+the dimension count of a {fixed integer:dimensions}[d|D] view means: dimensions
+the width of a {fixed integer:width}[x]{fixed integer:height}[mm] opening means: width
+the height of a {fixed integer:width}[x]{fixed integer:height}[mm] opening means: height
+the thread diameter of an [M]{fixed integer:diameter} bolt means: diameter
+
+print line the dimension count of a 3d view
+print line the dimension count of a 2D view
+print line the width of a 300x500mm opening
+print line the height of a 300x500mm opening
+print line the thread diameter of an M16 bolt
+set matrix to a new (a 2x2 matrix)
+print line the length of matrix's values
+set collection to [5, 6, 7, 8]
+print line the 1st item in collection
+print line the 2nd item in collection
+print line the 3rd item in collection
+print line the 4th item in collection
+set M16 to 9
+set box2x2 to 10
+print line M16
+print line box2x2
+set positions to an empty list of integer
+loop number from 1 through 23:
+    append number to positions
+print line the 11th item in positions
+print line the 12th item in positions
+print line the 13th item in positions
+print line the 21st item in positions
+print line the 22nd item in positions
+print line the 23rd item in positions

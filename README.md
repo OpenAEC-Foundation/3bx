@@ -129,6 +129,11 @@ the server once and start it directly with
 Set `DYNLEX_TEST_SERVER_EXECUTABLE` to that executable to reuse it across
 browser tests.
 
+On a push to `master`, compiler CI packages the tested browser SDK. Once CI
+passes, the pipeline calls the website repository's deployment workflow with
+that SDK. A push to the website's `master` calls the same workflow and builds
+the current compiler revision through browser CI.
+
 Export a relocatable compiler package after building the browser compiler:
 
 ```bash

@@ -833,6 +833,18 @@ for (const fixture of ["managed_custom_fields", "managed_custom_zero_fields"]) {
   assert.equal(await compileAndRun(source), expected, fixture);
 }
 
+// A successful compile must preserve source ranges and related notes across LLVM emission.
+const warningSource = await readFile(
+  new URL("../integration/scope_rules_public_contradicts_rule/helper.dl", import.meta.url), "utf8"
+);
+moduleInstance.ccall("dynlex_web_set_main_source", null, ["string"], [warningSource + "\nprint line the answer\n"]);
+assert.equal(moduleInstance.ccall("dynlex_web_compile_and_emit_wasm", "number", [], []), 0);
+const warnings = JSON.parse(moduleInstance.ccall("dynlex_web_get_diagnostics_json", "string")).diagnostics;
+assert.equal(warnings.length, 1);
+assert.equal(warnings[0].severity, "warning");
+assert.deepEqual(warnings[0].range.start, {file: "/workspace/main.dl", line: 6, column: 1});
+assert.deepEqual(warnings[0].related[0].range.start, {file: "/workspace/main.dl", line: 4, column: 5});
+
 for (const fixture of ["dereference_requires_pointer", "dereference_overload_body"]) {
   const source = await readFile(new URL(`../required/${fixture}/main.dl`, import.meta.url), "utf8");
   moduleInstance.ccall("dynlex_web_set_main_source", null, ["string"], [source]);

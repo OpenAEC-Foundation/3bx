@@ -328,14 +328,14 @@ bool generateCode(ParseContext &context, const std::function<bool(ParseContext &
 		return false;
 	}
 
-	// The incremental output producer owns optimization and lowering.
+	// A custom output producer owns optimization and lowering.
 	if (outputEmitter)
 		return outputEmitter(context);
-	// Match the incremental IR producer's input order for whole-module outputs.
-	if (context.options.emitLLVM || context.options.emitObject || context.options.emitWASM)
-		sortModuleSymbols(*context.llvmModule);
 	if (context.options.emitWASM)
-		return emitWASMModule(context);
+		return emitWASMModule(context, prepareWASMModule(context));
+	// Match the incremental IR producer's input order for whole-module outputs.
+	if (context.options.emitLLVM || context.options.emitObject)
+		sortModuleSymbols(*context.llvmModule);
 	if (context.options.optimizationLevel > 0)
 		optimizeLLVMModule(context, *context.llvmModule);
 

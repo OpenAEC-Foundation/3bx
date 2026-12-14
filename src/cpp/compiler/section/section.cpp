@@ -116,6 +116,11 @@ Section *Section::createSection(ParseContext &context, CodeLine *line) {
 			newSection->returnContract = DefinitionReturnContract::ReplacementValue;
 			isFlex = true;
 			break;
+		case DefinitionShorthand::Condition:
+		case DefinitionShorthand::ReplacementCondition:
+			newSection->returnContract = DefinitionReturnContract::Boolean;
+			isFlex = line->definitionShorthand == DefinitionShorthand::ReplacementCondition;
+			break;
 		case DefinitionShorthand::None:
 			crashCompilerBug("missing definition shorthand kind");
 		}

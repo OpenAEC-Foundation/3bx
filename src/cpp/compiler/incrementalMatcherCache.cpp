@@ -4,6 +4,7 @@
 #include "dataSections.h"
 #include "lsp/sourceFile.h"
 #include "parseContext.h"
+#include "pattern/pattern_tree/compactSpelling.h"
 #include "patternDefinition.h"
 #include "patternReference.h"
 #include "section.h"
@@ -281,8 +282,20 @@ std::string IncrementalMatcherCache::key(PatternReference &reference, bool track
 				while (runEnd < text.size() && category(static_cast<unsigned char>(text[runEnd])) == runCategory)
 					runEnd++;
 				if (runCategory == 0) {
-					// Word elements are atomic; only Other elements can split during matching.
-					candidateSet.insert(llvm::StringRef(text.data() + runStart, runEnd - runStart));
+					// A compact match can consume a word suffix as a whole, or continue
+					// through a literal prefix or decimal capture.
+					std::string_view word = text.substr(runStart, runEnd - runStart);
+					while (!word.empty()) {
+						candidateSet.insert(llvm::StringRef(word.data(), word.size()));
+						size_t consumed = compactLiteralPrefix(word);
+						if (consumed != 0)
+							candidateSet.insert(llvm::StringRef(word.data(), consumed));
+						else
+							consumed = compactDecimalPrefix(word);
+						if (consumed == 0)
+							break;
+						word.remove_prefix(consumed);
+					}
 				} else {
 					for (size_t start = runStart; start < runEnd; start++)
 						for (size_t end = start + 1; end <= runEnd; end++)

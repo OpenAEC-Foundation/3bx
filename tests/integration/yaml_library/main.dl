@@ -53,3 +53,10 @@ print YAML error for "  root: no\n"
 print YAML error for "list:\n  - item\n"
 print YAML error for "\"key\": value\n"
 print YAML error for "key: \"bad\\q\"\n"
+
+parse "root:\n  child: value\nempty: \"\"\n" as a YAML mapping and set mapping to it
+set document to mapping's document
+print line document has an entry named "root"
+print line document has an entry named "empty"
+print line document has an entry named "absent"
+free mapping

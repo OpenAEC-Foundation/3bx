@@ -2,6 +2,7 @@
 #include "bindingResolution.h"
 #include "compileTimeInfo.h"
 #include "compilerUtils.h"
+#include "copyOnWrite.h"
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -29,6 +30,7 @@ std::optional<bool> evaluateTargetIs(const ParseContext &context, std::string_vi
 std::optional<bool> evaluateShaderStageIs(const ParseContext &context, std::string_view shaderStageName);
 CompileTimeValue resolveImmediateCompileTimeValue(const Expression *expr);
 CompileTimeValue getExpressionCompileTimeValue(const Expression *expr);
+void storeCompileTimeValue(CopyOnWrite<CompileTimeValue> &slot, const CompileTimeValue &value);
 void setExpressionCompileTimeValue(Expression *expr, const CompileTimeValue &value);
 
 template <typename ResolveBindingLayersFn, typename LookupValueFn>

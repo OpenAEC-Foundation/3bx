@@ -96,6 +96,14 @@ to [check settled matcher products] in {an incremental test project:project} [wi
     write test file main containing (revision + "to unresolved {value}: @intrinsic(\"discard\", value)\n")
     set verified to the checked build of main in project expecting success true
 
+    set main to root + "/settled_missing_compact_lookup.dl"
+    set expression to the string form of "@intrinsic(\"return\", @intrinsic(\"subtract\", area of 3x2 grid, 6))\n"
+    write test file main containing expression
+    set failed to the cached build of main in project expecting success false
+    check tool result (failed's diagnostics contains "This pattern couldn't be resolved") reporting (failed's diagnostics)
+    write test file main containing (expression + "area of {rows}[x]{columns} grid means: @intrinsic(\"multiply\", rows, columns)\n")
+    set verified to the checked build of main in project expecting success true
+
 to [check mixed body resolution reuse] in {an incremental test project:project} [with] {string:fixtures}:
     set root to project's directory
     set main to root + "/mixed_body_resolution_reuse.dl"

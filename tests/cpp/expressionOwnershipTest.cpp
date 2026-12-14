@@ -1,3 +1,4 @@
+#include "compiler/compileTimeValue.h"
 #include "compiler/compiler.h"
 #include "compiler/expression.h"
 #include "compiler/groupingProduct.h"
@@ -66,6 +67,24 @@ static void checkSourceExpressionDemand() {
 		unrequested.defer(product);
 	}
 	expect(product.demands == 1, "source slot destruction materialized an unrequested body");
+}
+
+static void checkClonedConstants() {
+	ParseContext context;
+	auto storage = context.createExpressionStorage();
+	Expression original;
+	setExpressionCompileTimeValue(&original, std::string("original"));
+	auto *copy = context.cloneExpressionTree(&original, *storage, true);
+	auto *fresh = context.cloneExpressionTree(&original, *storage);
+	expect(!isCompileTimeKnown(getExpressionCompileTimeValue(fresh)), "fresh clone inherited a constant");
+	expect(&copy->compileTimeValue.read() == &original.compileTimeValue.read(), "typed clone duplicated a constant");
+	expect(std::get<std::string>(getExpressionCompileTimeValue(copy)) == "original", "typed clone lost its constant");
+	setExpressionCompileTimeValue(copy, std::string("changed"));
+	expect(std::get<std::string>(getExpressionCompileTimeValue(&original)) == "original", "clone overwrote the source");
+	setExpressionCompileTimeValue(&original, {});
+	expect(&original.compileTimeValue.read() == &fresh->compileTimeValue.read(), "reset kept private empty storage");
+	expect(!isCompileTimeKnown(getExpressionCompileTimeValue(&original)), "reset retained a constant");
+	expect(std::get<std::string>(getExpressionCompileTimeValue(copy)) == "changed", "source reset changed the clone");
 }
 
 static void checkBodyOwnership() {
@@ -319,6 +338,7 @@ static void checkGroupingTraceRelease() {
 int main() {
 	checkGroupingTraceRelease();
 	checkSourceExpressionDemand();
+	checkClonedConstants();
 	checkBodyOwnership();
 	checkDeferredBodyCloning();
 	checkUnrequestedBodyTeardown();

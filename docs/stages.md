@@ -191,10 +191,21 @@ formatted value so literal contents cannot terminate their presentation.
 String boundaries use backslash parity: a quote preceded by an odd run of backslashes is escaped; an even run leaves
 the quote unescaped. Bracket parsing, comment scanning, and source-character validation share this rule.
 
-Function declaration shorthands are normalized before section analysis. An action declaration using `to` and a value
-declaration using `to get` become ordinary function and `execute` sections. A one-line declaration using `means:` becomes
-an ordinary flex function and `replacement` section. Logical indentation and source slices preserve the authored nesting
-and diagnostic locations; later stages do not have a separate shorthand execution path.
+Function declaration shorthands are normalized before section analysis. `to`, `to get`, and `whether` become
+ordinary function and `execute` sections with inline or indented bodies. `means:` becomes a flex function with
+an inline replacement expression. `when:` becomes a flex function with a replacement expression, which can
+follow on the same line or be indented. The two condition shorthands require a boolean result. Logical
+indentation and source slices preserve the authored nesting and diagnostic locations.
+
+A class can declare fields directly in its body. Direct field lines use the same comma-separated member
+grammar and type resolution as lines inside `members:`.
+
+Ordinary pattern declarations can put decimal captures next to literal word runs, as in
+`{fixed integer:rows}[x]{fixed integer:columns}`. The matcher tries these boundaries inside an alphanumeric
+source element only as it traverses a declared pattern. The source element remains available as a whole
+word, and a compact submatch cannot finish inside it. Each matched decimal capture retains the original
+source span and uses the ordinary integer literal representation. Word runs and their meanings come from
+the declarations.
 
 Scope rule blocks (`in this file`, `in this class` and `in this function`, optionally followed by `, by default`) are
 parsed here, because locality must be known before pattern matching. The header names the source file or nearest
@@ -304,6 +315,9 @@ the inferred body; retaining only types loses metadata needed by code generation
 Nested trial contexts look up expression constants through the complete enclosing
 trial chain. Each context owns its writes, including unknown values that shadow
 an enclosing constant; committing or rolling back a trial preserves that ownership.
+Expressions, typed clones and trial undo records share constant storage until a
+write. Unknown values share one empty slot. An undo record distinguishes that
+slot from an absent entry so rollback can restore the enclosing lookup rules.
 
 Incremental inference retains diagnostics as concrete-unit products. A warning
 in one function does not exclude unrelated functions in the same file from reuse.
@@ -427,7 +441,8 @@ Changed declaration products invalidate settled body units whose matches or
 candidate sets could change. Individual settled lookups use candidate fingerprints
 when a whole unit cannot replay. These fingerprints include the definition
 signatures whose required literals can occur in the reference, including numeric
-spellings and wildcard-start patterns. Adding an overload can invalidate a cached
+spellings, possible literal fragments in compact words, and wildcard-start
+patterns. Adding an overload can invalidate a cached
 success or failure. Required-literal paths and query literals are sorted and
 unique. `matcher_key_computations` and `matcher_signature_lookups` report work on
 these fingerprints separately from matcher executions.
@@ -1273,6 +1288,12 @@ Internal function generation preserves each runtime argument's storage address s
 the inferred instantiation. Forwarding a global reference retains its original storage; local and global references can
 therefore select distinct LLVM functions for the same inferred argument types.
 A Boolean's LLVM `i1` type alone does not guarantee a canonical C Boolean.
+
+For browser program builds, the compiler first serializes the verified LLVM module
+in symbol order and resolves diagnostic ranges while their source lines are alive.
+It then releases the inferred trees and original module. The optimizer reads the
+serialized module into a fresh LLVM context and releases the bitcode before running
+the optimization passes. Shader builds retain the original context for reflection.
 
 WebAssembly object emission is followed by the pinned LLD WebAssembly driver, embedded in both native and browser
 compilers. Each link consumes the compiler's relocatable objects and uses one thread, including in single-threaded Web Workers.

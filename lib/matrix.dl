@@ -7,6 +7,7 @@ class:
 		values as rows * columns a 32 bit floating-point number array
 
 [a|] GPU {fixed integer:rows} by {fixed integer:columns} matrix means: @intrinsic("matrix", rows, columns)
+[a|] {fixed integer:rows}[x]{fixed integer:columns} matrix means: a rows by columns matrix
 [a|] {fixed integer:rows} by {fixed integer:columns} matrix means: a GPU rows by columns matrix if the build target is GPU, else a CPU rows by columns matrix
 a new {fixed integer:rows} by {fixed integer:columns} matrix means: @intrinsic("construct", a rows by columns matrix)
 a new {fixed integer:rows} by {fixed integer:columns} matrix from value means: @intrinsic("construct", a rows by columns matrix, value)

@@ -55,13 +55,8 @@ if [[ "$WEB_SERVER" != static ]]; then
 fi
 fixture_server="${DYNLEX_TEST_SERVER_EXECUTABLE:-}"
 if [[ -z "$fixture_server" ]]; then
-    # Prefer the checkout's compiler when running from its source tree.
-    compiler="$(PATH="$PROJECT_DIR/build:$PATH" command -v "${DYNLEX_PROJECT_COMPILER:-dynlex}")" || {
-        echo "The browser fixture server requires a DynLex compiler or DYNLEX_TEST_SERVER_EXECUTABLE." >&2
-        exit 1
-    }
     fixture_server="$BROWSER_PROFILE/fixture-server"
-    "$compiler" "$SCRIPT_DIR/browser_test_server.dl" -o "$fixture_server"
+    "$SCRIPT_DIR/build_web_tool.sh" browser_test_server "$fixture_server"
 fi
 setsid "$fixture_server" "${DYNLEX_TEST_WEB_ROOT:?Select the fixture directory}" "$SERVER_PORT" >"$SERVER_LOG" 2>&1 &
 SERVER_PID="$!"

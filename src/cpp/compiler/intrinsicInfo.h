@@ -65,6 +65,7 @@ enum class IntrinsicTargets { All, Native, NativeOrWasm };
 	X(StoreAt, "store at", 3, IntrinsicReturnKind::Void, 0, 0, IntrinsicPurityKind::Impure)                                    \
 	X(InitializeAt, "initialize at", 3, IntrinsicReturnKind::Void, 0, 0, IntrinsicPurityKind::Impure)                          \
 	X(DestroyAt, "destroy at", 2, IntrinsicReturnKind::Void, 0, 0, IntrinsicPurityKind::Impure)                                \
+	X(RequireCompileTime, "require compile time", 3, IntrinsicReturnKind::Void, 0, 0, IntrinsicPurityKind::Pure)               \
 	X(CheckDeallocation, "check deallocation", 2, IntrinsicReturnKind::Void, 0, 0, IntrinsicPurityKind::Pure)                  \
 	X(LoopWhile, "loop while", 2, IntrinsicReturnKind::Void, 0, 0, IntrinsicPurityKind::Pure)                                  \
 	X(ExecuteBody, "execute body", 1, IntrinsicReturnKind::Void, 0, 0, IntrinsicPurityKind::Pure)                              \

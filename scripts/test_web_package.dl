@@ -42,7 +42,7 @@ loop index from 0 to (the length of names) - 1:
         check tool result ((the SHA256 digest of file (root + "/" + name)) = (the JSON text named name in files)) reporting name
 check tool result (files lacks JSON member named "lib/farm_challenge.dl") reporting "Unexpected farm challenge"
 check tool result (files lacks JSON member named "lib/river_challenge.dl") reporting "Unexpected river challenge"
-set required to "scripts/compile_project.mjs scripts/browser_test_server.dl scripts/install_release.sh packages/manager.mjs packages/browser.mjs packages/archive.mjs src/web/compiler/services.js resources/branding/dynlex-icon.svg src/web/ide/public/compiler/runtimeHeap.js src/web/ide/public/compiler/jemalloc-LICENSE.txt shared/call-colors.json metadata/release-manifest.txt" split at " "
+set required to "scripts/compile_project.mjs scripts/browser_test_server.dl scripts/build_web_tool.sh scripts/install_release.sh packages/manager.mjs packages/browser.mjs packages/archive.mjs src/web/compiler/services.js resources/branding/dynlex-icon.svg src/web/ide/public/compiler/runtimeHeap.js src/web/ide/public/compiler/jemalloc-LICENSE.txt shared/call-colors.json metadata/release-manifest.txt" split at " "
 loop index from 0 to (the length of required):
     set name to the item at index in required
     check tool result (files has JSON member named name) reporting name

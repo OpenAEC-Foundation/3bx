@@ -5,7 +5,7 @@ import lib/sort.dl
 import lib/text.dl
 import lib/host.dl
 import lib/check.dl
-import lib/ipv4.dl
+import ../lib/ipv4.dl
 
 to [fail socket operation] {C string:operation}:
     @intrinsic("call", "libc", "perror", nothing, operation)

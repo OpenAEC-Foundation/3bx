@@ -5,12 +5,7 @@
 #include "patternsSection.h"
 #include "syntaxConfig.h"
 
-bool ClassSection::processLine(ParseContext &context, CodeLine *line) {
-	context.addDiagnostic(
-		Diagnostic(context, Diagnostic::Level::Error, "unexpected class line", Range(line, line->patternText))
-	);
-	return false;
-}
+bool ClassSection::processLine(ParseContext &context, CodeLine *line) { return parseClassMemberLine(context, line, this); }
 
 Section *ClassSection::createSection(ParseContext &context, CodeLine *line) {
 	const SyntaxConfig &syntax = syntaxConfigForSourceFile(context, line->sourceFile);

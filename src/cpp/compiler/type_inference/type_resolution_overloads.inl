@@ -249,7 +249,7 @@ struct InferenceContext {
 	};
 
 	struct GroupingTrialJournal {
-		using ExpressionValueMap = std::unordered_map<Expression *, CompileTimeValue>;
+		using ExpressionValueMap = std::unordered_map<Expression *, CopyOnWrite<CompileTimeValue>>;
 		using CodeLineGroupingMap = std::unordered_map<CodeLine *, TrialCodeLineGrouping>;
 		using CallableInstantiationMap = std::unordered_map<PatternDefinition *, Instantiation *>;
 		template <typename Map, typename Key> using SeenWrites = std::unordered_map<Map *, std::unordered_set<Key *>>;
@@ -257,8 +257,7 @@ struct InferenceContext {
 		struct ExpressionValueUndo {
 			ExpressionValueMap *map;
 			Expression *expression;
-			bool existed;
-			CompileTimeValue value;
+			std::optional<CopyOnWrite<CompileTimeValue>> previous;
 		};
 
 		struct CodeLineGroupingUndo {
@@ -297,8 +296,9 @@ struct InferenceContext {
 			if (!recordFirstWrite(seenExpressionValueWrites, &map, expression))
 				return;
 			auto existing = map.find(expression);
+			// A present unknown value hides a constant from an enclosing trial.
 			expressionValueUndo.push_back(
-				{&map, expression, existing != map.end(), existing != map.end() ? existing->second : CompileTimeValue{}}
+				{&map, expression, existing == map.end() ? std::nullopt : std::optional(existing->second)}
 			);
 		}
 
@@ -355,8 +355,8 @@ struct InferenceContext {
 					undo->map->erase(undo->line);
 			}
 			for (auto undo = expressionValueUndo.rbegin(); undo != expressionValueUndo.rend(); ++undo) {
-				if (undo->existed)
-					(*undo->map)[undo->expression] = std::move(undo->value);
+				if (undo->previous)
+					undo->map->at(undo->expression) = std::move(*undo->previous);
 				else
 					undo->map->erase(undo->expression);
 			}
@@ -441,7 +441,7 @@ struct InferenceContext {
 	std::vector<Diagnostic> *pendingDiagnostics{};
 	std::vector<ExpressionFrame> expressionStack;
 	const InferenceContext *diagnosticCaller = nullptr;
-	std::unordered_map<Expression *, CompileTimeValue> trialExpressionValues;
+	GroupingTrialJournal::ExpressionValueMap trialExpressionValues;
 	const InferenceContext *inheritedTrialContext{};
 	std::unordered_map<CodeLine *, TrialCodeLineGrouping> trialCodeLineGroupings;
 	const InferenceContext *inheritedGroupingContext = nullptr;
@@ -765,7 +765,7 @@ struct InferenceContext {
 			for (const InferenceContext *scope = this; scope; scope = scope->inheritedTrialContext) {
 				auto value = scope->trialExpressionValues.find(expression);
 				if (value != scope->trialExpressionValues.end())
-					return value->second;
+					return value->second.read();
 			}
 		}
 		return getExpressionCompileTimeValue(expression);
@@ -778,7 +778,7 @@ struct InferenceContext {
 			if (groupingTrialJournal)
 				groupingTrialJournal->recordExpressionValueWrite(trialExpressionValues, expression);
 			// An unknown result shadows any constant in an enclosing trial.
-			trialExpressionValues[expression] = value;
+			storeCompileTimeValue(trialExpressionValues[expression], value);
 			return;
 		}
 		setExpressionCompileTimeValue(expression, value);
@@ -790,8 +790,11 @@ struct InferenceContext {
 			"committing child inference requires its owning trial context"
 		);
 		groupingTrace = other.groupingTrace;
-		for (const auto &[expression, value] : other.trialExpressionValues)
-			setExpressionValue(expression, value);
+		for (auto &[expression, value] : other.trialExpressionValues) {
+			if (groupingTrialJournal)
+				groupingTrialJournal->recordExpressionValueWrite(trialExpressionValues, expression);
+			trialExpressionValues.insert_or_assign(expression, std::move(value));
+		}
 		for (auto &[line, grouping] : other.trialCodeLineGroupings) {
 			if (groupingTrialJournal)
 				groupingTrialJournal->recordCodeLineGroupingWrite(trialCodeLineGroupings, line);

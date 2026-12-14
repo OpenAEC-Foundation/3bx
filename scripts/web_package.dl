@@ -45,7 +45,7 @@ to [collect SDK files from] {string:root} [in] {string:prefix} [into] {a pointer
                 if included: append name to names
 
 to get [the web SDK exported from] {string:project} [to] {string:output} [for] {string:revision}:
-    set names to "scripts/compile_project.mjs scripts/run_program.mjs scripts/test_web_browser.sh scripts/browser_test_server.dl scripts/install_release.sh src/web/ide/public/compiler/jemalloc-LICENSE.txt web/wgsl-translator.js web/graphics-backend.js LICENSE.md shared/call-colors.json metadata/release-manifest.txt tests/web/allocation_probe.mjs tests/web/json_memory.mjs tests/web/browser_test_driver.mjs tests/web/float_shader_reference.mjs package.json sdk.json" split at " "
+    set names to "scripts/compile_project.mjs scripts/run_program.mjs scripts/test_web_browser.sh scripts/browser_test_server.dl scripts/build_web_tool.sh scripts/install_release.sh src/web/ide/public/compiler/jemalloc-LICENSE.txt web/wgsl-translator.js web/graphics-backend.js LICENSE.md shared/call-colors.json metadata/release-manifest.txt tests/web/allocation_probe.mjs tests/web/json_memory.mjs tests/web/browser_test_driver.mjs tests/web/float_shader_reference.mjs package.json sdk.json" split at " "
     set directories to "lib packages src/web/compiler src/web/ide/public/compiler resources/branding" split at " "
     loop index from 0 to (the length of directories):
         collect SDK files from project in (the item at index in directories) into names

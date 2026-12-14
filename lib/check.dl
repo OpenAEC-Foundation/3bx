@@ -1,6 +1,6 @@
 import lib/std.dl
 
-to [require condition] {boolean:condition} [reporting] {C string:message}:
+to [require|require condition] {boolean:condition} [reporting] {C string:message}:
     if condition = false:
         print line message
         ignore @intrinsic("call", "libc", "fflush", an integer, 0 as a pointer)

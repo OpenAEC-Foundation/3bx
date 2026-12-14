@@ -1,0 +1,8 @@
+function {left}*{right}:
+    replacement: @intrinsic("multiply", left, right)
+function -{value}:
+    replacement: @intrinsic("negate", value)
+function set variable to value:
+    replacement: @intrinsic("assign", variable, value)
+set product to 3*-2
+@intrinsic("return", @intrinsic("add", product, 6))

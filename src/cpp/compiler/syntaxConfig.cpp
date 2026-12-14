@@ -11,6 +11,7 @@
 #include <cctype>
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <vector>
 
 using namespace std::literals;
@@ -447,6 +448,10 @@ bool applySyntaxNode(ParseContext &context, std::string_view path, const ConfigN
 				target = &config.valueShorthand;
 			else if (child->key == "replacement")
 				target = &config.replacementShorthand;
+			else if (child->key == "condition")
+				target = &config.conditionShorthand;
+			else if (child->key == "replacement condition")
+				target = &config.replacementConditionShorthand;
 			else {
 				addConfigError(
 					context, path, child->lineNumber, "unknown config key '" + child->key + "' under 'shorthand definitions'"
@@ -608,8 +613,11 @@ std::string findProjectSyntaxConfigPath(ParseContext &context, const std::string
 } // namespace
 
 std::optional<std::string> definitionShorthandSyntaxError(const SyntaxConfig &config) {
-	if (config.actionShorthand == config.valueShorthand || config.actionShorthand == config.replacementShorthand ||
-		config.valueShorthand == config.replacementShorthand)
+	const std::vector<std::string_view> prefixes = {config.actionShorthand, config.valueShorthand, config.conditionShorthand};
+	const std::vector<std::string_view> suffixes = {config.replacementShorthand, config.replacementConditionShorthand};
+	std::set<std::string_view> phrases(prefixes.begin(), prefixes.end());
+	phrases.insert(suffixes.begin(), suffixes.end());
+	if (phrases.size() != prefixes.size() + suffixes.size())
 		return "shorthand definition phrases must be distinct";
 
 	auto firstToken = [](std::string_view phrase) {
@@ -628,7 +636,7 @@ std::optional<std::string> definitionShorthandSyntaxError(const SyntaxConfig &co
 		return "shorthand definition phrase '" + std::string(phrase) + "' conflicts with structural keyword '" +
 			   std::string(keyword) + "'";
 	};
-	for (std::string_view phrase : {std::string_view(config.actionShorthand), std::string_view(config.valueShorthand)}) {
+	for (std::string_view phrase : prefixes) {
 		for (std::string_view keyword : definitionLeadingKeywords) {
 			if (firstToken(phrase) == keyword)
 				return conflictMessage(phrase, keyword);
@@ -638,9 +646,11 @@ std::optional<std::string> definitionShorthandSyntaxError(const SyntaxConfig &co
 				return conflictMessage(phrase, keyword);
 		}
 	}
-	for (std::string_view keyword : childSectionKeywords) {
-		if (config.replacementShorthand == keyword)
-			return conflictMessage(config.replacementShorthand, keyword);
+	for (std::string_view phrase : suffixes) {
+		for (std::string_view keyword : childSectionKeywords) {
+			if (phrase == keyword)
+				return conflictMessage(phrase, keyword);
+		}
 	}
 	return std::nullopt;
 }
@@ -744,9 +754,9 @@ SyntaxConfig::Messages::Messages() {
 	set("argument packs require replacement definitions", "message",
 		"Argument packs preserve source expressions and can only be passed to replacement definitions");
 	set("unknown section", "message", "Unknown section: {section}");
-	set("unexpected class line", "message", "unexpected line in class definition");
 	set("integer literal out of range", "message", "Integer literal exceeds the supported integer width");
 	set("floating point literal out of range", "message", "Floating-point literal exceeds the supported range");
+	set("compile time requirement failed", "message", "{detail}");
 	set("invalid numeric literal", "message", "Invalid numeric literal");
 	set("function has missing return path", "message", "Function '{function}' does not return a value on every reachable path");
 	set("multiple reachable return types", "message",
@@ -756,7 +766,7 @@ SyntaxConfig::Messages::Messages() {
 	set("implicit modifier requires conversion", "message", "The '{modifier}' modifier can only be used with '{conversion}'");
 	set("shorthand definition requires pattern", "message", "Definition shorthand '{keyword}' requires a pattern");
 	set("replacement shorthand requires inline body", "message", "'{keyword}' requires an expression on the same line");
-	set("value shorthand requires multiline body", "message", "'{keyword}' requires an indented body on following lines");
+	set("condition shorthand requires boolean", "message", "Condition '{function}' must return a boolean");
 	set("action shorthand returns value", "message", "Action '{function}' must return nothing");
 	set("value shorthand returns nothing", "message", "Value function '{function}' must return a value");
 	set("replacement shorthand returns nothing", "message", "Replacement '{function}' must return a value");

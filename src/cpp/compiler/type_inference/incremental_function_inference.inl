@@ -25,7 +25,7 @@ static bool inferIncrementalFunctionBody(
 			return entry.first == name;
 		});
 		if (constant != request.key.compileTimeParameters.end())
-			argument.compileTimeValue = constant->second;
+			setExpressionCompileTimeValue(&argument, constant->second);
 		bindings.emplace_back(name, &argument);
 	}
 	bool inferred = ensureSectionInstantiationInferred(

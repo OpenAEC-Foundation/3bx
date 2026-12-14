@@ -101,7 +101,7 @@ class RuntimeLifecycleUses {
 			arguments[index].type = instantiation.argumentTypes[index];
 			if (auto constant = instantiation.constantParameterValues.find(parameters[index].name);
 				constant != instantiation.constantParameterValues.end())
-				arguments[index].compileTimeValue = constant->second;
+				setExpressionCompileTimeValue(&arguments[index], constant->second);
 			bindings.emplace_back(parameters[index].name, &arguments[index]);
 		}
 		// Deferred callbacks infer their receiver from the section schema; the
@@ -147,7 +147,7 @@ class RuntimeLifecycleUses {
 		if (expression->type.isMetaType() || !expressions.insert(expression).second)
 			return;
 		collectType(expression->type);
-		if (const auto *function = std::get_if<CompileTimeFunction>(&expression->compileTimeValue)) {
+		if (const auto *function = std::get_if<CompileTimeFunction>(&expression->compileTimeValue.read())) {
 			size_t diagnosticCount = context.parseContext.diagnostics.size();
 			if (!prepareCallable(*function)) {
 				valid = false;

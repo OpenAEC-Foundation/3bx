@@ -3,11 +3,13 @@
 
 #include "codegen/codegen.h"
 #include "codegen/spirv.h"
+#include "codegen/wasm.h"
 #include "compiler/compiler.h"
 #include "lsp/dynlexServer.h"
 #include "lsp/fileSystem.h"
 #include "parseContext.h"
 #include "pathUtils.h"
+#include "llvm/Target/TargetMachine.h"
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -239,28 +241,30 @@ nlohmann::json rangeToJson(Range range) {
 	return result;
 }
 
-void flushDiagnosticsJson(const std::vector<Diagnostic> &diagnostics) {
-	nlohmann::json entries = nlohmann::json::array();
-	for (const Diagnostic &diagnostic : diagnostics) {
-		nlohmann::json entry = sourceLocationToJson(diagnostic.range.sourceStart());
-		entry["severity"] = diagnosticSeverity(diagnostic.level);
-		entry["message"] = diagnostic.message;
-		entry["range"] = rangeToJson(diagnostic.range);
+struct WebDiagnostics {
+	Json entries = Json::array();
+	bool hasError = false;
 
-		nlohmann::json related = nlohmann::json::array();
-		for (const RelatedInfo &relatedInfo : diagnostic.relatedInfo) {
-			nlohmann::json relatedEntry = sourceLocationToJson(relatedInfo.range.sourceStart());
-			relatedEntry["message"] = relatedInfo.message;
-			relatedEntry["range"] = rangeToJson(relatedInfo.range);
-			related.push_back(std::move(relatedEntry));
+	void append(const std::vector<Diagnostic> &diagnostics) {
+		for (const Diagnostic &diagnostic : diagnostics) {
+			hasError |= diagnostic.level == Diagnostic::Level::Error;
+			nlohmann::json entry = sourceLocationToJson(diagnostic.range.sourceStart());
+			entry["severity"] = diagnosticSeverity(diagnostic.level);
+			entry["message"] = diagnostic.message;
+			entry["range"] = rangeToJson(diagnostic.range);
+
+			nlohmann::json related = nlohmann::json::array();
+			for (const RelatedInfo &relatedInfo : diagnostic.relatedInfo) {
+				nlohmann::json relatedEntry = sourceLocationToJson(relatedInfo.range.sourceStart());
+				relatedEntry["message"] = relatedInfo.message;
+				relatedEntry["range"] = rangeToJson(relatedInfo.range);
+				related.push_back(std::move(relatedEntry));
+			}
+			entry["related"] = std::move(related);
+			entries.push_back(std::move(entry));
 		}
-		entry["related"] = std::move(related);
-		entries.push_back(std::move(entry));
 	}
-	nlohmann::json root;
-	root["diagnostics"] = std::move(entries);
-	webState().diagnosticsJson = root.dump();
-}
+};
 
 bool readBinaryFile(const std::string &path, std::vector<uint8_t> &bytes, std::string &errorMessage) {
 	std::ifstream input(path, std::ios::binary | std::ios::ate);
@@ -459,6 +463,25 @@ bool reflectShaderSpirv(
 	}
 }
 
+bool generateWebProgram(std::unique_ptr<ParseContext> &context, WebDiagnostics &diagnostics) {
+	WASMModuleInput input;
+	if (!generateCode(*context, [&](ParseContext &compiled) {
+		input = prepareWASMModule(compiled);
+		return true;
+	}))
+		return false;
+
+	// Diagnostic ranges borrow source lines. Resolve them before dropping the
+	// inferred program and original LLVM module, ahead of the optimizer's copy.
+	diagnostics.append(context->diagnostics);
+	auto backend = std::make_unique<ParseContext>();
+	backend->options = std::move(context->options);
+	backend->projectSyntax = std::move(context->projectSyntax);
+	backend->targetMachine = std::move(context->targetMachine);
+	context = std::move(backend);
+	return emitWASMModule(*context, std::move(input));
+}
+
 int compileAndEmit(WebOutputKind outputKind, ParseContext::ShaderStage shaderStage, bool traceExecution = false) {
 	WebCompilerState &state = webState();
 	if (!state.initialized) {
@@ -475,33 +498,33 @@ int compileAndEmit(WebOutputKind outputKind, ParseContext::ShaderStage shaderSta
 	state.compilerLog.clear();
 	appendCompilerLog("info", "compile request started");
 
-	ParseContext context;
-	context.options.inputPath = state.entryPath;
-	context.options.outputPath = outputKind == WebOutputKind::ShaderSpirv ? kOutputSpirvPath : kOutputWasmPath;
-	context.options.emitWASM = outputKind == WebOutputKind::ProgramWasm;
-	context.options.emitLLVM = false;
-	context.options.emitSPIRV = outputKind == WebOutputKind::ShaderSpirv;
-	context.options.shaderStage = shaderStage;
-	context.options.traceExecution = traceExecution;
-	context.options.bodyCheckMode = BodyCheckMode::Needed;
+	auto context = std::make_unique<ParseContext>();
+	context->options.inputPath = state.entryPath;
+	context->options.outputPath = outputKind == WebOutputKind::ShaderSpirv ? kOutputSpirvPath : kOutputWasmPath;
+	context->options.emitWASM = outputKind == WebOutputKind::ProgramWasm;
+	context->options.emitSPIRV = outputKind == WebOutputKind::ShaderSpirv;
+	context->options.shaderStage = shaderStage;
+	context->options.traceExecution = traceExecution;
+	context->options.bodyCheckMode = BodyCheckMode::Needed;
 	auto memoryFileSystem = std::make_unique<lsp::MemoryFileSystem>(std::make_unique<lsp::LocalFileSystem>());
 	if (state.mainSource)
 		memoryFileSystem->setFile(state.entryPath, *state.mainSource);
-	context.fileSystem = std::move(memoryFileSystem);
+	context->fileSystem = std::move(memoryFileSystem);
 
-	bool frontEndSuccess = compile(state.entryPath, context);
+	WebDiagnostics diagnostics;
+	bool frontEndSuccess = compile(state.entryPath, *context);
 	bool codegenSuccess = false;
 	if (frontEndSuccess) {
 		appendCompilerLog("info", "front-end compile finished");
-		codegenSuccess = generateCode(context);
+		codegenSuccess = context->options.emitWASM ? generateWebProgram(context, diagnostics) : generateCode(*context);
 	} else {
 		appendCompilerLog("error", "front-end compile failed");
 	}
 
-	flushDiagnosticsJson(context.diagnostics);
-	bool hasErrorDiagnostics = std::any_of(context.diagnostics.begin(), context.diagnostics.end(), [](const Diagnostic &d) {
-		return d.level == Diagnostic::Level::Error;
-	});
+	diagnostics.append(context->diagnostics);
+	Json result;
+	result["diagnostics"] = std::move(diagnostics.entries);
+	state.diagnosticsJson = result.dump();
 
 	if (!frontEndSuccess) {
 		appendCompilerLog("error", "front-end compile failed with diagnostics");
@@ -515,7 +538,7 @@ int compileAndEmit(WebOutputKind outputKind, ParseContext::ShaderStage shaderSta
 		return WebCompileStatusCodegenFailed;
 	}
 
-	if (hasErrorDiagnostics) {
+	if (diagnostics.hasError) {
 		appendCompilerLog("error", "compile finished with error diagnostics");
 		flushCompilerLogJson();
 		return WebCompileStatusCompileFailed;
@@ -539,7 +562,7 @@ int compileAndEmit(WebOutputKind outputKind, ParseContext::ShaderStage shaderSta
 			return WebCompileStatusInternalError;
 		}
 		std::string reflectionError;
-		if (!reflectShaderSpirv(state.outputShaderSpirv, context, state.shaderReflectionJson, reflectionError)) {
+		if (!reflectShaderSpirv(state.outputShaderSpirv, *context, state.shaderReflectionJson, reflectionError)) {
 			std::cerr << "Shader reflection failed: " << reflectionError << '\n';
 			appendCompilerLog("error", "An error occurred. Check the browser log.");
 			flushCompilerLogJson();
