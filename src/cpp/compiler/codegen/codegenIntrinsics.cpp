@@ -398,6 +398,10 @@ CodegenResult generateIntrinsicCode(
 		return generateLoopWhileIntrinsic(context, callExpr, args);
 	if (kind == IntrinsicKind::If)
 		return generateIfIntrinsic(context, callExpr, args);
+	if (kind == IntrinsicKind::Else && !context.sectionFlexBodyFrames.empty() &&
+		context.sectionFlexBodyFrames.back().openingExpression->sectionOutcome.read().kind ==
+			Expression::SectionOutcome::Kind::DefaultCase)
+		return generateDefaultCaseIntrinsic(context, callExpr);
 	if (kind == IntrinsicKind::Else || kind == IntrinsicKind::ElseIf)
 		return generateAlternativeIntrinsic(context, callExpr, args, kind);
 	if (kind == IntrinsicKind::Switch)
@@ -410,6 +414,8 @@ CodegenResult generateIntrinsicCode(
 		return generateReturnIntrinsic(context, args);
 	if (isExternalCallIntrinsicKind(kind))
 		return generateExternalCallIntrinsic(context, args, kind, resultType);
+	if (kind == IntrinsicKind::RequireCompileTime)
+		return nullptr;
 	if (kind == IntrinsicKind::Function || kind == IntrinsicKind::DeferredBody)
 		return generateFunctionIntrinsic(context, callExpr);
 	if (kind == IntrinsicKind::Cast)

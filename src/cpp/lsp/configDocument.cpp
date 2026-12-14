@@ -491,6 +491,10 @@ bool validateConfigTree(const std::vector<std::unique_ptr<ConfigNode>> &roots, s
 					target = &syntax.valueShorthand;
 				else if (grandChild->entry.key == "replacement")
 					target = &syntax.replacementShorthand;
+				else if (grandChild->entry.key == "condition")
+					target = &syntax.conditionShorthand;
+				else if (grandChild->entry.key == "replacement condition")
+					target = &syntax.replacementConditionShorthand;
 				else {
 					addDiagnostic(
 						diagnostics, grandChild->entry.line, grandChild->entry.keyStart, grandChild->entry.keyEnd,

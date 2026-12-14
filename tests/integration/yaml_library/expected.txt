@@ -26,3 +26,6 @@ false:1:3:an indented entry must follow a parent entry
 false:2:3:expected a mapping entry with ':'
 false:1:1:quoted mapping keys are not supported
 false:1:10:unsupported quoted scalar escape
+true
+true
+false

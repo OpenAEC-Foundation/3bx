@@ -1,0 +1,7 @@
+# Control flow for operation results that provide a failure predicate.
+
+import lib/std.dl
+
+flex section on failure:
+    replacement:
+        @intrinsic("if", it failed)

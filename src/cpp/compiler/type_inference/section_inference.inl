@@ -172,6 +172,10 @@ static bool inferSectionLineRange(
 				return false;
 			Expression::SectionOutcome::Kind kind =
 				lineExpression ? lineExpression->sectionOutcome.read().kind : Expression::SectionOutcome::Kind::None;
+			if (kind == Expression::SectionOutcome::Kind::Alternative) {
+				kind = Expression::SectionOutcome::Kind::DefaultCase;
+				lineExpression->sectionOutcome.write().kind = kind;
+			}
 			if (kind != Expression::SectionOutcome::Kind::Case && kind != Expression::SectionOutcome::Kind::DefaultCase) {
 				context.fail(Diagnostic(
 					context.parseContext, Diagnostic::Level::Error, "switch body requires case",

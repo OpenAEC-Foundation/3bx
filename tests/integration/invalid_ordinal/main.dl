@@ -1,0 +1,4 @@
+import lib/ordinal.dl
+
+set values to [1, 2]
+print line the 21nd item in values

@@ -184,10 +184,21 @@ formatted value so literal contents cannot terminate their presentation.
 String boundaries use backslash parity: a quote preceded by an odd run of backslashes is escaped; an even run leaves
 the quote unescaped. Bracket parsing, comment scanning, and source-character validation share this rule.
 
-Function declaration shorthands are normalized before section analysis. An action declaration using `to` and a value
-declaration using `to get` become ordinary function and `execute` sections. A one-line declaration using `means:` becomes
-an ordinary flex function and `replacement` section. Logical indentation and source slices preserve the authored nesting
-and diagnostic locations; later stages do not have a separate shorthand execution path.
+Function declaration shorthands are normalized before section analysis. `to`, `to get`, and `whether` become
+ordinary function and `execute` sections with inline or indented bodies. `means:` becomes a flex function with
+an inline replacement expression. `when:` becomes a flex function with a replacement expression, which can
+follow on the same line or be indented. The two condition shorthands require a boolean result. Logical
+indentation and source slices preserve the authored nesting and diagnostic locations.
+
+A class can declare fields directly in its body. Direct field lines use the same comma-separated member
+grammar and type resolution as lines inside `members:`.
+
+Ordinary pattern declarations can put decimal captures next to literal word runs, as in
+`{fixed integer:rows}[x]{fixed integer:columns}`. The matcher tries these boundaries inside an alphanumeric
+source element only as it traverses a declared pattern. The source element remains available as a whole
+word, and a compact submatch cannot finish inside it. Each matched decimal capture retains the original
+source span and uses the ordinary integer literal representation. Word runs and their meanings come from
+the declarations.
 
 Scope rule blocks (`in this file`, `in this class` and `in this function`, optionally followed by `, by default`) are
 parsed here, because locality must be known before pattern matching. The header names the source file or nearest
@@ -423,7 +434,8 @@ Changed declaration products invalidate settled body units whose matches or
 candidate sets could change. Individual settled lookups use candidate fingerprints
 when a whole unit cannot replay. These fingerprints include the definition
 signatures whose required literals can occur in the reference, including numeric
-spellings and wildcard-start patterns. Adding an overload can invalidate a cached
+spellings, possible literal fragments in compact words, and wildcard-start
+patterns. Adding an overload can invalidate a cached
 success or failure. Required-literal paths and query literals are sorted and
 unique. `matcher_key_computations` and `matcher_signature_lookups` report work on
 these fingerprints separately from matcher executions.

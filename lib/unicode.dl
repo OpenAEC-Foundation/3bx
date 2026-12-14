@@ -56,22 +56,10 @@ class:
 the text position success status means: 0
 the invalid UTF-8 status means: 1
 the invalid text position status means: 2
-the error byte offset of {UTF-8 validation result:result} means: result's error byte offset
-the error byte offset of {UTF-8 code point result:result} means: result's error byte offset
-the error byte offset of {text position result:result} means: result's error byte offset
-the error byte offset of {text line index result:result} means: result's error byte offset
-the code point of {UTF-8 code point result:result} means: result's code point
-the byte offset of {UTF-8 code point result:result} means: result's byte offset
-the next byte offset of {UTF-8 code point result:result} means: result's next byte offset
-the line index of {text line index result:result} means: result's line index
-{UTF-8 validation result:result} succeeded means: result's status = the text position success status
-{UTF-8 validation result:result} failed means: result's status != the text position success status
-{UTF-8 code point result:result} succeeded means: result's status = the text position success status
-{UTF-8 code point result:result} failed means: result's status != the text position success status
-{text position result:result} succeeded means: result's status = the text position success status
-{text position result:result} failed means: result's status != the text position success status
-{text line index result:result} succeeded means: result's status = the text position success status
-{text line index result:result} failed means: result's status != the text position success status
+
+[{UTF-8 validation result:result}|{UTF-8 code point result:result}|{text position result:result}|{text line index result:result}] succeeded means: result's status = the text position success status
+[{UTF-8 validation result:result}|{UTF-8 code point result:result}|{text position result:result}|{text line index result:result}] failed means: not (result succeeded)
+
 local function the unsigned UTF-8 byte at {integer:offset} in {string:text}:
     execute:
         return (the character at offset in text as a 32 bit integer) bitwise and 255
@@ -341,7 +329,7 @@ to get the next start after line {integer:number} in {a pointer to a text line i
     set entry to the item at number in (index's lines)
     return a successful text position at entry's next start
 
-to get the line number at byte offset {integer:offset} in {a pointer to a text line index:index}:
+to get the line number [at byte offset|for byte] {integer:offset} in {a pointer to a text line index:index}:
     set length to index's source length
     if offset < 0 or offset > length:
         return an invalid requested text position
@@ -373,7 +361,7 @@ class:
         length as an integer
         error offset as an integer
 
-to get [the UTF-16 encoding of] {string:text}:
+to get [the UTF-16 encoding of {string:text}|{string:text} encoded as UTF-16]:
     validate text as UTF-8 and set validation to it
     if validation failed:
         return @intrinsic("construct", a UTF-16 encoding, false, the string form of "", 0, the error byte offset of validation)

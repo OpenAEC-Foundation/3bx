@@ -5,5 +5,7 @@ dynlex options:
         action: "om"
         value: "om te krijgen"
         replacement: "betekent"
+        condition: "of"
+        replacement condition: "wanneer"
     child sections:
         execute: "doe"

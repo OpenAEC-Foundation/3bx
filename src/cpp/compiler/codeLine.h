@@ -32,6 +32,8 @@ enum class DefinitionShorthand {
 	Action,
 	Value,
 	Replacement,
+	Condition,
+	ReplacementCondition,
 };
 
 struct CodeLine {

@@ -1,0 +1,85 @@
+import lib/std.dl
+import lib/text.dl
+import lib/check.dl
+import lib/operation.dl
+
+class [a|] test operation:
+    success as a boolean
+
+whether {test operation:result} failed: return not result's success
+flex function record the operation's outcome flag:
+    replacement:
+        set the subject to @intrinsic("construct", a test operation, flag)
+
+to get the label for count:
+    return "empty" if count = 0
+    return "nonempty"
+
+to get a value visibly:
+    print line "must stay lazy"
+    return 5
+
+to get a guarded value for condition:
+    return a value visibly if condition
+    return 1
+
+{integer:number} is even when:
+    (number mod 2) = 0
+
+{integer:number} is odd when: not (number is even)
+
+class a test point:
+    x, y
+    members: label as a string
+
+set point to @intrinsic("construct", a test point, 2, 5, string "point")
+print line point's x + point's y
+print line point's label
+print line 4 is even
+print line 7 is odd
+set first to 4
+set last to 7
+swap first and last
+print line first
+print line last
+swap first and first
+print line first
+set leftText to string "left"
+set rightText to the string "right"
+swap leftText and rightText
+print line leftText
+print line rightText
+print line the label for 0
+print line the label for 3
+set arguments to the command line arguments
+print line a guarded value for (the length of arguments = 2)
+require first > 0 reporting "First needs to be positive"
+unless 0 <= first < 4:
+    print line "outside"
+print line 9.0 is less than 0.1 away from 9.05
+set character to 2
+until character = 0:
+    decrement character
+print line character
+loop index from 0 to 8 in steps of 3:
+    print line index
+loop index from 2147483646 to 2147483647 in steps of 3:
+    print line index
+count index down from 2 to 0:
+    print line index
+set values to [1, 2, 3]
+for each item in values backwards:
+    print line item
+whether {integer:item} is valid: return item > 1
+for each item at index in values that is valid:
+    print line index
+    print line item
+set sample to string "aaaaa"
+print line the number of times "aa" occurs in sample
+print line the number of times "" occurs in sample
+record the operation's outcome true
+on failure:
+    print line "must stay successful"
+record the operation's outcome false
+on failure:
+    print line "failed"

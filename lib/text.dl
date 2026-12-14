@@ -24,6 +24,9 @@ to get the index of {a value:fragment} in {a value:text} starting at {integer:st
         increment cursor
     return -1
 
+the index of {a value:fragment} in {C string:text} starting at {integer:start} means: the index of fragment in (the string form of text) starting at start
+the next index of {a value:fragment} in {a value:text} from {integer:start} means: the index of fragment in text starting at start
+
 to get the index of {a value:fragment} in {a value:text}:
     return the index of fragment in text starting at 0
 
@@ -88,16 +91,27 @@ to get {string:text} trimmed:
 to get {C string:text} trimmed:
     return the string form of text trimmed
 
+to get the number of times {string:original} occurs in {string:text}:
+    set size to the length of original
+    if size = 0:
+        return 0
+    set occurrences and reader to 0
+    loop while reader <= the length of text - size:
+        if text has original at offset reader:
+            increment occurrences
+            add size to reader
+        else:
+            increment reader
+    return occurrences
+
+the number of times {C string:original} occurs in {string:text} means: the number of times (the string form of original) occurs in text
+the number of times {string:original} occurs in {C string:text} means: the number of times original occurs in (the string form of text)
+the number of times {C string:original} occurs in {C string:text} means: the number of times (the string form of original) occurs in (the string form of text)
+
 to get {string:text} with {string:original} replaced by {string:replacement}:
     if the length of original = 0:
         abort the program
-    set occurrences and reader to 0
-    loop while reader + the length of original <= the length of text:
-        if text has original at offset reader:
-            increment occurrences
-            add the length of original to reader
-        else:
-            increment reader
+    set occurrences to the number of times original occurs in text
     set length to (the length of text + occurrences * (the length of replacement - the length of original))
     set result to a new string buffer containing length bytes
     set reader and writer to 0
@@ -121,6 +135,11 @@ to get {string:text} with {C string:original} replaced by {C string:replacement}
 to get {C string:text} with {C string:original} replaced by {C string:replacement}:
     return (the string form of text) with (the string form of original) replaced by (the string form of replacement)
 
+flex function replace original with replacement in {string:text}:
+    replacement:
+        @intrinsic("store", {target}, the address of text)
+        set (the value at target) to (the value at target) with original replaced by replacement
+
 to get {string:text} repeated {integer:count} times:
     if count < 0:
         abort the program
@@ -133,6 +152,11 @@ to get {string:text} repeated {integer:count} times:
 
 to get {C string:text} repeated {integer:count} times:
     return (the string form of text) repeated count times
+
+flex function repeat {string:text} {integer:count} times:
+    replacement:
+        @intrinsic("store", {target}, the address of text)
+        set (the value at target) to (the value at target) repeated count times
 
 to get {string:text} split at {string:separator}:
     if the length of separator = 0:
@@ -154,6 +178,8 @@ to get {string:text} split at {C string:separator}:
 
 to get {C string:text} split at {C string:separator}:
     return (the string form of text) split at (the string form of separator)
+
+the lines in {string:text} means: text split at "\n"
 
 to get {a pointer to a list:parts} joined with {string:separator}:
     set length and cursor to 0

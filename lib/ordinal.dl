@@ -1,0 +1,23 @@
+# One-based ordinal positions with a checked English suffix.
+
+import lib/std.dl
+
+local function the suffix code for {fixed integer:position}:
+    execute:
+        set ending to position mod 100
+        if 11 <= ending <= 13:
+            return 0
+        set digit to position mod 10
+        if 1 <= digit <= 3:
+            return digit
+        return 0
+
+local flex function the ordinal index for {fixed integer:position} with {fixed integer:suffix}:
+    replacement:
+        @intrinsic("require compile time", position > 0 and (the suffix code for position) = suffix, "Invalid ordinal position or suffix")
+        position - 1
+
+the {fixed integer:position}[st] item in values means: the item at (the ordinal index for position with 1) in values
+the {fixed integer:position}[nd] item in values means: the item at (the ordinal index for position with 2) in values
+the {fixed integer:position}[rd] item in values means: the item at (the ordinal index for position with 3) in values
+the {fixed integer:position}[th] item in values means: the item at (the ordinal index for position with 0) in values

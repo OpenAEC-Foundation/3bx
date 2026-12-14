@@ -1,5 +1,6 @@
 # DynLex Filesystem I/O Library
 
+import lib/operation.dl
 import lib/std.dl
 
 class:
@@ -105,7 +106,7 @@ to get {file read action:action} succeeded:
 {directory enumeration:enumeration} failed means: not enumeration's success
 {directory entry result:entry} lookup succeeded means: entry's success
 {directory entry result:entry} lookup failed means: not entry's success
-{directory entry result:entry} was found means: entry's presence
+{directory entry result:entry} [was found|exists] means: entry's presence
 {directory entry result:entry} was absent means: not entry's presence
 {directory entry result:entry} is a regular file means: entry's regular file kind
 {directory entry result:entry} is not a regular file means: not entry's regular file kind

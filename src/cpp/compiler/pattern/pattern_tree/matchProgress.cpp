@@ -1,12 +1,15 @@
 #include "matchProgress.h"
+#include "compactSpelling.h"
 #include "compiler.h"
 #include "dataSections.h"
+#include "numericLiteral.h"
 #include "parseContext.h"
 #include "patternDefinition.h"
 #include "patternFamily.h"
 #include "patternReference.h"
 #include "syntaxConfig.h"
 #include <algorithm>
+#include <cctype>
 #include <iterator>
 #include <limits>
 #include <unordered_set>
@@ -264,6 +267,11 @@ void collectMatchDependencies(const MatchControlState &state, MatchDependencies 
 	auto fullLiteral = state.currentNode->literalChildren.find(element.text);
 	if (fullLiteral == state.currentNode->literalChildren.end())
 		dependencies.push_back({MatchDependency::Kind::LiteralChild, state.currentNode, 0, std::string(element.text)});
+	if (element.type == PatternElement::Type::VariableLike) {
+		std::string_view prefix = element.text.substr(0, compactLiteralPrefix(element.text));
+		if (!prefix.empty() && !state.currentNode->literalChildren.contains(prefix))
+			dependencies.push_back({MatchDependency::Kind::LiteralChild, state.currentNode, 0, std::string(prefix)});
+	}
 	if (element.type != PatternElement::Type::Other || element.text.size() <= 1 ||
 		fullLiteral != state.currentNode->literalChildren.end())
 		return;
@@ -339,6 +347,7 @@ size_t CompletedMatchStateHash::operator()(const CompletedMatchState &state) con
 	size_t hash = 0;
 	combineMatchStateHash(hash, std::hash<const PatternTreeNode *>{}(state.currentNode));
 	combineMatchStateHash(hash, state.sourceElementIndex);
+	combineMatchStateHash(hash, state.sourceCharIndex);
 	combineMatchStateHash(hash, state.sourceArgumentIndex);
 	combineMatchStateHash(hash, state.patternStartPos);
 	combineMatchStateHash(hash, state.patternPos);
@@ -346,7 +355,7 @@ size_t CompletedMatchStateHash::operator()(const CompletedMatchState &state) con
 }
 
 CompletedMatchState CompletedMatchProgress::state() const {
-	return {currentNode, sourceElementIndex, sourceArgumentIndex, patternStartPos, patternPos};
+	return {currentNode, sourceElementIndex, sourceCharIndex, sourceArgumentIndex, patternStartPos, patternPos};
 }
 
 bool MatchParentAlternatives::addParent(const MatchProgress *parent) {
@@ -396,7 +405,7 @@ bool MatchProgress::isComplete(const std::vector<PatternDefinition *> &visibleDe
 void MatchProgress::publishCompletion(MatchStorage &storage, std::vector<MatchProgress> &queue) const {
 	requireCompilerInvariant(completionToPublish && parents, "submatch publication has no completion or parents");
 	MatchParentAlternatives *group = parents->canonical();
-	CompletedMatchProgress completion{currentNode,		   completionToPublish, sourceElementIndex,
+	CompletedMatchProgress completion{currentNode,		   completionToPublish, sourceElementIndex, sourceCharIndex,
 									  sourceArgumentIndex, patternStartPos,		patternPos};
 	if (group->addCompletion(completion))
 		for (auto parent = group->values.rbegin(); parent != group->values.rend(); parent++)
@@ -518,6 +527,20 @@ MatchStep MatchProgress::step(MatchStorage &storage, const std::vector<PatternDe
 								: currentNode->literalChildren.end();
 
 	// Lowest priority first. ParseContext::match() explores queue.back(), so later pushes run earlier.
+	if (!pack.expectsItem && elementType == PatternElement::Type::VariableLike) {
+		size_t length = compactLiteralPrefix(elementText);
+		if (length != 0) {
+			auto prefix = currentNode->literalChildren.find(elementText.substr(0, length));
+			if (prefix != currentNode->literalChildren.end()) {
+				MatchProgress split = *this;
+				split.currentNode = prefix->second;
+				storage.append(split.match.nodesPassed, split.currentNode);
+				split.sourceCharIndex += length;
+				split.patternPos += length;
+				nextMatches.push_back(std::move(split));
+			}
+		}
+	}
 	if (!pack.expectsItem && hasSourceElement && elementType == PatternElement::Type::Other && elementText.size() > 1) {
 		if (fullLiteralMatch == currentNode->literalChildren.end()) {
 			for (size_t prefixLength = 1; prefixLength < elementText.size(); prefixLength++) {
@@ -615,11 +638,11 @@ MatchStep MatchProgress::step(MatchStorage &storage, const std::vector<PatternDe
 	}
 
 	if (hasSourceElement) {
+		llvm::SmallVector<MatchProgress, 2> literalContinuations;
 		// less priority: arguments
 		PatternTreeNode *captureNode = pack.expectsItem ? pack.captureNode : currentNode->argumentChild;
 		if (captureNode) {
 
-			llvm::SmallVector<MatchProgress, 2> literalContinuations;
 			auto pushArgumentCapture = [&]() -> void {
 				if (elementType != PatternElement::Type::Variable && elementType != PatternElement::Type::VariableLike)
 					return;
@@ -704,8 +727,29 @@ MatchStep MatchProgress::step(MatchStorage &storage, const std::vector<PatternDe
 				nextMatches.push_back(std::move(subMatch));
 			};
 
-			pushArgumentCapture();
-			pushSubmatch();
+			if (elementType == PatternElement::Type::VariableLike) {
+				size_t digits = compactDecimalPrefix(elementText);
+				if (digits != 0 && (sourceCharIndex != 0 || digits < elementText.size()) &&
+					parseNumericLiteral(elementText.substr(0, digits))) {
+					MatchProgress next = *this;
+					next.currentNode = captureNode;
+					if (!pack.expectsItem || pack.count == 0)
+						storage.append(next.match.nodesPassed, captureNode);
+					const size_t offset = patternReference->pattern.getLinePos(patternPos);
+					next.appendArgument(storage, {matchedArgumentIndex, MatchedArgument::Kind::CompactInteger, {}, offset});
+					next.patternPos += digits;
+					next.sourceCharIndex += digits;
+					if (digits == elementText.size()) {
+						next.sourceElementIndex++;
+						next.sourceCharIndex = 0;
+					}
+					nextMatches.push_back(std::move(next));
+				}
+			}
+			if (sourceCharIndex == 0 || elementType != PatternElement::Type::VariableLike) {
+				pushArgumentCapture();
+				pushSubmatch();
+			}
 			// An explicitly named value is an operand before it is a nested
 			// call. Literal continuations retain their normal higher priority.
 			pushExplicitNamedCaptures();
@@ -741,11 +785,22 @@ MatchStep MatchProgress::step(MatchStorage &storage, const std::vector<PatternDe
 						nextMatches.push_back(std::move(next));
 				}
 			}
-			nextMatches.insert(
-				nextMatches.end(), std::make_move_iterator(literalContinuations.begin()),
-				std::make_move_iterator(literalContinuations.end())
-			);
 		}
+		if (!pack.expectsItem && currentNode->argumentPackChild) {
+			MatchProgress multiple = *this;
+			multiple.pack = {
+				.captureNode = currentNode->argumentPackChild,
+				.argumentIndex = matchedArgumentIndex,
+				.minimumCount = 2,
+				.expectsItem = true
+			};
+			nextMatches.push_back(std::move(multiple));
+		}
+		// A declared literal continuation takes priority over an open argument pack.
+		nextMatches.insert(
+			nextMatches.end(), std::make_move_iterator(literalContinuations.begin()),
+			std::make_move_iterator(literalContinuations.end())
+		);
 		// most priority: text match
 		if (fullLiteralMatch != currentNode->literalChildren.end()) {
 			MatchProgress elemStep = *this;
@@ -773,16 +828,6 @@ MatchStep MatchProgress::step(MatchStorage &storage, const std::vector<PatternDe
 			}
 		}
 	}
-	if (!pack.expectsItem && hasSourceElement && currentNode->argumentPackChild) {
-		MatchProgress multiple = *this;
-		multiple.pack = {
-			.captureNode = currentNode->argumentPackChild,
-			.argumentIndex = matchedArgumentIndex,
-			.minimumCount = 2,
-			.expectsItem = true
-		};
-		nextMatches.push_back(std::move(multiple));
-	}
 	// At the start of an expression, a visible explicit name is an operand
 	// before it is a prefix call. Enclosing literal continuations retain their
 	// normal priority once the current pattern has consumed its prefix.
@@ -797,7 +842,11 @@ bool MatchProgress::canStartSubmatch() const {
 	return type != SectionType::Function || currentNode != rootNode;
 }
 
-bool MatchProgress::canBeSubmatch() const { return type == SectionType::Function; }
+bool MatchProgress::canBeSubmatch() const {
+	return type == SectionType::Function &&
+		   (sourceCharIndex == 0 ||
+			patternReference->patternElements[sourceElementIndex].type != PatternElement::Type::VariableLike);
+}
 
 CompletedMatchProgress
 MatchProgress::completedSubmatch(MatchStorage &storage, const std::vector<PatternDefinition *> &visibleDefinitions) const {
@@ -805,6 +854,7 @@ MatchProgress::completedSubmatch(MatchStorage &storage, const std::vector<Patter
 	completed.currentNode = currentNode;
 	completed.match = storage.storeCompletedMatch(materializeMatch(storage, visibleDefinitions));
 	completed.sourceElementIndex = sourceElementIndex;
+	completed.sourceCharIndex = sourceCharIndex;
 	completed.sourceArgumentIndex = sourceArgumentIndex;
 	completed.patternStartPos = patternStartPos;
 	completed.patternPos = patternPos;
@@ -834,8 +884,9 @@ MatchProgress MatchProgress::resumeParent(
 	size_t subMatchIndex = resumed.match.subMatches.size();
 	storage.append(resumed.match.subMatches, submatch.match);
 	resumed.appendArgument(storage, {0, MatchedArgument::Kind::SubMatch, nullptr, subMatchIndex});
-	// We already consumed the submatch's last source element.
+	// A submatch can advance past a split source element or leave part of it for its parent.
 	resumed.sourceElementIndex = submatch.sourceElementIndex;
+	resumed.sourceCharIndex = submatch.sourceCharIndex;
 	resumed.sourceArgumentIndex = submatch.sourceArgumentIndex;
 	resumed.patternPos = submatch.patternPos;
 	return resumed;
