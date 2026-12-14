@@ -1,0 +1,10 @@
+@intrinsic("store", item, 1)
+function update:
+    globals:
+        item
+    execute: @intrinsic("store", item, @intrinsic("add", item, 1))
+to get isolated:
+    @intrinsic("store", item, 10)
+    @intrinsic("return", item)
+update
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d %d\n", item, isolated)

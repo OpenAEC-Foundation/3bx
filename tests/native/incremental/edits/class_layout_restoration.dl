@@ -1,0 +1,11 @@
+[a|] pointer to pointee means: @intrinsic("add pointer depth", pointee)
+value as destination means: @intrinsic("cast", value, destination)
+class:
+    patterns:
+        a node
+    members:
+        next as a pointer to a node
+to consume {a node:value}: @intrinsic("discard", value)
+to touch: @intrinsic("discard", 1)
+touch
+consume (@intrinsic("construct", a node, 0 as a pointer to a node))

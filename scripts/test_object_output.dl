@@ -1,0 +1,116 @@
+import ./tool_test.dl
+import lib/path.dl
+
+to get [the C linker for compiler] {string:compiler}:
+    set style to the native path style
+    check tool result (style succeeded) reporting (style's error message)
+    set directory to the parent path of compiler using style's value
+    check tool result (directory succeeded) reporting (directory's error message)
+    set cache to directory's value + "/CMakeCache.txt"
+    set file to the file system entry at cache
+    check tool result (file lookup succeeded) reporting (file's error message)
+    if file was found:
+        set lines to (the test file contents at cache) split at "\n"
+        for each line in lines:
+            if line starts with "CMAKE_C_COMPILER:":
+                set separator to the index of "=" in line
+                if separator >= 0:
+                    set value to (the substring of line from (separator + 1) spanning (line's length - (separator + 1)) bytes) trimmed
+                    set candidate to the file system entry at value
+                    check tool result (candidate lookup succeeded) reporting (candidate's error message)
+                    if candidate is a regular file:
+                        free lines
+                        return value
+        free lines
+    set configured to the environment variable named "CC"
+    check tool result (configured succeeded) reporting (configured's error message)
+    if configured was found: return configured's value
+    return the string form of "cc"
+
+to get [the ABI symbol named] {a value:label} [in caller] {string:caller}:
+    set marker to formatted "#define {label}_SYMBOL "
+    set start to the index of marker in caller
+    check tool result (start >= 0) reporting (formatted "Missing {marker}")
+    add marker's length to start
+    set end to the index of "\n" in caller starting at start
+    return (the substring of caller from start spanning (end - start) bytes) trimmed
+
+to [require ABI text] {string:ir} [contains] {a value:expected}:
+    check tool result (ir contains expected) reporting (formatted "Missing ABI declaration or call {expected}")
+
+to [reject object command] {process command:command} [reporting] {C string:message}:
+    set rejected to the test result from command
+    set log to rejected's standard output + rejected's standard error
+    check tool result ((rejected's exit code != 0) and (log contains message)) reporting (formatted "Expected {message}, got {log}")
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the compiler and object fixture directory"
+set compiler to the absolute test executable for (the argument at 0 in args)
+set fixtures to the argument at 1 in args
+set linker to the C linker for compiler compiler
+set root to the test directory
+set library to root + "/library.dl"
+set text to the test file contents at (fixtures + "/library.dl")
+write test file library containing text
+set object to root + "/library.o"
+require successful command (the test result from (the test command for compiler in root with library, "--emit-object", "--no-main" and "-g"))
+set file to the file system entry at object
+check tool result (file lookup succeeded) reporting (file's error message)
+check tool result (file is a regular file) reporting "Missing default object output library.o"
+set caller to fixtures + "/caller.c"
+set program to root + ("/caller.exe" if the build target is Windows, else "/caller")
+for each level in ["-O0", "-O2", "-O3"]:
+    require successful command (the test result from (the test command for compiler in root with library, "--emit-object", "--no-main", level, "-o" and object))
+    require successful command (the test result from (the test command for linker in root with "-O2", caller, object, "-o" and program))
+    require successful command (the test result from (the test command for program in root))
+
+set output to root + "/library.ll"
+require successful command (the test result from (the test command for compiler in root with library, "--emit-llvm", "--no-main", "-O0", "-o" and output))
+set ir to the test file contents at output
+set prototype to the test file contents at caller
+set lines to ir split at "\n"
+set triple to the string form of ""
+for each line in lines:
+    if line starts with "define ": check tool result (not (line contains "@main(")) reporting line
+    if line starts with "target triple = \"": set triple to the substring of line from 17 spanning (line's length - 18) bytes
+free lines
+check tool result (triple is not empty) reporting "Missing target triple in emitted LLVM"
+set arm to ((triple starts with "aarch64") or (triple starts with "arm64")) and (not (triple contains "apple"))
+set windows to (triple starts with "x86_64") and (triple contains "windows")
+set extension to the string form of ("" if arm, else "zeroext ")
+for each label in ["SUM", "INCREMENT"]:
+    require ABI text ir contains ("@" + (the ABI symbol named label in caller prototype))
+set predicate to the ABI symbol named "PREDICATE" in caller prototype
+set negate to the ABI symbol named "NEGATE" in caller prototype
+require ABI text ir contains (formatted "\ndefine {extension}i1 @{predicate}(")
+require ABI text ir contains (formatted "\ndefine {extension}i1 @{negate}(i1 {extension}%flag)")
+require ABI text ir contains (formatted "call i32 @bool_value(i1 {extension}")
+set signedExtension to the string form of ("" if arm or windows, else "signext ")
+set octet to the ABI symbol named "OCTET" in caller prototype
+require ABI text ir contains (formatted "\ndefine {signedExtension}i8 @{octet}(i8 {signedExtension}%value)")
+require ABI text ir contains (formatted "call i32 @octet_value(i8 {signedExtension}")
+set unsignedExtension to the string form of ("" if arm or windows, else "zeroext ")
+for each width in [8, 16]:
+    set label to "UNSIGNED_OCTET" if width = 8, else "UNSIGNED_HALFWORD"
+    set name to the ABI symbol named label in caller prototype
+    require ABI text ir contains (formatted "\ndefine {unsignedExtension}i{width} @{name}(i{width} {unsignedExtension}%value)")
+require ABI text ir contains (formatted "call i32 @unsigned_octet_value(i8 {unsignedExtension}")
+require ABI text ir contains (formatted "call {unsignedExtension}i16 @unsigned_halfword_result()")
+
+require successful command (the test result from (the test command for compiler in root with (fixtures + "/negative_fixed_value.dl"), "--emit-llvm", "-O0", "-o" and output))
+require ABI text (the test file contents at output) contains "_ct_value_i_2d_1"
+reject object command (the test command for compiler in root with library, "--emit-object" and "--emit-llvm") reporting "Choose at most one explicit output mode"
+reject object command (the test command for compiler in root with library and "--no-main") reporting "--no-main requires --emit-llvm or --emit-object"
+reject object command (the test command for compiler in root with library, "--emit-wasm" and "--no-main") reporting "--no-main requires --emit-llvm or --emit-object"
+reject object command (the test command for compiler in root with "--emit-object" and "print line 1") reporting "Command-line source supports native execution options only"
+for each statement in ["\nprint line 1\n", "\nif true:\n    print line 1\n"]:
+    write test file library containing (text + statement)
+    reject object command (the test command for compiler in root with library, "--emit-object" and "--no-main") reporting "definition-only output cannot contain executable top-level statements"
+reject object command (the test command for compiler in root with (fixtures + "/command_line_library.dl"), "--emit-object" and "--no-main") reporting "Command-line arguments require a generated main function"
+
+write test file library containing "import lib/std.dl\n\nprint line 42\n"
+require successful command (the test result from (the test command for compiler in root with library, "-o" and program))
+set ran to the test result from (the test command for program in root)
+require successful command ran
+check ran printed "42\n"
+remove test tree root

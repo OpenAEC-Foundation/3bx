@@ -1,0 +1,8 @@
+numbers are properties means: @intrinsic("number rule", properties)
+floating-point means: @intrinsic("type", "float")
+integer means: @intrinsic("type", "int")
+in this file:
+    numbers are floating-point
+to get one:
+    @intrinsic("return", 1)
+@intrinsic("discard", one)

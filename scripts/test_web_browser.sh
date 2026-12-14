@@ -10,7 +10,7 @@ WEB_SERVER="${DYNLEX_TEST_WEB_SERVER:-static}"
 BROWSER_TEST_ENTRY="$DYNLEX_BROWSER_TEST_ENTRY"
 
 GRAPHICS_BACKEND="${DYNLEX_TEST_GRAPHICS:-webgpu}"
-dependencies=(node python3 google-chrome setsid)
+dependencies=(node google-chrome setsid)
 if [[ "$GRAPHICS_BACKEND" = webgpu ]]; then
     dependencies+=(xvfb-run Xvfb)
 fi
@@ -32,7 +32,7 @@ cleanup() {
         wait "$BROWSER_PID" 2>/dev/null || true
     fi
     if [[ -n "$SERVER_PID" ]]; then
-        kill "$SERVER_PID" 2>/dev/null || true
+        kill -- "-$SERVER_PID" 2>/dev/null || true
         wait "$SERVER_PID" 2>/dev/null || true
     fi
     for _attempt in {1..20}; do
@@ -53,8 +53,12 @@ if [[ "$WEB_SERVER" != static ]]; then
     echo "Unknown compiler browser test server: $WEB_SERVER" >&2
     exit 1
 fi
-python3 -m http.server "$SERVER_PORT" --bind 127.0.0.1 \
-    --directory "${DYNLEX_TEST_WEB_ROOT:?Select the fixture directory}" >"$SERVER_LOG" 2>&1 &
+fixture_server="${DYNLEX_TEST_SERVER_EXECUTABLE:-}"
+if [[ -z "$fixture_server" ]]; then
+    fixture_server="$BROWSER_PROFILE/fixture-server"
+    "$SCRIPT_DIR/build_web_tool.sh" browser_test_server "$fixture_server"
+fi
+setsid "$fixture_server" "${DYNLEX_TEST_WEB_ROOT:?Select the fixture directory}" "$SERVER_PORT" >"$SERVER_LOG" 2>&1 &
 SERVER_PID="$!"
 if [[ "$GRAPHICS_BACKEND" = webgpu ]]; then
     # Exercise both browser APIs on one software driver, including the farm's WebGL2 renderer.

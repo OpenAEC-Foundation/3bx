@@ -1,0 +1,151 @@
+import ./debug_build_test.dl
+
+to [check cached debug functions using] {an incremental test project:project} [from] {string:original}:
+    write test file (project's entry) containing original
+    check cached build (the test build of project cached true expecting success true) printed "1 2\n"
+    set changed to original with "\"discard\", 0" replaced by "\"discard\", 1"
+    set versions to [changed, (changed with "to get second" replaced by "# moved second\nto get second"), ((the string form of "# moved all\n") + changed)]
+    loop index from 0 to (the length of versions):
+        write test file (project's entry) containing (the item at index in versions)
+        set edited to the checked test build of project expecting success true
+        set stats to the statistics for test build edited
+        check tool result ((the counter "functions_ir_reused" in test statistics stats) >= (2 - index)) reporting (edited's statistics)
+        check tool result ((the counter "debug_ir_location_queries" in test statistics stats) > 0) reporting (edited's statistics)
+        if index = 0: check tool result ((the counter "inference_bodies_loaded" in test statistics stats) = 0) reporting (edited's statistics)
+        free stats
+
+to [check imported debug edits using] {an incremental test project:project} [from] {string:fixtures}:
+    write imported debug sources from fixtures to (project's entry) under (project's directory)
+    set original to the test file contents at (project's entry)
+    set cold to the test build of project cached true expecting success true
+    write test file (project's entry) containing (original with "\"discard\", 0" replaced by "\"discard\", 1")
+    set helper to project's directory + "/debug_origin_helper.dl"
+    loop index from 0 to 2:
+        if index = 1:
+            write test file helper containing ((the string form of "# moved optional declaration\n") + (the test file contents at helper))
+        set edited to the checked test build of project expecting success true
+        set stats to the statistics for test build edited
+        check tool result (((the counter "functions_ir_reused" in test statistics stats) > 0) = (index = 0)) reporting (edited's statistics)
+        free stats
+
+to [check reused debug source using] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    check cached build (the test build of project cached true expecting success true) printed "1\n"
+    loop value from 2 through 3:
+        set prefix to "" if value = 2, else "# shifted source\n\n"
+        write test file (project's entry) containing ((the string form of prefix) + (source with "\"add\", value, 1" replaced by (formatted "\"add\", value, {value}")))
+        set edited to the checked test build of project expecting success true
+        check cached build edited printed (formatted "{value}\n")
+        set stats to the statistics for test build edited
+        for each key in ["classification_units_reused", "body_resolution_units_reused", "cached_body_resolution_references_skipped"]:
+            check tool result ((the counter key in test statistics stats) > 0) reporting (edited's statistics)
+        check tool result (not (the JSON boolean named "type_inference_reused" in stats)) reporting (edited's statistics)
+        check tool result (((the counter "functions_ir_reused" in test statistics stats) > 0) = (value = 2)) reporting (edited's statistics)
+        free stats
+    set missing to source with "\"add\", value, 1" replaced by "\"add\", missing, 1"
+    for each version in [missing, source, (source with "\"add\", value, 1" replaced by "\"add\", 0, 1"), source]:
+        write test file (project's entry) containing version
+        set result to the checked test build of project expecting success (version != missing)
+
+to [check debug inference using] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    check cached build (the test build of project cached true expecting success true) printed "1 2\n"
+    set changed to source with "\"discard\", 0" replaced by "\"discard\", 1"
+    set other to changed with "\"add\", seed, 1" replaced by "\"add\", seed, 3"
+    set versions to [changed, other, ((the string form of "# moved source\n\n") + other)]
+    loop index from 0 to 3:
+        write test file (project's entry) containing (the item at index in versions)
+        set edited to the checked test build of project expecting success true
+        check cached build edited printed ("1 2\n" if index = 0, else "3 2\n")
+        set passes to 1 if index = 1, else 0
+        set stats to the statistics for test build edited
+        check tool result ((the counter "function_body_inference_passes" in test statistics stats) = passes) reporting (edited's statistics)
+        check tool result ((the counter "inference_instantiations_reused" in test statistics stats) > 0) reporting (edited's statistics)
+        set loaded to the counter "inference_bodies_loaded" in test statistics stats
+        if index < 2: check tool result (loaded <= passes) reporting (edited's statistics)
+        else: check tool result (loaded > 0) reporting (edited's statistics)
+        check tool result (((the counter "functions_ir_reused" in test statistics stats) > 0) = (index < 2)) reporting (edited's statistics)
+        free stats
+    set missing to source with "\"return\", local" replaced by "\"return\", absent"
+    for each version in [missing, ((the string form of "# shifted error\n") + missing), source]:
+        write test file (project's entry) containing version
+        set result to the checked test build of project expecting success (version = source)
+
+to [check debug effects using] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    check cached build (the test build of project cached true expecting success true) printed "0\n"
+    loop number from 1 through 2:
+        write test file (project's entry) containing (source with "\"discard\", 0" replaced by (formatted "\"discard\", {number}"))
+        set edited to the checked test build of project expecting success true
+        set stats to the statistics for test build edited
+        for each key in ["function_body_inference_passes", "inference_bodies_loaded"]:
+            check tool result ((the counter key in test statistics stats) = 0) reporting (edited's statistics)
+        for each key in ["inference_instantiations_reused", "functions_ir_reused"]:
+            check tool result ((the counter key in test statistics stats) > 0) reporting (edited's statistics)
+        free stats
+
+to [check debug LLVM products in] {string:root} [using] {string:compiler} [from] {string:fixtures}:
+    set source to root + "/main.dl"
+    set versions to the global debug revisions from fixtures
+    for each level in ["-O0", "-O2"]:
+        loop index from 0 to (the length of versions):
+            write test file source containing (the item at index in versions)
+            set first to @intrinsic("construct", an incremental test build, the string form of "", the string form of "", the string form of "")
+            for each cached in [true, false]:
+                set output to root + ("/incremental.ll" if cached, else "/fresh.ll")
+                set command to the test command for compiler in root with source, "-g", level, "--emit-llvm", "-o" and output
+                if cached:
+                    add "--cache-dir" as an argument to command
+                    add (formatted "{root}/cache{level}") as an argument to command
+                    add "--incremental-stats" as an argument to command
+                else:
+                    add "--no-incremental" as an argument to command
+                set compiled to the test result from command within 120 seconds
+                require successful command compiled
+                set content to the test file contents at output
+                set start to (the index of "\n" in content) + 1
+                check tool result (start > 0) reporting content
+                set ir to the substring of content from start spanning (content's length - start) bytes
+                check tool result (not (ir contains "dynlex.debug.types")) reporting "Compiler-private debug types leaked into LLVM output"
+                set built to the incremental build with errors (compiled's standard error) and product ir
+                if cached:
+                    set first to built
+                    if index = 1:
+                        set stats to the statistics for test build built
+                        check tool result ((the counter "functions_ir_reused" in test statistics stats) > 0) reporting (built's statistics)
+                        free stats
+                else: check equivalent test builds first and built
+    free versions
+
+set args to the command line arguments
+require condition (args' length = 3) reporting "Expected the project directory, compiler, and debug product"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set directory to the test directory
+set mode to the argument at 2 in args
+if mode = "llvm":
+    check debug LLVM products in directory using compiler from fixtures
+else:
+    check tool result (mode = "native") reporting mode
+    set project to the incremental test project in directory for compiler named "units" at "-O0 -g"
+    check cached debug functions using project from (the test file contents at (fixtures + "/debug_ir_units.dl"))
+    set project to the incremental test project in directory for compiler named "globals" at "-O0 -g"
+    set versions to the global debug revisions from fixtures
+    loop index from 0 to (the length of versions):
+        write test file (project's entry) containing (the item at index in versions)
+        set edited to the checked test build of project expecting success true
+        check cached build edited printed "1\n"
+        if index > 0:
+            set stats to the statistics for test build edited
+            check tool result ((the counter "functions_ir_reused" in test statistics stats) > 0) reporting (edited's statistics)
+            free stats
+    free versions
+    set project to the incremental test project in directory for compiler named "debug_origin" at "-O0 -g"
+    check imported debug edits using project from fixtures
+    set project to the incremental test project in directory for compiler named "debug_sources" at "-O0 -g"
+    check reused debug source using project from (the test file contents at (fixtures + "/debug_locations.dl"))
+    set project to the incremental test project in directory for compiler named "inference" at "-O0 -g"
+    check debug inference using project from (the test file contents at (fixtures + "/debug_inference_units.dl"))
+    set project to the incremental test project in directory for compiler named "effects" at "-O0 -g"
+    check debug effects using project from (the test file contents at (fixtures + "/debug_effect_body.dl"))
+remove test tree directory

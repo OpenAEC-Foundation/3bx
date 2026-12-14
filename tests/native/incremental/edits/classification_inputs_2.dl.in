@@ -1,0 +1,2 @@
+        import classification_moved_body.dl
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", outer))

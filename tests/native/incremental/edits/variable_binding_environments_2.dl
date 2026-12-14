@@ -1,0 +1,8 @@
+to enclosing:
+    @intrinsic("store", item, 3)
+    function inner:
+        globals:
+            item
+        execute: @intrinsic("discard", item)
+    inner
+enclosing

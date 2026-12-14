@@ -1,0 +1,82 @@
+import ./shader_test.dl
+
+to [check shader resource fixture] {C string:name} [with] {integer:count} [bindings in] {shader test:suite}:
+    set source to formatted "{suite's project}/tests/runtime/graphics_shaders/{name}.dl"
+    for each stage in ["vertex", "fragment"]:
+        for each level in ["-O0", "-O2"]:
+            set assembly to the validated shader assembly for source targeting stage with level in suite
+            check tool result (not (assembly contains "OpCapability Int8")) reporting "Binding names acquired runtime byte storage"
+            check tool result (not (assembly contains "dynlex_sample_")) reporting "An internal sample call survived lowering"
+            check tool result (assembly contains "OpImageSampleExplicitLod") reporting assembly
+            set lines to assembly split at "\n"
+            set seen to 0
+            set cube and depth to false
+            loop index from 0 to (the length of lines):
+                set line to (the item at index in lines) trimmed
+                if line contains "OpTypeImage %":
+                    if line ends with " Cube 0 0 0 1 Unknown": set cube to true
+                    if line ends with " 2D 1 0 0 1 Unknown": set depth to true
+                if (line starts with "OpDecorate %") and (line contains " Binding "):
+                    set valid to false
+                    loop binding from 0 to count:
+                        if line ends with (formatted " Binding {binding}"):
+                            set valid to true
+                            set seen to seen bitwise or (1 << binding)
+                    check tool result valid reporting line
+            free lines
+            check tool result (seen = ((1 << count) - 1)) reporting assembly
+            if name != "multiple_samplers":
+                check tool result (cube and depth and (assembly contains "OpImageSampleDrefExplicitLod")) reporting assembly
+
+to get [the shader sampling expression] {C string:operation} [on] {C string:image} [using] {C string:sampler} [at] {C string:coordinates} [with] {C string:scalar}:
+    return formatted "@intrinsic(\"{operation}\", {image}, {sampler}, {coordinates}, {scalar})"
+
+to [reject shader resource] {a value:expression} [with message] {C string:message} [in] {shader test:suite}:
+    set booleans to "false means: @intrinsic(\"equal\", 0, 1)\ntrue means: @intrinsic(\"equal\", 0, 0)\n"
+    set program to formatted "{booleans}@intrinsic(\"discard\", {expression})\n"
+    reject shader source program targeting "fragment" with message message in suite
+
+set suite to the shader test using the command line arguments
+check shader resource fixture "resources" with 7 bindings in suite
+check shader resource fixture "resource_vocabulary" with 6 bindings in suite
+check shader resource fixture "multiple_samplers" with 4 bindings in suite
+reject shader resource "@intrinsic(\"shader image\", \"\", 0, \"2d\", false)" with message "nonempty string" in suite
+reject shader resource "@intrinsic(\"shader image\", \"x\", @intrinsic(\"negate\", 1), \"2d\", false)" with message "non-negative 32-bit" in suite
+reject shader resource "@intrinsic(\"shader image\", \"x\", 1, \"volume\", false)" with message "2d or cube" in suite
+reject shader resource "@intrinsic(\"shader image\", \"x\", 1, \"cube\", true)" with message "2d image" in suite
+reject shader resource "@intrinsic(\"shader image\", \"x\", 1, \"2d\", 1)" with message "boolean" in suite
+reject shader resource "@intrinsic(\"shader sampler\", \"s\", 2, 1)" with message "boolean" in suite
+
+set color to "@intrinsic(\"shader image\", \"paint\", 1, \"2d\", false)"
+set cube to "@intrinsic(\"shader image\", \"sky\", 1, \"cube\", false)"
+set depth to "@intrinsic(\"shader image\", \"shadow\", 1, \"2d\", true)"
+set sampler to "@intrinsic(\"shader sampler\", \"smooth\", 2, false)"
+set comparison to "@intrinsic(\"shader sampler\", \"compare\", 2, true)"
+set uv to "@intrinsic(\"construct\", @intrinsic(\"vector\", 2), 0.0, 0.0)"
+set standard to "shader sample level"
+set compare to "shader sample compare"
+reject shader resource (the shader sampling expression standard on "1" using sampler at uv with "0.0") with message "requires a shader image" in suite
+reject shader resource (the shader sampling expression standard on color using color at uv with "0.0") with message "requires a shader sampler" in suite
+reject shader resource (the shader sampling expression standard on depth using sampler at uv with "0.0") with message "depth comparison requires" in suite
+reject shader resource (the shader sampling expression standard on color using comparison at uv with "0.0") with message "depth comparison requires" in suite
+reject shader resource (the shader sampling expression compare on color using comparison at uv with "0.0") with message "depth comparison requires" in suite
+reject shader resource (the shader sampling expression compare on depth using sampler at uv with "0.0") with message "depth comparison requires" in suite
+reject shader resource (the shader sampling expression standard on cube using sampler at uv with "0.0") with message "three for cube" in suite
+reject shader resource (the shader sampling expression standard on color using sampler at "0.0" with "0.0") with message "two components" in suite
+reject shader resource (the shader sampling expression standard on color using sampler at uv with "0") with message "float32 scalar" in suite
+reject shader resource (the shader sampling expression standard on color using sampler at uv with "@intrinsic(\"cast\", 0.0, @intrinsic(\"type\", \"float\", 64))") with message "float32 scalar" in suite
+
+set uniform to "@intrinsic(\"discard\", @intrinsic(\"shader uniform\", \"time\", 1, @intrinsic(\"type\", \"float\", 32)))\n"
+set declaration to "false means: @intrinsic(\"equal\", 0, 1)\n"
+loop variant from 0 to 4:
+    set filtering to sampler
+    if variant = 0: set filtering to "@intrinsic(\"shader sampler\", \"s\", 1, false)"
+    if variant = 1: set filtering to "@intrinsic(\"shader sampler\", \"paint\", 2, false)"
+    set sampled to the shader sampling expression standard on color using filtering at uv with "0.0"
+    set program to the string form of declaration
+    if variant = 2: set program to program + uniform
+    set program to program + (formatted "@intrinsic(\"shader output\", {sampled})\n")
+    if variant = 3: set program to program + uniform
+    set message to "different bindings" if variant = 1, else "conflicts between"
+    reject shader source program targeting "fragment" with message message in suite
+remove test tree suite's root

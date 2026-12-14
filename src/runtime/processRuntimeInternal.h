@@ -25,6 +25,10 @@ typedef struct DynlexProcessCommand {
 	DynlexProcessString executable;
 	DynlexProcessString working_directory;
 	bool has_working_directory;
+	DynlexProcessString input_file;
+	bool merge_error;
+	bool inherit_output;
+	bool isolate;
 	bool inherit_environment;
 	DynlexProcessString *arguments;
 	size_t argument_count;
@@ -53,6 +57,7 @@ typedef struct DynlexProcess {
 	void *platform;
 	DynlexProcessBuffer standard_output;
 	DynlexProcessBuffer standard_error;
+	int64_t identifier;
 	bool launched;
 	bool standard_output_closed;
 	bool standard_error_closed;

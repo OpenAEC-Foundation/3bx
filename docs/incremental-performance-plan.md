@@ -1177,7 +1177,7 @@ I103 candidate verification,17 November at23:37 UTC: the455 frozen compiler/buil
 inputs produce`8466c968462cc0f24024980174972b210a6d615ca2b2834bba7181934344f404`.
 The first prototype incorrectly reacquired an old imported source through its live
 filesystem; opening a buffer could return new text and hide a code change.
-The existing minimal `test_lsp_import_snapshots.py` catches this. Compare the
+The existing minimal `test_lsp_import_snapshots.dl` catches this. Compare the
 importer's retained `importedFiles` pointer instead. The corrected comment test
 also changes an imported body after opening it. All focused and full LSP scripts
 pass. Preserve the exact prototype helper and its original frozen manifest;
@@ -5730,7 +5730,7 @@ provider changes implicit classification and makes that call invalid. A bare
 unbound name in an uncalled body does not diagnose until inference is demanded,
 so syntax-recovery tests must not assume an eager type diagnostic there.
 
-I004 red test and instrumentation: `test_incremental_body_syntax.py` exercises
+I004 red test and instrumentation: `test_incremental_body_syntax.dl` exercises
 unchanged local-module bodies, lexical failure/recovery, first activation, a new
 provider retracting implicit parameters, and an inference diagnostic delayed until
 activation. Its baseline semantic preflight matches clean builds. Instrumentation
@@ -7618,7 +7618,7 @@ No cold-build improvement is claimed. Evidence: `i030-root-build.json`,
 `i030-root-required.json`, `i030-root-integration.json`,
 `i030-archived-replay.json`, `i030-cost-comment-63.json`.
 
-The separate suite-classification audit verifies that `test_required_focus.py`
+The separate suite-classification audit verifies that `test_required_focus.dl`
 explicitly forces the focused C++ `numeric_literals` and `class_layout` checks
 into integration. They test compiler behavior without application-library imports.
 Correct that policy and audit/minimize imported compiler fixtures without weakening

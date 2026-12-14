@@ -1,0 +1,7 @@
+import helper.dl
+function import tail.dl value:
+    execute:
+        @intrinsic("return", value)
+import tail.dl
+3)
+@intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), "cross"))

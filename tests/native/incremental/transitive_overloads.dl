@@ -1,0 +1,7 @@
+integer means: @intrinsic("type", "int")
+flex function choice {item}:
+    replacement: @intrinsic("add", item, 3)
+flex function forward {item}:
+    replacement: choice item
+to runner: @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", forward @intrinsic("command line argument count"))
+runner

@@ -1,0 +1,56 @@
+import ./release_test.dl
+
+to [verify release ref in] {string:checkout} [using] {string:verifier} [for] {C string:kind} [named] {C string:ref} [accepts] {boolean:accepted} [reporting] {C string:message}:
+    set command to the test command for (the release test shell) in checkout with verifier
+    set environment variable "GITHUB_REF_TYPE" of command to kind
+    set environment variable "GITHUB_REF" of command to ref
+    set environment variable "DEFAULT_BRANCH" of command to "master"
+    check release verifier command accepts accepted reporting message
+
+set args to the command line arguments
+check tool result (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set verifier to project + "/scripts/verify-release-ref.sh"
+set snapshot to the test directory
+make test directory (snapshot + "/metadata")
+write test file (snapshot + "/metadata/VERSION") containing "2026.45.0\n"
+initialize release repository snapshot
+commit release fixture in snapshot
+ignore the release Git output in snapshot with "update-ref", "refs/remotes/origin/master" and "HEAD"
+verify release ref in snapshot using verifier for "branch" named "refs/heads/master" accepts true reporting "without publication"
+verify release ref in snapshot using verifier for "tag" named "refs/tags/v2026.46.0" accepts false reporting "does not match"
+verify release ref in snapshot using verifier for "tag" named "refs/tags/2026.45.0" accepts false reporting "must start with v"
+verify release ref in snapshot using verifier for "branch" named "refs/heads/unreviewed" accepts false reporting "only allowed"
+verify release ref in snapshot using verifier for "branch" named "refs/pull/123/merge" accepts false reporting "only allowed"
+verify release ref in snapshot using verifier for "pull_request" named "refs/pull/123/merge" accepts false reporting "Unsupported release ref"
+
+set tag to "v2026.45.0"
+set ref to "refs/tags/v2026.45.0"
+set checkout to a test checkout copied from snapshot
+ignore the release Git output in checkout with "tag", "-a", tag, "-m" and "Release"
+ignore the release Git output in checkout with "checkout", "--detach" and tag
+verify release ref in checkout using verifier for "tag" named ref accepts true reporting ""
+remove test tree checkout
+
+set checkout to a test checkout copied from snapshot
+ignore the release Git output in checkout with "switch", "-c" and "unreviewed"
+ignore the release Git output in checkout with "commit", "--allow-empty", "-m" and "Unmerged change"
+ignore the release Git output in checkout with "tag" and tag
+ignore the release Git output in checkout with "checkout", "--detach" and tag
+verify release ref in checkout using verifier for "tag" named ref accepts false reporting "must already be merged"
+remove test tree checkout
+
+set checkout to a test checkout copied from snapshot
+ignore the release Git output in checkout with "switch", "-c" and "reviewed"
+ignore the release Git output in checkout with "commit", "--allow-empty", "-m" and "Reviewed change"
+ignore the release Git output in checkout with "tag" and tag
+ignore the release Git output in checkout with "switch" and "master"
+ignore the release Git output in checkout with "merge", "--no-ff", "reviewed", "-m" and "Accept change"
+ignore the release Git output in checkout with "update-ref", "refs/remotes/origin/master" and "HEAD"
+ignore the release Git output in checkout with "checkout", "--detach" and tag
+verify release ref in checkout using verifier for "tag" named ref accepts true reporting ""
+remove test tree checkout
+remove test tree snapshot
+
+run test_extension_release.dl
+print line "Release refs and extension publication histories passed."

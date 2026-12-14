@@ -1,0 +1,13 @@
+import ./dl_files.dl
+
+set root to the test directory
+write test file (root + "/main.dl") containing "print line 1\n"
+for each directory in [".git", ".idea", ".vscode", ".cache", ".worktrees", "node_modules", "build-debug"]:
+    set path to root + "/" + directory
+    make test directory path
+    make test directory (path + "/feature")
+    write test file (path + "/feature/main.dl") containing "print line 2\n"
+set files to the DynLex files under root
+check tool result ((the length of files = 1) and ((the item at 0 in files) = (root + "/main.dl"))) reporting (files joined with "\n")
+free files
+remove test tree root

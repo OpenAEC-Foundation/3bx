@@ -1,0 +1,97 @@
+import ./tool_test.dl
+import lib/path.dl
+
+to get [the normalized fixture output for] {string:text}:
+    return text with "\r" replaced by ""
+
+to get [the end of digits in] {string:text} [at] {integer:start}:
+    set cursor to start
+    loop while cursor < text's length:
+        set code to the character at cursor in text
+        if (code < 48) or (code > 57): return cursor
+        increment cursor
+    return cursor
+
+to get [the diagnostic column offset in] {string:line} [following] {integer:start}:
+    set end to the end of digits in line at start
+    if (end = start) or (end = line's length) or (the character at end in line != 58): return start
+    set columns to end + 1
+    set end to the end of digits in line at columns
+    if end = columns: return start
+    if (end < line's length) and (the character at end in line = 45):
+        increment end
+        set limit to the end of digits in line at end
+        if limit = end: return start
+        set end to limit
+    if end < line's length:
+        set next to the character at end in line
+        if not ((next is an ASCII whitespace character) or (next = 58) or (next = 41) or (next = 44) or (next = 93)): return start
+    return columns
+
+to get [diagnostic paths in] {string:line} [relative to] {string:prefix}:
+    set text to line
+    for each slash in ["/", "\\"]:
+        set path to prefix + slash
+        set index to the index of path in text
+        loop while index >= 0:
+            set start to index + path's length
+            set end to the index of ":" in text starting at start
+            set relative to the string form of ""
+            if (end >= (start + 3)) and ((the end of digits in text at (end + 1)) > (end + 1)):
+                set candidate to the substring of text from start spanning (end - start) bytes
+                if candidate ends with ".dl":
+                    set relative to candidate with "\\" replaced by "/"
+                    set start to end
+            set text to (the substring of text from 0 spanning index bytes) + relative + (the substring of text from start spanning (text's length - start) bytes)
+            set index to the index of path in text starting at (index + relative's length)
+    return text
+
+to get [the normalized diagnostics for] {string:raw} [in] {string:project} [rejecting lines] {boolean:reject}:
+    set root to project with "\\" replaced by "/"
+    loop while root ends with "/":
+        set root to the substring of root from 0 spanning (root's length - 1) bytes
+    set prefixes to an empty list of string
+    if (root's length >= 3) and (root starts with "/") and (the character at 2 in root = 47):
+        set drive to the substring of root from 1 spanning 1 byte
+        set tail to ":" + (the substring of root from 2 spanning (root's length - 2) bytes)
+        append ((the uppercase form of drive) + tail) to prefixes
+        append ((the lowercase form of drive) + tail) to prefixes
+    append root to prefixes
+    set lines to (the normalized fixture output for raw) split at "\n"
+    set output to an empty list of string
+    set error to the string form of ""
+    set row and blank to 0
+    for each source in lines:
+        increment row
+        set line to source
+        for each prefix in prefixes:
+            set line to diagnostic paths in line relative to prefix
+            set line to diagnostic paths in line relative to (prefix with "/" replaced by "\\")
+        set location to the index of ".dl:" in line
+        loop while location >= 0:
+            set cursor to location + 4
+            set columns to the diagnostic column offset in line following cursor
+            if columns != cursor:
+                if reject:
+                    set error to formatted "expected diagnostics must not contain source line numbers (expectation line {row})"
+                    free output
+                    free lines
+                    free prefixes
+                    return @intrinsic("construct", a path result, false, the string form of "", error)
+                set line to (the substring of line from 0 spanning cursor bytes) + (the substring of line from columns spanning (line's length - columns) bytes)
+            set location to the index of ".dl:" in line starting at cursor
+        set finish to line's length
+        loop while (finish > 0) and ((the character at (finish - 1) in line) is an ASCII whitespace character):
+            decrement finish
+        if finish = 0:
+            increment blank
+        else:
+            loop while blank > 0:
+                append (the string form of "") to output
+                decrement blank
+            append (the substring of line from 0 spanning finish bytes) to output
+    set value to output joined with "\n"
+    free output
+    free lines
+    free prefixes
+    return @intrinsic("construct", a path result, error is empty, value, error)

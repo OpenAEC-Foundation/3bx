@@ -1,0 +1,10 @@
+import lib/std.dl
+
+set seed to @intrinsic("call", "libc", "time", a 64 bit integer, 0)
+set allocation to @intrinsic("call", "libc", "malloc", a pointer, 32)
+set numbers to allocation as a pointer to a 64 bit integer
+@intrinsic("store at", numbers + 0, seed + 0)
+@intrinsic("store at", numbers + 1, seed + 1)
+@intrinsic("store at", numbers + 2, seed + 2)
+@intrinsic("store at", numbers + 3, seed + 3)
+@intrinsic("call", "pipeline_test", "consume", nothing, numbers)

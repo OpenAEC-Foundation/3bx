@@ -1,12 +1,13 @@
-import lib/process.dl
+import ../../support/process_child.dl
+import lib/time.dl
 
-to get [the|] process kill test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "sleep") reporting "Unknown child mode"
+    sleep for 10000 milliseconds
+    exit the program with status 0
 
-set command to a process command for the process kill test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add "import time;time.sleep(10)" as an argument to command
+set command to the fixture child command for "sleep"
 launch command and set child to it
 print line child was launched
 kill child and set killed to it

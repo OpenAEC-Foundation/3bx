@@ -1,0 +1,7 @@
+integer means: @intrinsic("type", "int")
+function [handler]:
+    execute:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "handler"))
+function [inspect] {callback}:
+    execute: @intrinsic("return", 1)
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", inspect @intrinsic("function", "handler")))

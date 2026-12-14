@@ -1,0 +1,35 @@
+import ./llvm_test.dl
+
+set lines to the unoptimized LLVM lines for the supplied fixture
+set found, inside and initialized to false
+set retains, calls and releases to 0
+loop index from 0 to (the length of lines):
+    set line to the item at index in lines
+    if (line starts with "define ") and (line contains "replace") and (line contains "_callable_callable_"):
+        set inside and found to true
+    else if inside:
+        set instruction to line trimmed
+        if line starts with "}":
+            set inside to false
+        else if whether LLVM instruction instruction allocates "%managed_initialized" with suffix " = alloca i1":
+            set initialized to true
+        else if instruction contains "call void @":
+            set parts to instruction split at "call void @"
+            set target to the item at 1 in parts
+            free parts
+            set parts to target split at "("
+            set name to the item at 0 in parts
+            free parts
+            if name contains "retain":
+                require condition (calls = 0 and releases = 0) reporting "Callable retained its parameter too late"
+                increment retains
+            if (name contains "replace") and not (name contains "_callable_callable_"):
+                require condition (retains = 1 and releases = 0) reporting "Callable implementation ran out of order"
+                increment calls
+            if name contains "release":
+                require condition (calls = 1 and retains = 1) reporting "Callable released its parameter too early"
+                increment releases
+free lines
+require condition found reporting "Missing managed callable wrapper"
+require condition initialized reporting "Missing callable parameter initialization state"
+check tool result (retains = 1 and calls = 1 and releases = 1) reporting (formatted "Expected one retain, call and release, got {retains}, {calls}, {releases}")

@@ -1,0 +1,20 @@
+import ./lsp_incremental_test.dl
+
+to [test editor unique grouping] {string:server} [in] {string:project}:
+    set directory to the test directory
+    set source to the string form of "to get identity {value}:\n    @intrinsic(\"return\", value)\nto use {value}: @intrinsic(\"discard\", identity value)\nuse 1\n"
+    set fixture to the editor revision fixture for server in directory opening source
+    set state to the address of fixture
+    set initial to the incremental editor observation for fixture's path using fixture's client
+    check tool result (initial's diagnostics = "[]") reporting (initial's diagnostics)
+    check tool result ((the editor counter "unique_grouping_trials_skipped" from initial) > 0) reporting (initial's trace)
+    set revised to source with "use 1" replaced by "use 2"
+    ignore the checked editor revision with revised expecting an error false using state
+    set revised to source with "identity value" replaced by "@intrinsic(\"multiply\", value, \"text\")"
+    ignore the checked editor revision with revised expecting an error true using state
+    ignore the checked editor revision with source expecting an error false using state
+    set revised to the string form of "to get a minus b:\n    @intrinsic(\"return\", @intrinsic(\"subtract\", a, b))\n@intrinsic(\"discard\", 3 minus 0 minus 2)\n"
+    set ambiguous to the checked editor revision with revised expecting an error false using state
+    check tool result (ambiguous's diagnostics contains "multiple valid operand groupings") reporting (ambiguous's diagnostics)
+    finish LSP test using fixture's client
+    remove test tree directory

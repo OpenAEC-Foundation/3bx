@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "requests": { "ui": { "path": "../example" } },
+  "dependencies": { "ui": "example" },
+  "packages": {
+    "example": {
+      "root": ".dynlex/packages/example",
+      "request": { "path": "../example" },
+      "exports": { "*": "api/*" },
+      "dependencies": { "helper": "helper" }
+    },
+    "helper": {
+      "root": ".dynlex/packages/helper",
+      "exports": { "*": "api/*" },
+      "dependencies": {}
+    }
+  }
+}

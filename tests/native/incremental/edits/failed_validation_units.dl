@@ -1,0 +1,6 @@
+to independent {value}: @intrinsic("discard", value)
+to use {thing}:
+    to inner: @intrinsic("discard", thing)
+    inner
+independent 1
+use 1

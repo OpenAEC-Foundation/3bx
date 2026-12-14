@@ -1,0 +1,227 @@
+# Loopback fixture server for the POSIX browser test launcher.
+import lib/filesystem.dl
+import lib/file_uri.dl
+import lib/sort.dl
+import lib/text.dl
+import lib/host.dl
+import lib/check.dl
+import ../lib/ipv4.dl
+
+to [fail socket operation] {C string:operation}:
+    @intrinsic("call", "libc", "perror", nothing, operation)
+    exit the program with status 1
+
+to get [the resolved server path for] {string:path}:
+    set resolved to @intrinsic("call", "libc", "realpath", a C string, the data of path, 0 as a pointer)
+    if resolved = (0 as a C string):
+        return the string form of ""
+    set result to a new string buffer containing (the length of resolved) bytes
+    copy (the string form of resolved) into the data of result at offset 0
+    deallocate resolved
+    return result
+
+to [send HTTP bytes] {string:text} [on] {integer:socket}:
+    set offset to 0
+    loop while offset < text's length:
+        set sent to @intrinsic("call", "libc", "write", a word sized integer, socket, (the data of text) + offset, (text's length - offset) as a word sized unsigned integer)
+        if sent <= (0 as a word sized integer):
+            exit the program with status 1
+        set offset to offset + (sent as an integer)
+
+to [respond on] {integer:socket} [with] {C string:status} [type] {a value:media} [headers] {a value:headers} [body] {string:body} [sending content] {boolean:sendBody}:
+    send HTTP bytes (formatted "HTTP/1.0 {status}\r\nContent-Type: {media}\r\nContent-Length: {body's length}\r\n{headers}Connection: close\r\n\r\n") on socket
+    if sendBody:
+        send HTTP bytes body on socket
+
+to [report HTTP error] {C string:status} [because] {a value:detail} [on] {integer:socket} [sending content] {boolean:sendBody}:
+    write (formatted "{status}: {detail}\n") to standard error
+    respond on socket with status type "text/plain; charset=utf-8" headers "" body (the string form of "An error occurred. Check the log.\n") sending content sendBody
+
+to get [the HTML escaped form of] {string:text}:
+    set escaped to text with "&" replaced by "&amp;"
+    set escaped to escaped with "<" replaced by "&lt;"
+    set escaped to escaped with ">" replaced by "&gt;"
+    return escaped with "\"" replaced by "&quot;"
+
+to get [the HTTP listing for] {string:path}:
+    open the directory at path and set listing to it
+    if listing failed:
+        return @intrinsic("construct", a path result, false, the string form of "", listing's error message)
+    set entries to an empty list of string
+    set reading to true
+    loop while reading:
+        read the next directory entry from listing and set entry to it
+        if entry lookup failed:
+            free entries
+            return @intrinsic("construct", a path result, false, the string form of "", entry's error message)
+        if entry was absent:
+            set reading to false
+        else:
+            set name to entry's name
+            if entry is a directory:
+                set name to name + "/"
+            append name to entries
+    sort entries stably in bytewise order
+    set lines to an empty list of string
+    append the string form of "<!doctype html><meta charset=utf-8><title>Directory listing</title><ul>" to lines
+    for each name in entries:
+        set target to the percent encoded URI text of name as authority false
+        set label to the HTML escaped form of name
+        append (formatted "<li><a href=\"{target}\">{label}</a></li>") to lines
+    append the string form of "</ul>" to lines
+    set result to lines joined with "\n"
+    free lines
+    free entries
+    return a path result containing result
+
+to get [the browser fixture media type for] {string:path}:
+    set suffix to the suffix of path using the POSIX path style
+    set extension to the lowercase form of suffix's value
+    if extension is one of ".js" and ".mjs":
+        return the string form of "text/javascript"
+    if extension is one of ".html" and ".htm":
+        return the string form of "text/html"
+    if extension = ".wasm":
+        return the string form of "application/wasm"
+    if extension = ".css":
+        return the string form of "text/css"
+    if extension is one of ".json" and ".map":
+        return the string form of "application/json"
+    if extension = ".svg":
+        return the string form of "image/svg+xml"
+    if extension is one of ".jpg" and ".jpeg":
+        return the string form of "image/jpeg"
+    if extension = ".ico":
+        return the string form of "image/x-icon"
+    if extension is one of ".txt", ".dl" and ".wgsl":
+        return the string form of "text/plain"
+    if extension is one of ".png", ".gif", ".webp" and ".avif":
+        return "image/" + (the substring of extension from 1 spanning (extension's length - 1) bytes)
+    if extension is one of ".ttf", ".otf", ".woff" and ".woff2":
+        return "font/" + (the substring of extension from 1 spanning (extension's length - 1) bytes)
+    return the string form of "application/octet-stream"
+
+to [serve HTTP target] {string:target} [from] {string:root} [on] {integer:socket} [sending content] {boolean:sendBody}:
+    set url to target
+    set query to the index of "?" in url
+    if query >= 0:
+        set url to the substring of target from 0 spanning query bytes
+    set decoded to the decoded file URI component url as authority false using 1
+    if (decoded failed) or (not (url starts with "/")):
+        report HTTP error "400 Bad Request" because "Invalid request path" on socket sending content sendBody
+        return nothing
+    set path to the resolved server path for (root + decoded's value)
+    set prefix to root + ("" if root = "/", else "/")
+    if (path != root) and (not (path starts with prefix)):
+        report HTTP error "404 Not Found" because target on socket sending content sendBody
+        return nothing
+    set entry to the file system entry at path
+    if entry is a directory:
+        if not (url ends with "/"):
+            set tail to the string form of ""
+            if query >= 0:
+                set tail to the substring of target from query spanning (target's length - query) bytes
+            set location to formatted "Location: {url}/{tail}\r\n"
+            respond on socket with "301 Moved Permanently" type "text/plain" headers location body (the string form of "") sending content sendBody
+            return nothing
+        set indexPath to path + "/index.html"
+        if not (indexPath is a regular file):
+            set indexPath to path + "/index.htm"
+        if not (indexPath is a regular file):
+            set listing to the HTTP listing for path
+            if listing failed:
+                report HTTP error "403 Forbidden" because listing's error message on socket sending content sendBody
+                return nothing
+            respond on socket with "200 OK" type "text/html; charset=utf-8" headers "" body (listing's value) sending content sendBody
+            return nothing
+        set path to the resolved server path for indexPath
+    if (not (path starts with prefix)) or (not (path is a regular file)):
+        report HTTP error "404 Not Found" because target on socket sending content sendBody
+        return nothing
+    read the file at path and set file to it
+    if file failed:
+        report HTTP error "403 Forbidden" because file's error message on socket sending content sendBody
+        return nothing
+    respond on socket with "200 OK" type (the browser fixture media type for path) headers "" body (file's contents) sending content sendBody
+
+to [handle HTTP client] {integer:socket} [serving] {string:root}:
+    set request to the string form of ""
+    set buffer to a new string buffer containing 4096 bytes
+    loop while (not (request contains "\r\n\r\n")) and (not (request contains "\n\n")):
+        if request's length >= 65536:
+            report HTTP error "431 Request Header Fields Too Large" because "Headers exceed 64 KiB" on socket sending content true
+            return nothing
+        set count to @intrinsic("call", "libc", "read", a word sized integer, socket, the data of buffer, 4096 as a word sized unsigned integer)
+        if count <= (0 as a word sized integer):
+            return nothing
+        set request to request + (the substring of buffer from 0 spanning (count as an integer) bytes)
+    set end to the index of "\n" in request
+    set line to (the substring of request from 0 spanning end bytes) trimmed
+    set words to line split at " "
+    if (the length of words) != 3:
+        report HTTP error "400 Bad Request" because "Malformed request line" on socket sending content true
+        free words
+        return nothing
+    set method to the item at 0 in words
+    set target to the item at 1 in words
+    if not (method is one of "GET" and "HEAD"):
+        report HTTP error "501 Not Implemented" because method on socket sending content true
+    else:
+        loop index from 0 to target's length:
+            if (the unsigned byte value of the character at index in target) < 32:
+                report HTTP error "400 Bad Request" because "Control character in URI" on socket sending content (method = "GET")
+                free words
+                return nothing
+        serve HTTP target target from root on socket sending content (method = "GET")
+    free words
+
+set arguments to the command line arguments
+require condition (arguments' length = 2) reporting "Usage: browser_test_server ROOT PORT"
+set root to the resolved server path for (the argument at 0 in arguments)
+set directory to the file system entry at root
+require condition (directory is a directory) reporting "Fixture root must be a directory"
+set portText to the argument at 1 in arguments
+require condition (0 < portText's length <= 5) reporting "Invalid TCP port"
+set port to 0
+loop index from 0 to portText's length:
+    set digit to (the character at index in portText) as an integer
+    require condition (48 <= digit <= 57) reporting "Invalid TCP port"
+    set port to (port * 10) + (digit - 48)
+require condition (port <= 65535) reporting "Invalid TCP port"
+
+set listener to @intrinsic("call", "libc", "socket", an integer, 2, 1, 0)
+if listener < 0:
+    fail socket operation "socket"
+set enabled to 1
+set level to 65535 if the build target is macOS, else 1
+set reuse to 4 if the build target is macOS, else 2
+if @intrinsic("call", "libc", "setsockopt", an integer, listener, level, reuse, the address of enabled, 4) < 0:
+    fail socket operation "setsockopt"
+set address to the IPv4 loopback address for port port
+set bytes to the data of address
+if @intrinsic("call", "libc", "bind", an integer, listener, bytes, 16) < 0:
+    fail socket operation "bind"
+if @intrinsic("call", "libc", "listen", an integer, listener, 64) < 0:
+    fail socket operation "listen"
+set size to 16
+if @intrinsic("call", "libc", "getsockname", an integer, listener, bytes, the address of size) < 0:
+    fail socket operation "getsockname"
+set port to the IPv4 port in address
+print line (formatted "http://127.0.0.1:{port}")
+ignore @intrinsic("call", "libc", "fflush", an integer, 0 as a pointer)
+# Ignore SIGCHLD to reap request workers. Each connection has its own read deadline.
+set childSignal to 20 if the build target is macOS, else 17
+ignore @intrinsic("call", "libc", "signal", a pointer, childSignal, 1 as a pointer)
+loop while true:
+    set client to @intrinsic("call", "libc", "accept", an integer, listener, 0 as a pointer, 0 as a pointer)
+    if client < 0:
+        fail socket operation "accept"
+    set pid to @intrinsic("call", "libc", "fork", an integer)
+    if pid < 0:
+        fail socket operation "fork"
+    if pid = 0:
+        ignore @intrinsic("call", "libc", "close", an integer, listener)
+        ignore @intrinsic("call", "libc", "alarm", a 32 bit unsigned integer, 30)
+        handle HTTP client client serving root
+        exit the program with status 0
+    ignore @intrinsic("call", "libc", "close", an integer, client)

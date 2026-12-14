@@ -1,7 +1,15 @@
-import lib/process.dl
+import ../../support/process_peer_io.dl
 
-to get the communication error test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "peer") reporting "Unknown child mode"
+    write fixture bytes (the string form of "before close\n") to descriptor 1
+    write fixture bytes (the string form of "input rejected\n") to descriptor 2
+    if the build target is Windows:
+        require condition (@intrinsic("call", "libc", "_close", an integer, 0) = 0) reporting "Could not close input"
+    else:
+        require condition (@intrinsic("call", "libc", "close", an integer, 0) = 0) reporting "Could not close input"
+    exit the program with status 9
 
 set length to 262144
 set input to a new string buffer containing length bytes
@@ -10,10 +18,7 @@ loop while position < length:
     store 73 as a byte into the data of input at position
     set position to (position + 1)
 
-set command to a process command for the communication error test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add "import os,sys; sys.stdout.buffer.write(b'before close\\n'); sys.stdout.buffer.flush(); sys.stderr.buffer.write(b'input rejected\\n'); sys.stderr.buffer.flush(); os.close(0); sys.exit(9)" as an argument to command
+set command to the fixture child command for "peer"
 run command using input and set result to it
 
 print lines (result was launched), (result failed) and (result's standard output = "before close\n")

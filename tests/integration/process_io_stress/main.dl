@@ -1,7 +1,12 @@
-import lib/process.dl
+import ../../support/process_peer_io.dl
 
-to get the stress process test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "peer") reporting "Unknown child mode"
+    write fixture bytes (a fixture buffer of 262144 copies of byte 79) to descriptor 1
+    write fixture bytes (a fixture buffer of 262144 copies of byte 69) to descriptor 2
+    print the size of the fixture input
+    exit the program with status 0
 
 set length to 262144
 set input to a new string buffer containing length bytes
@@ -10,10 +15,7 @@ loop while position < length:
     store 73 as a byte into the data of input at position
     set position to (position + 1)
 
-set command to a process command for the stress process test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add "import sys\nsize=262144\nsys.stdout.write('O'*size); sys.stdout.flush()\nsys.stderr.write('E'*size); sys.stderr.flush()\ndata=sys.stdin.buffer.read()\nsys.stdout.write(str(len(data)))" as an argument to command
+set command to the fixture child command for "peer"
 run command using input and set result to it
 
 print lines (result was launched), (result succeeded) and (result's exit code)

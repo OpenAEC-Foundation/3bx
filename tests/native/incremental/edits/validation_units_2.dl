@@ -1,0 +1,6 @@
+function write {destination}:
+    replacement: @intrinsic("store", destination, 0)
+to warn {item}: write item
+to stable {item}: @intrinsic("discard", item)
+warn @intrinsic("command line argument count")
+stable 1

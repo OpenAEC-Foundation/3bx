@@ -1,0 +1,4 @@
+to broken {value}:
+    @intrinsic("discard", @intrinsic("multiply", value, "text"))
+to wrapper {value}: broken value
+wrapper 1

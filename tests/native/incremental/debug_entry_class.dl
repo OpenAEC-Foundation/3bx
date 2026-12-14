@@ -1,0 +1,16 @@
+class:
+    patterns:
+        record
+    members:
+        number
+@intrinsic("store", zebra, @intrinsic("command line argument count"))
+@intrinsic("store", shared, @intrinsic("construct", record, @intrinsic("command line argument count")))
+function show:
+    globals: shared
+    execute:
+        @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", @intrinsic("add", shared's number, 1))
+show
+function observe:
+    globals: zebra
+    execute: @intrinsic("discard", zebra)
+observe

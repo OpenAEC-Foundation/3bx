@@ -1,0 +1,4 @@
+dynlex options:
+    messages:
+        function captures local:
+            related definition: "Old capture note"

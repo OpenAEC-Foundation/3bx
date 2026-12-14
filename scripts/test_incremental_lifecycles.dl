@@ -1,0 +1,95 @@
+import ./cache_inference_units.dl
+
+to [check lifecycle lines from] {an incremental test build:build} [equal] {a value:expected}:
+    set output to build's output
+    set line to (the string form of expected) + "\n"
+    check tool result ((output is not empty) and ((output with line replaced by "") is empty)) reporting output
+
+to [check lifecycle inference reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    for each level in [0, 1]:
+        set project's flags to "-O0"
+        if level = 1: set project's flags to "-O0 -O2"
+        set main to (root + "/" + (formatted "incremental_lifecycle_{level}.dl"))
+        set source to (the string form of "integer means: @intrinsic(\"type\", \"int\")\nfloating means: @intrinsic(\"type\", \"float\")\nclass:\n    patterns:\n        box\n    members:\n        number as integer\n    retain:\n        @intrinsic(\"discard\", @intrinsic(\"lifecycle value\"))\n    release:\n        @intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", @intrinsic(\"cast\", @intrinsic(\"property\", @intrinsic(\"lifecycle value\"), \"number\"), integer)))\n@intrinsic(\"store\", held, @intrinsic(\"construct\", box, 7))\n@intrinsic(\"discard\", held)\n@intrinsic(\"discard\", 10)\n")
+        write test file main containing source
+        set initial to the cached build of main in project expecting success true
+        check cached build initial printed "7\n7\n"
+        set oldCases to ["\"discard\", 10", "box, 7)"]
+        set newCases to ["\"discard\", 11", "box, 8)"]
+        set outputCases to ["7\n7\n", "8\n8\n"]
+        loop caseIndex from 0 to 2:
+            set old to the string form of (the item at caseIndex in oldCases)
+            set new to the string form of (the item at caseIndex in newCases)
+            set output to the string form of (the item at caseIndex in outputCases)
+            set source to (source with old replaced by new)
+            write test file main containing source
+            set edited to the checked build of main in project expecting success true
+            check cached build edited printed output
+            check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting "unchanged retain and release bodies were inferred after an unrelated edit"
+            check tool result ((the build counter "inference_instantiations_reused" for edited) >= 2) reporting (edited's statistics)
+        set source to (source with "\"%d\\n\"" replaced by "\"value=%d\\n\"")
+        write test file main containing source
+        set changedBody to the checked build of main in project expecting success true
+        check cached build changedBody printed "value=8\nvalue=8\n"
+        check tool result ((the build counter "function_body_inference_passes" for changedBody) = 1) reporting "editing release also inferred the unchanged retain body"
+        write test file main containing ((source with "number as integer" replaced by "number as floating") with "box, 8)" replaced by "box, 8.0)")
+        set layout to the checked build of main in project expecting success true
+        check cached build layout printed "value=8\nvalue=8\n"
+        check tool result ((the build counter "function_body_inference_passes" for layout) >= 2) reporting "changed class layout retained lifecycle facts for the previous ABI"
+
+to [check nested lifecycle reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set source to (the string form of "integer means: @intrinsic(\"type\", \"int\")\nclass:\n    patterns:\n        inner\n    members:\n        number as integer\n    retain:\n        @intrinsic(\"discard\", @intrinsic(\"lifecycle value\"))\n    release:\n        @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"inner\"))\nclass:\n    patterns:\n        outer\n    members:\n        number as integer\n    retain:\n        @intrinsic(\"discard\", @intrinsic(\"construct\", inner, 7))\n    release:\n        @intrinsic(\"discard\", @intrinsic(\"construct\", inner, 7))\n@intrinsic(\"store\", held, @intrinsic(\"construct\", outer, 1))\n@intrinsic(\"discard\", held)\n@intrinsic(\"discard\", 10)\n")
+    for each level in [0, 1]:
+        set project's flags to "-O0"
+        if level = 1: set project's flags to "-O0 -O2"
+        set main to (root + "/" + (formatted "nested_incremental_lifecycle_{level}.dl"))
+        write test file main containing source
+        set initial to the cached build of main in project expecting success true
+        check lifecycle lines from initial equal "inner"
+        set editedSource to (source with "\"discard\", 10" replaced by "\"discard\", 11")
+        write test file main containing editedSource
+        set reused to the cached build of main in project expecting success true
+        check equivalent test builds reused and (the clean build of main in project expecting success true)
+        check equivalent test builds reused and initial
+        check tool result ((the build counter "function_body_inference_passes" for reused) = 0) reporting "nested lifecycle dependencies were inferred instead of reusing their concrete units"
+        set inputs to the source products for reused aggregate only true
+        set changedSource to the string form of ""
+        set lastOutput to the string form of ""
+        set lastDiagnostics to the string form of ""
+        for each message in ["changed", "changed again"]:
+            set changedSource to (editedSource with "integer, \"inner\"" replaced by (formatted "integer, \"{message}\""))
+            write test file main containing changedSource
+            set changed to the checked build of main in project expecting success true
+            check lifecycle lines from changed equal message
+            set lastOutput to changed's output
+            set lastDiagnostics to changed's diagnostics
+            check tool result ((the build counter "function_body_inference_passes" for changed) = 1) reporting "an equivalent lifecycle interface re-inferred unchanged outer callers"
+            check tool result ((the build counter "preinferred_instantiations" for changed) = 1) reporting (changed's statistics)
+            set current to the source products for changed aggregate only true
+            check tool result (cache value current equals inputs) reporting "Lifecycle body edit changed the owning class's source input"
+            free current
+        set pure to (changedSource with "@intrinsic(\"call\", \"libc\", \"puts\", integer, \"changed again\")" replaced by "@intrinsic(\"lifecycle value\")")
+        write test file main containing pure
+        set effects to the checked build of main in project expecting success true
+        check cached build effects printed ""
+        check tool result ((the build counter "function_body_inference_passes" for effects) > 1) reporting "a changed lifecycle purity did not propagate to its callers"
+        set invalid to (pure with "@intrinsic(\"discard\", @intrinsic(\"lifecycle value\"))" replaced by "@intrinsic(\"return\", 7)")
+        write test file main containing invalid
+        set failed to the checked build of main in project expecting success false
+        write test file main containing changedSource
+        free inputs
+        set recovered to the checked build of main in project expecting success true
+        check cached build recovered printed lastOutput
+        check tool result (recovered's diagnostics = lastDiagnostics) reporting (recovered's diagnostics)
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check lifecycle inference reuse in project with fixtures
+check nested lifecycle reuse in project with fixtures
+remove test tree root

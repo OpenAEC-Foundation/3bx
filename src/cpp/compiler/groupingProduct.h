@@ -58,6 +58,7 @@ struct GroupingTrace {
 
 bool applyGroupingProduct(ParseContext &, const std::shared_ptr<const GroupingProduct> &, InferenceContext *);
 bool validateGroupingProduct(ParseContext &, const std::shared_ptr<const GroupingProduct> &, InferenceContext *);
+bool validateGroupingResult(ParseContext &, const std::shared_ptr<const GroupingProduct> &, InferenceContext *);
 bool supportsGroupingQuery(const Instantiation &, const InferenceContext *);
 bool inferenceInstanceAvailable(ParseContext &, const std::shared_ptr<const VariableStorageScope> &, const InferenceContext *);
 void recordInferenceInstance(InferenceContext &, const std::shared_ptr<const VariableStorageScope> &, bool provided);

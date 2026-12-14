@@ -1,0 +1,11 @@
+import lib/std.dl
+
+to get the program name:
+    return "parent"
+
+print line the program name
+if false:
+    run child.dl
+run child.dl
+if true: run child.dl
+print line the program name

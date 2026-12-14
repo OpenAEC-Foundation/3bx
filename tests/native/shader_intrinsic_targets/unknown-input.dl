@@ -1,0 +1,7 @@
+function ignore value:
+    replacement:
+        @intrinsic("discard", value)
+
+the invalid shader input means: @intrinsic("shader input", "Noise")
+
+ignore the invalid shader input

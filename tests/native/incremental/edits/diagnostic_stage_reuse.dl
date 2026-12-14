@@ -1,0 +1,6 @@
+to warn {item}: @intrinsic("store", item, 0)
+to stable {item}: @intrinsic("discard", item)
+to changing: @intrinsic("discard", 0)
+warn @intrinsic("command line argument count")
+stable 1
+changing

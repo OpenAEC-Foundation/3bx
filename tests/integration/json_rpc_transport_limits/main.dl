@@ -1,14 +1,16 @@
 import lib/json_rpc.dl
+import ../../support/process_peer_io.dl
 
-to get [the|] limited transport test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "peer") reporting "Unknown child mode"
+    write fixture bytes (the fixture bytes from hex (the argument at 1 in arguments)) to descriptor 1
+    write fixture bytes (the fixture bytes from hex (the argument at 2 in arguments)) to descriptor 2
+    sleep for 10000 milliseconds
+    exit the program with status 0
 
 to get the limited transport command with {C string:output} and {C string:error}:
-    set script to "import sys,time\nsys.stdout.buffer.write(bytes.fromhex(sys.argv[1]));sys.stdout.buffer.flush();sys.stderr.buffer.write(bytes.fromhex(sys.argv[2]));sys.stderr.buffer.flush();time.sleep(10)"
-    set result to a process command for the limited transport test interpreter
-    add "-u" as an argument to result
-    add "-c" as an argument to result
-    add script as an argument to result
+    set result to the fixture child command for "peer"
     add output as an argument to result
     add error as an argument to result
     return result

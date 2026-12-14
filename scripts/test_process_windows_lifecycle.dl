@@ -1,0 +1,21 @@
+import ./native_abi.dl
+
+if not the build target is Windows:
+    print line "Windows process lifecycle requires a Windows host"
+    exit the program with status 0
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set chain to the native ABI toolchain for compiler using "C"
+set root to the test directory
+set runtime to project + "/src/runtime"
+set binary to root + "/lifecycle.exe"
+set command to the test command for chain's driver in project with "-std=c11", "-Wall", "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0A00", "-DWINVER=0x0A00", "-I", runtime and (project + "/tests/runtime/process_windows_lifecycle.c")
+for each name in ["processRuntime.c", "runtimeError.c", "windowsEnvironment.c"]:
+    add (runtime + "/" + (the string form of name)) as an argument to command
+add "-o" as an argument to command
+add binary as an argument to command
+require successful command (the native ABI result from command using chain)
+require successful command (the native ABI result from (the test command for binary in project) using chain)
+remove test tree root

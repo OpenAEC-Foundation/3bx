@@ -1,0 +1,14 @@
+integer means: @intrinsic("type", "int")
+pointer to kind means: @intrinsic("add pointer depth", kind)
+class:
+    patterns:
+        node
+    members:
+        next as pointer to node
+        value as integer
+to get element {row}:
+    @intrinsic("return", row's value)
+@intrinsic("store", row, @intrinsic("construct", node))
+@intrinsic("store", row's value, @intrinsic("command line argument count"))
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", element row)
+@intrinsic("discard", 0)

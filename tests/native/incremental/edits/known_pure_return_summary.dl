@@ -1,0 +1,4 @@
+integer means: @intrinsic("type", "int")
+function identity {integer:value}:
+    execute:
+        @intrinsic("return", value)

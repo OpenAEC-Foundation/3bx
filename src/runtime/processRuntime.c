@@ -105,6 +105,23 @@ void *dynlex_process_command_create(const char *executable, size_t executable_le
 	return command;
 }
 
+void dynlex_process_command_redirect(
+	DynlexProcessCommand *command, int32_t merge_error, int32_t inherit_output, int32_t isolate
+) {
+	if (command != NULL) {
+		command->merge_error = merge_error != 0;
+		command->inherit_output = inherit_output != 0;
+		command->isolate = isolate != 0;
+	}
+}
+
+void dynlex_process_command_input_file(DynlexProcessCommand *command, const char *path, size_t length) {
+	if (command != NULL)
+		replace_text(command, &command->input_file, path, length);
+}
+
+int64_t dynlex_process_identifier(DynlexProcess *process) { return process->identifier; }
+
 void dynlex_process_command_retain(DynlexProcessCommand *command) {
 	if (command != NULL) {
 		if (command->references == SIZE_MAX)
@@ -122,6 +139,7 @@ void dynlex_process_command_release(DynlexProcessCommand *command) {
 		return;
 	free(command->executable.data);
 	free(command->working_directory.data);
+	free(command->input_file.data);
 	for (size_t index = 0; index < command->argument_count; ++index)
 		free(command->arguments[index].data);
 	free(command->arguments);

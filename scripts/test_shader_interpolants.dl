@@ -1,0 +1,95 @@
+import ./shader_assembly.dl
+
+to get [the interpolant output] {C string:name} [at] {a value:location} [with] {C string:mode} [for] {a value:expression}:
+    return formatted "@intrinsic(\"shader interpolant output\", \"{name}\", {location}, \"{mode}\", {expression})\n"
+
+to get [the interpolant input] {C string:name} [at] {integer:location} [with] {C string:mode} [for] {a value:kind}:
+    return formatted "@intrinsic(\"discard\", @intrinsic(\"shader interpolant input\", \"{name}\", {location}, \"{mode}\", {kind}))\n"
+
+to [check interpolant] {C string:identifier} [at] {integer:location} [flat] {boolean:flat} [with shape] {a value:expected} [and storage] {C string:storage} [in] {string:assembly}:
+    set lines to assembly split at "\n"
+    set id to the string form of identifier
+    set variable to the shader definition of id in lines lines
+    set actual to the scalar and lane description of shader variable id in lines lines
+    free lines
+    check tool result (variable ends with (formatted " {storage}")) reporting variable
+    check tool result (actual = expected) reporting (formatted "Expected {expected} for {id}, got {actual}")
+    check tool result (assembly contains (formatted "OpDecorate {id} Location {location}\n")) reporting assembly
+    check tool result ((assembly contains (formatted "OpDecorate {id} Flat\n")) = flat) reporting assembly
+
+set suite to the shader test using the command line arguments
+set filename to suite's root + "/main.dl"
+set floats to "@intrinsic(\"type\", \"float\", 32)"
+set integers to "@intrinsic(\"type\", \"int\", 32)"
+set unsigneds to "@intrinsic(\"type\", \"uint\", 32)"
+set v4 to formatted "@intrinsic(\"vector\", 4, {floats})"
+set v2 to formatted "@intrinsic(\"vector\", 2, {integers})"
+set position to formatted "@intrinsic(\"shader output\", @intrinsic(\"construct\", {v4}, 0.0, 0.0, 0.0, 1.0))\n"
+set face to "@intrinsic(\"discard\", @intrinsic(\"shader input\", \"FrontFacing\"))\n"
+set vertex to the interpolant output "z color" at 7 with "perspective" for (formatted "@intrinsic(\"construct\", {v4}, 0.1, 0.2, 0.3, 1.0)")
+set vertex to vertex + (the interpolant output "unused" at 0 with "perspective" for (formatted "@intrinsic(\"cast\", 0.5, {floats})"))
+set vertex to vertex + (the interpolant output "material" at 3 with "flat" for (formatted "@intrinsic(\"cast\", 4294967295, {unsigneds})"))
+set vertex to vertex + (the interpolant output "signed" at 9 with "flat" for (formatted "@intrinsic(\"construct\", {v2}, @intrinsic(\"negate\", 9), 12)"))
+set fragment to the interpolant input "material" at 3 with "flat" for unsigneds
+set fragment to fragment + (the interpolant input "signed" at 9 with "flat" for v2) + (the interpolant input "z color" at 7 with "perspective" for v4)
+
+for each level in ["-O0", "-O2"]:
+    for each stage in ["vertex", "fragment"]:
+        set storage to "Output" if stage = "vertex", else "Input"
+        write test file filename containing ((vertex if stage = "vertex", else fragment) + position)
+        set assembly to the validated shader assembly for filename targeting stage with level in suite
+        check interpolant "%dynlex_interpolant_7a20636f6c6f72" at 7 flat false with shape "OpTypeFloat 32/4" and storage storage in assembly
+        check interpolant "%dynlex_interpolant_6d6174657269616c" at 3 flat true with shape "OpTypeInt 32 0/1" and storage storage in assembly
+        check interpolant "%dynlex_interpolant_7369676e6564" at 9 flat true with shape "OpTypeInt 32 1/2" and storage storage in assembly
+        if stage = "vertex":
+            check interpolant "%dynlex_interpolant_756e75736564" at 0 flat false with shape "OpTypeFloat 32/1" and storage storage in assembly
+    write test file filename containing ((the string form of face) + position)
+    set assembly to the validated shader assembly for filename targeting "fragment" with level in suite
+    set lines to assembly split at "\n"
+    set id to the string form of "%gl_FrontFacing"
+    set variable to the shader definition of id in lines lines
+    check tool result (variable ends with " Input") reporting variable
+    check tool result ((the scalar and lane description of shader variable id in lines lines) = "OpTypeBool/1") reporting assembly
+    set decorated to false
+    loop index from 0 to (the length of lines):
+        set line to (the item at index in lines) trimmed
+        if line starts with "OpDecorate %gl_FrontFacing ":
+            check tool result (line = "OpDecorate %gl_FrontFacing BuiltIn FrontFacing") reporting line
+            set decorated to true
+    check tool result decorated reporting assembly
+    free lines
+    for each scalar in [floats, integers, unsigneds]:
+        set description to "OpTypeFloat 32"
+        if scalar = integers: set description to "OpTypeInt 32 1"
+        if scalar = unsigneds: set description to "OpTypeInt 32 0"
+        loop lanes from 1 to 5:
+            set kind to the string form of scalar
+            if lanes > 1: set kind to formatted "@intrinsic(\"vector\", {lanes}, {scalar})"
+            set dynamic to formatted "@intrinsic(\"shader vertex input\", \"data\", 0, {kind})"
+            for each stage in ["vertex", "fragment"]:
+                set source to the interpolant input "data" at 2 with "flat" for kind
+                if stage = "vertex": set source to the interpolant output "data" at 2 with "flat" for dynamic
+                write test file filename containing (source + position)
+                set assembly to the validated shader assembly for filename targeting stage with level in suite
+                set storage to "Output" if stage = "vertex", else "Input"
+                check interpolant "%dynlex_interpolant_64617461" at 2 flat true with shape (formatted "{description}/{lanes}") and storage storage in assembly
+
+set signedScalar to formatted "@intrinsic(\"cast\", 1, {integers})"
+set unsignedScalar to formatted "@intrinsic(\"cast\", 1, {unsigneds})"
+set floatScalar to formatted "@intrinsic(\"cast\", 1, {floats})"
+for each location in ["@intrinsic(\"negate\", 1)", "4294967296", "1.5"]:
+    reject shader source ((the interpolant output "x" at location with "flat" for signedScalar) + position) targeting "vertex" with message "non-negative 32-bit compile-time integer" in suite
+reject shader source ((the interpolant output "x" at 0 with "other" for signedScalar) + position) targeting "vertex" with message "perspective or flat" in suite
+reject shader source ((the interpolant output "x" at 0 with "perspective" for signedScalar) + position) targeting "vertex" with message "Integer shader interpolants require flat interpolation" in suite
+for each invalid in ["@intrinsic(\"equal\", 1, 1)", "@intrinsic(\"cast\", 0.5, @intrinsic(\"type\", \"float\", 64))"]:
+    reject shader source ((the interpolant output "x" at 0 with "flat" for invalid) + position) targeting "vertex" with message "32-bit numeric scalar" in suite
+set first to the interpolant output "x" at 3 with "flat" for signedScalar
+reject shader source (first + (the interpolant output "y" at 3 with "flat" for signedScalar) + position) targeting "vertex" with message "assigned to both" in suite
+reject shader source (first + (the interpolant output "x" at 4 with "flat" for signedScalar) + position) targeting "vertex" with message "different locations, types, or interpolation" in suite
+reject shader source (first + (the interpolant output "x" at 3 with "flat" for unsignedScalar) + position) targeting "vertex" with message "different locations, types, or interpolation" in suite
+reject shader source ((the interpolant output "x" at 3 with "flat" for floatScalar) + (the interpolant output "x" at 3 with "perspective" for floatScalar) + position) targeting "vertex" with message "different locations, types, or interpolation" in suite
+for each stage in ["vertex", "compute"]:
+    reject shader source face targeting stage with message "unavailable for this shader stage" in suite
+for each target in ["native", "wasm"]:
+    reject shader source (the interpolant input "x" at 3 with "flat" for unsigneds) targeting target with message "only available when emitting SPIR-V" in suite
+remove test tree suite's root

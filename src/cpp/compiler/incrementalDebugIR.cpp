@@ -2,6 +2,7 @@
 #include "codeLine.h"
 #include "lsp/sourceFile.h"
 #include "parseContext.h"
+#include "sourceIdentity.h"
 #include "sourceLineIdentity.h"
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/DebugProgramInstruction.h"
@@ -16,11 +17,29 @@
 using Json = nlohmann::json;
 
 IncrementalDebugIR::IncrementalDebugIR(const ParseContext &context, const std::map<const Section *, std::string> &paths) {
-	for (const auto &[line, identity] : sourceLineIdentities(context, paths)) {
-		std::string file = line->sourceFile->uri;
+	auto debugPath = [](const lsp::SourceFile &source) {
+		std::string file = source.uri;
 		if (file.starts_with("file://"))
 			file.erase(0, 7);
-		file = std::filesystem::path(file).lexically_normal().string();
+		return std::filesystem::path(file).lexically_normal().string();
+	};
+	// Run targets compile independently. Their full source observations govern
+	// reuse, including locations in child entry points that have no body lines.
+	auto indexChildren = [&](auto &self, const ParseContext &parent) -> void {
+		for (const auto &[_, child] : parent.runPrograms) {
+			for (const auto &[path, source] : child->importedFiles) {
+				auto [key, inserted] = embeddedSources.try_emplace(debugPath(*source));
+				if (inserted) {
+					key->second = Json::array({"run", path}).dump();
+					locations.emplace(key->second, digest(source->content));
+				}
+			}
+			self(self, *child);
+		}
+	};
+	indexChildren(indexChildren, context);
+	for (const auto &[line, identity] : sourceLineIdentities(context, paths)) {
+		std::string file = debugPath(*line->sourceFile);
 		unsigned number = line->sourceFileLineIndex + 1;
 		std::string key = identity.dump();
 		locations.emplace(key, Json::array({file, number}));
@@ -89,6 +108,10 @@ Json IncrementalDebugIR::capture(const llvm::Function &function) const {
 		requireCompilerInvariant(file, "debug location has no file");
 		std::string path =
 			(std::filesystem::path(file->getDirectory().str()) / file->getFilename().str()).lexically_normal().string();
+		if (auto embedded = embeddedSources.find(path); embedded != embeddedSources.end()) {
+			result[embedded->second] = locations.at(embedded->second);
+			return;
+		}
 		auto found = authored.find({path, line});
 		requireCompilerInvariant(found != authored.end(), "debug location has no authored source identity");
 		for (const Json &identity : found->second) {

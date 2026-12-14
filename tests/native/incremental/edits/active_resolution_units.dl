@@ -1,0 +1,11 @@
+integer means: @intrinsic("type", "int")
+left + right means: @intrinsic("add", left, right)
+function report number {integer:seed}:
+    globals:
+        amount
+    execute:
+        @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", seed + amount))
+to touch: @intrinsic("discard", 1)
+@intrinsic("store", amount, 7)
+report number 5
+touch

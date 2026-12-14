@@ -1,0 +1,81 @@
+import ./tool_support.dl
+import lib/text.dl
+import lib/filesystem.dl
+import lib/sort.dl
+
+# ZIP signatures 0x04034b50, 0x02014b50 and 0x06054b50, respectively.
+the ZIP local file signature means: 67324752
+the ZIP central header signature means: 33639248
+the ZIP end of directory signature means: 101010256
+
+to get [the SDK bytes in] {string:path}:
+    read the file at path and set reading to it
+    check tool result (reading succeeded) reporting (formatted "{path}: {reading's error message}")
+    return reading's contents
+
+to [write SDK bytes] {string:contents} [to] {string:path}:
+    write contents to the file at path and set written to it
+    check tool result (written succeeded) reporting (formatted "{path}: {written's error message}")
+
+to [append SDK bytes] {string:contents} [to] {string:path}:
+    append contents to the file at path and set written to it
+    check tool result (written succeeded) reporting (formatted "{path}: {written's error message}")
+
+to get [the ZIP encoding of] {integer:value} [in] {integer:width} [bytes]:
+    set result to a new string buffer containing width bytes
+    loop index from 0 to width:
+        store ((value >> (index * 8)) as a byte) into the data of result at index
+    return result
+
+to get [the flags for ZIP name] {string:name}:
+    loop index from 0 to name's length:
+        if (the unsigned byte value of the character at index in name) >= 128: return 2048
+    return 0
+
+to [compress SDK source] {string:source} [to] {string:output} [under] {string:stage} [using] {string:project}:
+    set command to a process command for "cmake"
+    add ("-DSOURCE=" + source) as an argument to command
+    add ("-DOUTPUT=" + output) as an argument to command
+    add ("-DSTAGE=" + stage) as an argument to command
+    add "-P" as an argument to command
+    add (project + "/scripts/sdk_file.cmake") as an argument to command
+    run command and set result to it
+    require successful command result
+
+# ZIP records use little-endian fields. The raw DEFLATE payload and its CRC and
+# original size come from CMake's gzip stream, with its wrapper removed.
+to [write SDK ZIP with] {a pointer to a list:names} [under] {string:stage} [to] {string:output}:
+    check tool result ((the length of names) <= 65535) reporting "Too many entries for a ZIP32 archive"
+    set records to an empty list of string
+    set offset to 0
+    write SDK bytes (the string form of "") to output
+    loop index from 0 to (the length of names):
+        set name to the item at index in names
+        check tool result (name's length <= 65535) reporting (formatted "Filename too long for ZIP: {name}")
+        set gzip to the SDK bytes in (formatted "{stage}/{index}.gz")
+        check tool result ((gzip's length >= 18) and ((the unsigned byte value of the character at 3 in gzip) = 0)) reporting (formatted "Unexpected gzip wrapper for {name}")
+        set size to gzip's length - 18
+        set footer to gzip's length - 8
+        set crc to the substring of gzip from footer spanning 4 bytes
+        set originalSize to the substring of gzip from (footer + 4) spanning 4 bytes
+        set fields to (the ZIP encoding of 20 in 2 bytes) + (the ZIP encoding of (the flags for ZIP name name) in 2 bytes)
+        set fields to fields + (the ZIP encoding of 8 in 2 bytes) + (the ZIP encoding of 0 in 2 bytes) + (the ZIP encoding of 33 in 2 bytes)
+        set fields to fields + crc + (the ZIP encoding of size in 4 bytes) + originalSize + (the ZIP encoding of name's length in 2 bytes) + (the ZIP encoding of 0 in 2 bytes)
+        set header to (the ZIP encoding of the ZIP local file signature in 4 bytes) + fields + name
+        append SDK bytes header to output
+        append SDK bytes (the substring of gzip from 10 spanning size bytes) to output
+        # Unix regular-file modes 0100755 and 0100644.
+        set mode to 33261 if name ends with ".sh", else 33188
+        set central to (the ZIP encoding of the ZIP central header signature in 4 bytes) + (the ZIP encoding of 788 in 2 bytes) + fields
+        set central to central + (the ZIP encoding of 0 in 4 bytes) + (the ZIP encoding of 0 in 2 bytes) + (the ZIP encoding of (mode << 16) in 4 bytes) + (the ZIP encoding of offset in 4 bytes) + name
+        append central to records
+        check tool result (offset <= (2147483647 - header's length) - size) reporting "SDK exceeds the supported ZIP size"
+        add header's length to offset
+        add size to offset
+    set directory to records joined with ""
+    free records
+    append SDK bytes directory to output
+    set count to the ZIP encoding of (the length of names) in 2 bytes
+    set end to (the ZIP encoding of the ZIP end of directory signature in 4 bytes) + (the ZIP encoding of 0 in 4 bytes) + count + count
+    set end to end + (the ZIP encoding of directory's length in 4 bytes) + (the ZIP encoding of offset in 4 bytes) + (the ZIP encoding of 0 in 2 bytes)
+    append SDK bytes end to output

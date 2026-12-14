@@ -1,0 +1,16 @@
+to increment value:
+    @intrinsic("store", amount, 1)
+    @intrinsic("set subject", @intrinsic("add", value, amount))
+    @intrinsic("store", value, @intrinsic("subject"))
+to forward value:
+    increment value
+    @intrinsic("store", value, @intrinsic("add", value, 2))
+function run:
+    globals: number
+    execute:
+        @intrinsic("store", local, 5)
+        forward local
+        forward number
+        @intrinsic("return", @intrinsic("add", local, number))
+@intrinsic("store", number, 1)
+@intrinsic("return", run)

@@ -1,0 +1,8 @@
+integer means: @intrinsic("type", "int", 32)
+to get identity {value}:
+    @intrinsic("return", value)
+to get {value} flipped:
+    @intrinsic("return", value)
+exposed function entry {integer:value}:
+    execute:
+        @intrinsic("discard", identity value flipped)

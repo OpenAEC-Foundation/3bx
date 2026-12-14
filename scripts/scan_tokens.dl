@@ -1,0 +1,173 @@
+import ./lsp_token_transport.dl
+import lib/lsp.dl
+
+to [collect token scan files under] {string:directory} [into] {a pointer to a list:files}:
+    open the directory at directory and set listing to it
+    check tool result (listing succeeded) reporting (listing's error message)
+    loop while true:
+        read the next directory entry from listing and set entry to it
+        check tool result (entry lookup succeeded) reporting (entry's error message)
+        if entry was absent: return nothing
+        set path to (directory + "/") + (entry's name)
+        if entry is a directory:
+            if not (entry is a symbolic link): collect token scan files under path into files
+        else if path ends with ".dl":
+            append path to files
+
+to get [the scanned tokens for] {string:path} [using] {a pointer to an LSP client:client}:
+    read the file at path and set read to it
+    if read failed: return @intrinsic("construct", a path result, false, the string form of "", read's error message)
+    set text to (read's contents with "\r\n" replaced by "\n") with "\r" replaced by "\n"
+    set opened to the result of opening an LSP document at native path path written in "dynlex" with text as its text using client
+    if opened failed: return @intrinsic("construct", a path result, false, the string form of "", opened's error message)
+    set params to an LSP text document identifier for (the token tool URI for path)
+    set sent to the result of sending an LSP request "dynlex/renderSemanticTokens" with params using client
+    free params
+    if sent failed: return @intrinsic("construct", a path result, false, the string form of "", sent's error message)
+    set response to the LSP response for sent's request identifier using client
+    loop while response's status = the JSON-RPC server request pending status:
+        set request to the next LSP server request from client
+        check tool result (request succeeded) reporting (request's error message)
+        set kind to the JSON text named "method" in request's message
+        check tool result (kind = "workspace/semanticTokens/refresh") reporting (formatted "Unexpected language-server request {kind}")
+        set answer to a new JSON-RPC null
+        set responded to the result of replying to request's message from the LSP server with answer using client
+        free answer
+        free request
+        free response
+        if responded failed: return @intrinsic("construct", a path result, false, the string form of "", responded's error message)
+        set response to the LSP response for sent's request identifier using client
+    if response failed:
+        set error to response's error message + response's remote error message
+        free response
+        return @intrinsic("construct", a path result, false, the string form of "", error)
+    set value to the text of response's result
+    free response
+    return a path result containing value
+
+to get [the token scan of] {string:path} [from] {string:server} [in] {string:root}:
+    set command to a process command for server
+    add "--stdio" as an argument to command
+    use root as the working directory of command
+    set capabilities to a new JSON-RPC object
+    set started to the result of starting an LSP client using command rooted at (the token tool URI for root) with capabilities waiting up to 10000 milliseconds
+    free capabilities
+    if started failed: return @intrinsic("construct", a path result, false, the string form of "", started's error message)
+    set client to started's client
+    set result to the scanned tokens for path using client
+    set closed to the result of shutting down client waiting up to 10000 milliseconds
+    free client
+    if closed failed: return @intrinsic("construct", a path result, false, the string form of "", closed's error message)
+    return result
+
+to get [the quoted token scan span] {string:input}:
+    set value to input with "\\" replaced by "\\\\"
+    set quote to the string form of "'"
+    if (value contains "'") and (not (value contains "\"")): set quote to the string form of "\""
+    set value to value with quote replaced by ("\\" + quote)
+    set value to value with "\t" replaced by "\\t"
+    return (quote + value) + quote
+
+to [collect untokenized text in] {string:source} [from] {integer:first} [to] {integer:end} [into] {a pointer to a list:pieces}:
+    set piece to the substring of source from first spanning (end - first) bytes
+    if piece trimmed is not empty: append (the quoted token scan span piece) to pieces
+
+to get [the untokenized spans on] {string:line}:
+    set pieces to an empty list of string
+    set depth, start and cursor to 0
+    loop while cursor < line's length:
+        set opening to the index of "<" in line starting at cursor
+        if opening < 0:
+            set cursor to line's length
+        else:
+            set end to the index of ">" in line starting at (opening + 1)
+            if end < 0:
+                set cursor to line's length
+            else if end = (opening + 1):
+                set cursor to end + 1
+            else:
+                if depth = 0: collect untokenized text in line from start to opening into pieces
+                if line has "</" at offset opening:
+                    if depth > 0: decrement depth
+                else:
+                    increment depth
+                set cursor to end + 1
+                set start to cursor
+    if depth = 0: collect untokenized text in line from start to (line's length) into pieces
+    set result to pieces joined with " | "
+    free pieces
+    return result
+
+to [show token scan usage]:
+    print line "Usage: scan_tokens.dl [--show-tagged] [--quiet-errors] [FILE or DIRECTORY]..."
+
+set args to the command line arguments
+set paths to an empty list of string
+set files to an empty list of string
+set showTagged, quiet and positional to false
+loop index from 0 to args' length:
+    set value to the argument at index in args
+    if positional: append value to paths
+    else if value = "--": set positional to true
+    else if value = "--show-tagged": set showTagged to true
+    else if value = "--quiet-errors": set quiet to true
+    else if value is one of "--help" and "-h":
+        show token scan usage
+        exit the program with status 0
+    else if value starts with "-":
+        write (formatted "Unknown option {value}\n") to standard error
+        exit the program with status 2
+    else: append value to paths
+set root to the repository root
+if (the length of paths) = 0: append root to paths
+for each input in paths:
+    set path to the native tool path for input relative to root
+    set entry to the file system entry at path
+    check tool result (entry lookup succeeded) reporting (entry's error message)
+    if entry is a directory: collect token scan files under path into files
+    else if path ends with ".dl": append path to files
+free paths
+if (the length of files) = 0:
+    write "No .dl files found.\n" to standard error
+    exit the program with status 1
+set server to the inspector server for (the string form of "") in root
+set style to the native path style
+check tool result (style succeeded) reporting (style's error message)
+sort files stably in bytewise order
+set previous to the string form of ""
+set findings to 0
+for each path in files:
+    if path != previous:
+        set previous to path
+        set relative to the path from path relative to root using style's value
+        check tool result (relative succeeded) reporting (relative's error message)
+        set display to relative's value
+        set scanned to the token scan of path from server in root
+        set output to scanned's value if scanned succeeded, else scanned's error message
+        set end to output's length
+        loop while (end > 0) and ((the character at (end - 1) in output) is an ASCII whitespace character): decrement end
+        set output to the substring of output from 0 spanning end bytes
+        if showTagged:
+            print line (formatted "== {display} ==")
+            print line output
+            print line ""
+        set lines to output split at "\n"
+        if scanned failed:
+            if not quiet:
+                print line (formatted "{display}: token emission failed")
+                loop row from 0 to (the minimum of 5 and (the length of lines)):
+                    print line ("  " + (the item at row in lines))
+                print line ""
+        else:
+            set named to false
+            loop row from 0 to (the length of lines):
+                set spans to the untokenized spans on (the item at row in lines)
+                if spans is not empty:
+                    if not named: print line display
+                    set named to true
+                    print line (formatted "  {row + 1}: {spans}")
+                    increment findings
+            if named: print line ""
+        free lines
+free files
+if findings = 0: print line "No untokenized non-whitespace source spans found."

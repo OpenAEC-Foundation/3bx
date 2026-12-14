@@ -235,8 +235,8 @@ assert.match(
   releaseWorkflow,
   /build\/windows-stage[\s\S]*verify-windows-pe-files\.ps1/,
 );
-assert.match(windowsPeVerifier, /verify-executable-architecture\.py/);
-assert.match(windowsPeVerifier, /verify-windows-runtime-dependencies\.py/);
+assert.match(windowsPeVerifier, /verify-executable-architecture\.dl/);
+assert.match(windowsPeVerifier, /verify-windows-runtime-dependencies\.dl/);
 const windowsSmokeDefinition = releaseWorkflow.match(/  smoke-windows:[\s\S]*?(?=\n  smoke-macos:)/)[0];
 assert.match(windowsSmokeDefinition, /msys2\/setup-msys2@v2/,
   "Windows installer graphics checks require a software Vulkan driver on GPU-less runners");
@@ -277,7 +277,7 @@ for (const smokeJob of ["smoke-windows", "smoke-macos"]) {
     /graphics_hidden_window_smoke\.dl/,
   );
 }
-assert.match(releaseWorkflow, /smoke-linux:[\s\S]*sudo apt-get install --yes xvfb mesa-vulkan-drivers[\s\S]*test_release_fixtures\.py "\$DYNLEX_BIN" --run/);
+assert.match(releaseWorkflow, /smoke-linux:[\s\S]*sudo apt-get install --yes xvfb mesa-vulkan-drivers[\s\S]*"\$DYNLEX_BIN" run scripts\/test_release_fixtures\.dl -- "\$PWD" "\$DYNLEX_BIN" --run/);
 assert.match(windowsPackaging, /DYNLEX_WINDOWS_ARCHITECTURE/);
 assert.match(releaseWorkflow, /prepare-release-assets\.sh/);
 assert.match(releaseWorkflow, /workflow_dispatch:/);

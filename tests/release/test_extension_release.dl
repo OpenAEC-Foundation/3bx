@@ -1,0 +1,42 @@
+import ./release_test.dl
+
+to [verify extension in] {string:checkout} [on] {C string:ref} [requesting] {C string:version} [with release] {C string:state} [and gh status] {C string:status} [accepts] {boolean:accepted} [reporting] {C string:message}:
+    set command to the test command for (the release test shell) in checkout with (checkout + "/scripts/verify-extension-release.sh")
+    use release test tools in (checkout + "/bin") for command
+    set environment variable "GITHUB_REF" of command to ref
+    set environment variable "REQUESTED_VERSION" of command to version
+    set environment variable "GITHUB_REPOSITORY" of command to "OpenAEC-Foundation/dynlex"
+    set environment variable "MOCK_RELEASE_STATE" of command to state
+    set environment variable "MOCK_RELEASE_EXIT" of command to status
+    check release verifier command accepts accepted reporting message
+
+to [test extension release from] {string:project}:
+    set checkout to the test directory
+    set inputs to "scripts/verify-extension-release.sh scripts/update-version.mjs metadata/VERSION vscode-extension/package.json vscode-extension/package-lock.json tools/wgsl-translator/Cargo.toml tools/wgsl-translator/Cargo.lock" split at " "
+    loop index from 0 to (the length of inputs):
+        copy release test file (the item at index in inputs) from project to checkout
+    free inputs
+    initialize release repository checkout
+    commit release fixture in checkout
+    ignore the release Git output in checkout with "tag" and "v2026.49.0"
+    make test directory (checkout + "/bin")
+    write release test executable (checkout + "/bin/gh") containing "#!/bin/sh\nprintf '%s\\n' \"$MOCK_RELEASE_STATE\"\nexit \"${MOCK_RELEASE_EXIT:-0}\"\n"
+    set branch to "refs/heads/master"
+    set version to "2026.49.0"
+    set published to "v2026.49.0\tfalse\ttrue"
+    verify extension in checkout on branch requesting version with release published and gh status "0" accepts true reporting "Verified extension source"
+    verify extension in checkout on branch requesting version with release "v2026.49.0\ttrue\tfalse" and gh status "0" accepts false reporting "published immutable native release"
+    verify extension in checkout on branch requesting version with release "v2026.49.0\tfalse\tfalse" and gh status "0" accepts false reporting "published immutable native release"
+    verify extension in checkout on branch requesting version with release "v2026.48.2\tfalse\ttrue" and gh status "0" accepts false reporting "published immutable native release"
+    verify extension in checkout on branch requesting "2026.49.1" with release published and gh status "0" accepts false reporting "does not match"
+    verify extension in checkout on "refs/heads/feature" requesting version with release published and gh status "0" accepts false reporting "must run from master"
+    verify extension in checkout on branch requesting version with release published and gh status "1" accepts false reporting ""
+    ignore the release Git output in checkout with "commit", "--allow-empty", "-m" and "Next feature"
+    verify extension in checkout on branch requesting version with release published and gh status "0" accepts false reporting "does not match release tag"
+    ignore the release Git output in checkout with "checkout", "--detach" and "v2026.49.0"
+    verify extension in checkout on branch requesting version with release published and gh status "0" accepts true reporting ""
+    remove test tree checkout
+
+set args to the command line arguments
+check tool result (args' length = 1) reporting "Expected the project directory"
+test extension release from (the argument at 0 in args)

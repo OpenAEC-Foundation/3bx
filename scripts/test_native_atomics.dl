@@ -1,0 +1,74 @@
+import ./native_abi.dl
+import lib/regex.dl
+
+to get [the LLVM lines of] {string:ir} [containing] {C string:fragment}:
+    set result to an empty list of string
+    set lines to ir split at "\n"
+    for each line in lines:
+        if line contains fragment: append line to result
+    free lines
+    return result
+
+to [check ABI instruction matching] {C string:pattern} [in] {a pointer to a list:lines}:
+    for each line in lines:
+        if line contains a match for the regular expression described by pattern: return nothing
+    check tool result false reporting (formatted "Missing LLVM instruction matching {pattern}")
+
+set suite to the C ABI suite for "native_atomics"
+set ir to the unoptimized LLVM for suite
+set lines to the ABI header lines
+add ABI alias "INCREMENT" for "increment_3" containing "_callable" from ir to lines
+add ABI alias "LOAD_COUNT" for "load_count_3" containing "_callable" from ir to lines
+add ABI alias "PUBLISH" for "publish_3" containing "_callable" from ir to lines
+add ABI alias "IS_READY" for "is_ready_3" containing "_callable" from ir to lines
+add ABI alias "EXCHANGE_BOOLEAN" for "exchange_boolean_3" containing "_callable" from ir to lines
+add ABI alias "ADD_SIGNED_OCTET" for "add_signed_octet_3" containing "_callable" from ir to lines
+add ABI alias "SUBTRACT_UNSIGNED_OCTET" for "subtract_unsigned_octet_3" containing "_callable" from ir to lines
+add ABI alias "EXCHANGE_FLOAT" for "exchange_float_3" containing "_callable" from ir to lines
+add ABI alias "EXCHANGE_POINTER" for "exchange_pointer_3" containing "_callable" from ir to lines
+add ABI alias "EXCHANGE_BOOLEAN_POINTER" for "exchange_boolean_pointer_3" containing "_callable" from ir to lines
+add ABI alias "WRAPPED_EXCHANGE" for "wrapped_exchange_3" containing "_callable" from ir to lines
+add ABI alias "WRAPPED_INCREMENT" for "wrapped_increment_3" containing "_callable" from ir to lines
+add ABI alias "WRAPPED_LOAD" for "wrapped_load_3" containing "_callable" from ir to lines
+add ABI alias "WRAPPED_STORE" for "wrapped_store_3" containing "_callable" from ir to lines
+write test file (suite's root + "/abi_symbols.h") containing ((lines joined with "\n") + "\n")
+free lines
+exercise the C caller for suite with threads true
+reject ABI fixture "non-pointer.dl" expecting "Atomic operation requires a pointer to a concrete scalar" in suite
+reject ABI fixture "load-release.dl" expecting "Atomic memory order is invalid for this operation" in suite
+reject ABI fixture "store-acquire.dl" expecting "Atomic memory order is invalid for this operation" in suite
+reject ABI fixture "non-literal-order.dl" expecting "must be a memory-order string literal" in suite
+reject ABI fixture "bad-value.dl" expecting "Atomic operation value type must exactly match its pointer pointee" in suite
+reject ABI fixture "float-fetch.dl" expecting "Atomic fetch add and fetch sub require an integer pointee" in suite
+reject ABI fixture "aggregate.dl" expecting "Atomic operation requires a supported concrete scalar pointee" in suite
+reject ABI fixture "managed.dl" expecting "Atomic operation requires a supported concrete scalar pointee" in suite
+reject ABI fixture "float8.dl" expecting "32 or 64 for a floating-point type" in suite
+reject ABI fixture "float16.dl" expecting "32 or 64 for a floating-point type" in suite
+set checks to the LLVM lines of ir containing "atomic"
+check ABI instruction matching "atomicrmw add ptr %slot_val, i8 (1|%[-a-zA-Z$._0-9]+) monotonic, align 1" in checks
+check ABI instruction matching "atomicrmw sub ptr %slot_val, i8 (1|%[-a-zA-Z$._0-9]+) seq_cst, align 1" in checks
+check ABI instruction matching "atomicrmw add ptr %slot_val, i16 (1|%[-a-zA-Z$._0-9]+) monotonic, align 2" in checks
+check ABI instruction matching "atomicrmw sub ptr %slot_val, i16 (1|%[-a-zA-Z$._0-9]+) seq_cst, align 2" in checks
+check ABI instruction matching "atomicrmw add ptr %slot_val, i32 (1|%[-a-zA-Z$._0-9]+) acquire, align 4" in checks
+check ABI instruction matching "atomicrmw sub ptr %slot_val, i32 (1|%[-a-zA-Z$._0-9]+) release, align 4" in checks
+check ABI instruction matching "atomicrmw add ptr %value_val, i64 (1|%[-a-zA-Z$._0-9]+) acq_rel, align 8" in checks
+check ABI instruction matching "atomicrmw add ptr %slot_val, i64 (1|%[-a-zA-Z$._0-9]+) seq_cst, align 8" in checks
+check tool result (ir contains "load atomic i64, ptr %value_val acquire, align 8") reporting "load atomic i64, ptr %value_val acquire, align 8"
+check ABI instruction matching "store atomic i8 (1|%[-a-zA-Z$._0-9]+), ptr %ready_val release, align 1" in checks
+check tool result (ir contains "load atomic i8, ptr %ready_val acquire, align 1") reporting "load atomic i8, ptr %ready_val acquire, align 1"
+check tool result (ir contains "atomicrmw xchg ptr %slot_val, i8 %atomic_bool_store seq_cst, align 1") reporting "atomicrmw xchg ptr %slot_val, i8 %atomic_bool_store seq_cst, align 1"
+check tool result (ir contains "atomicrmw xchg ptr %slot_val, float %value_val seq_cst, align 4") reporting "atomicrmw xchg ptr %slot_val, float %value_val seq_cst, align 4"
+check tool result (ir contains "store atomic double %value_val, ptr %slot_val monotonic, align 8") reporting "store atomic double %value_val, ptr %slot_val monotonic, align 8"
+check tool result (ir contains "atomicrmw xchg ptr %slot_val, ptr %value_val seq_cst, align 8") reporting "atomicrmw xchg ptr %slot_val, ptr %value_val seq_cst, align 8"
+free checks
+set program to suite's root + ("/state.exe" if the build target is Windows, else "/state")
+require successful command (the native ABI result from (the test command for suite's compiler in suite's root with (suite's fixture + "/state.dl"), "-o" and program) using suite's chain)
+set result to the native ABI result from (the test command for program in suite's root) using suite's chain
+require successful command result
+check result printed "2\n"
+set target to suite's fixture + "/target.dl"
+for each format in ["--emit-wasm", "--emit-spirv"]:
+    set command to the test command for suite's compiler in suite's root with target, format, "-o" and (suite's root + "/target.bin")
+    if (the string form of format) = "--emit-spirv": add "--shader-stage=fragment" as an argument to command
+    reject ABI command command expecting "Atomic operations are only available when emitting native CPU code" in suite
+remove test tree suite's root

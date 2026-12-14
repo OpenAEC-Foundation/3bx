@@ -1,0 +1,25 @@
+import ./tool_test.dl
+
+class:
+    patterns: [a|] grouping test
+    members:
+        compiler as a string
+        directory as a string
+        project as a string
+        warning text as a string
+
+to [check grouping with] {grouping test:test} [named] {C string:name} [using] {a value:source} [expecting status] {integer:status} [output] {C string:expected} [and warnings] {integer:warnings}:
+    set entry to formatted "{test's directory}/{name}.dl"
+    set binary to entry + (".exe" if the build target is Windows, else ".out")
+    write test file entry containing source
+    set command to the test command for (test's compiler) in (test's project) with entry, "--no-incremental", "-o" and binary
+    set built to the test result from command
+    require successful command built
+    set diagnostics to (built's standard output) + (built's standard error)
+    set pieces to diagnostics split at (test's warning text)
+    set count to (the length of pieces) - 1
+    free pieces
+    check tool result (count = warnings) reporting (formatted "{name}: expected {warnings} warnings, got {count}\n{diagnostics}")
+    set result to the test result from (the test command for binary in (test's project))
+    check result exited with status
+    check result printed expected

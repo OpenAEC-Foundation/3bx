@@ -1,0 +1,11 @@
+integer means: @intrinsic("type", "int", 32)
+class:
+    patterns:
+        a node
+    members:
+        value as integer
+to healthy {a node:value}: @intrinsic("discard", value)
+broken type means: 0
+to broken {broken type:value}: @intrinsic("discard", value)
+healthy (@intrinsic("construct", a node, @intrinsic("cast", 1, integer)))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "int", 32), 1, "%lld\n", @intrinsic("size of", @intrinsic("type of", @intrinsic("construct", a node, @intrinsic("cast", 1, integer))))))

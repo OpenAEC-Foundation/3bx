@@ -1,0 +1,7 @@
+numbers are properties means: @intrinsic("number rule", properties)
+rule properties means: @intrinsic("type", "int", 64)
+in this file:
+    numbers are rule properties
+to report:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int", 32), "before"))
+report

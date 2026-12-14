@@ -1,0 +1,8 @@
+function initialize {destination} using {value}:
+    replacement:
+        select value:
+            option 0:
+                @intrinsic("store", destination, 1)
+            other option:
+                @intrinsic("store", destination, 2)
+        @intrinsic("discard", 0)

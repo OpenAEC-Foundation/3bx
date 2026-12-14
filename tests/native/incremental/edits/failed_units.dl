@@ -1,0 +1,4 @@
+to healthy {value}: @intrinsic("discard", @intrinsic("add", value, 0))
+to broken {value}: @intrinsic("discard", missing)
+healthy 1
+broken 1

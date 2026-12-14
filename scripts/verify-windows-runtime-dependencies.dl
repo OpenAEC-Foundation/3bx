@@ -1,0 +1,21 @@
+import ./pe_imports.dl
+
+set args to the command line arguments
+if args' length = 0:
+    write "Usage: verify-windows-runtime-dependencies.dl <pe-file>...\n" to standard error
+    exit the program with status 2
+loop index from 0 to (args' length):
+    set path to the argument at index in args
+    set image to the executable image at path
+    set imports to the imported libraries of image
+    set forbidden to an empty list of string
+    loop library from 0 to (the length of imports):
+        set name to the item at library in imports
+        if whether name is a Visual C++ runtime DLL:
+            append name to forbidden
+    free imports
+    if (the length of forbidden) > 0:
+        sort forbidden stably in bytewise order
+        reject image image because ("dynamically imports the Visual C++ runtime: " + (forbidden joined with ", "))
+    free forbidden
+    print line (formatted "Verified {path} has no dynamic Visual C++ runtime dependency.")

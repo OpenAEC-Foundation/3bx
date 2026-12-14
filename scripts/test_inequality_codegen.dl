@@ -1,0 +1,13 @@
+import ./llvm_test.dl
+
+set lines to the unoptimized LLVM lines for the supplied fixture
+set inlined to false
+loop index from 0 to (the length of lines):
+    set line to the item at index in lines
+    # LLVM prints instructions with space-delimited opcodes and types.
+    if line contains " call i1 @not_value_":
+        check tool result false reporting (the string form of "Generic inequality calls the standard not wrapper")
+    if line contains " xor i1 ":
+        set inlined to true
+free lines
+require condition inlined reporting "Generic inequality did not lower boolean negation inline"

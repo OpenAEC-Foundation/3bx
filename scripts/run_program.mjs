@@ -2,7 +2,7 @@
 // Execute a trusted build-time DynLex program with the normal WebAssembly runtime.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { buildRuntimeImports, createRuntimeFilesystem, inspectRuntimeWasmLayout } from '../src/web/ide/public/compiler/runtimeImports.js';
+import { buildRuntimeImports, createRuntimeFilesystem, inspectRuntimeWasmLayout, runProgramEntry } from '../src/web/ide/public/compiler/runtimeImports.js';
 
 const bytes = await readFile(process.argv[2]);
 const output = { push(chunk) { process.stdout.write(chunk); } };
@@ -20,4 +20,4 @@ if (process.argv[3]) {
 }
 const runtime = buildRuntimeImports(output, filesystem, inspectRuntimeWasmLayout(bytes));
 const { instance } = await WebAssembly.instantiate(bytes, runtime);
-instance.exports.main();
+process.exitCode = runProgramEntry(instance.exports.main);

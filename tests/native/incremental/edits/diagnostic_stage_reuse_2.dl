@@ -1,0 +1,5 @@
+element means: 1
+to choose element: @intrinsic("discard", element)
+to changing: @intrinsic("discard", 0)
+choose element
+changing

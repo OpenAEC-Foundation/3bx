@@ -1,0 +1,7 @@
+to get alpha {seed}:
+    @intrinsic("store", item, @intrinsic("add", seed, 0))
+    @intrinsic("return", item)
+to get beta {seed}:
+    @intrinsic("store", item, @intrinsic("add", seed, 2))
+    @intrinsic("return", item)
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d %d\n", alpha 4, beta 5)

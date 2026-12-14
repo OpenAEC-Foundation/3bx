@@ -1,13 +1,69 @@
 import lib/lsp.dl
+import ../../support/json_rpc_peer.dl
 
-to get the LSP generic message test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+to serve the fixture client:
+    set init to the next fixture message
+    expect fixture JSON (the JSON member named "method" in init) matching "\"initialize\""
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"method\":\"window/logMessage\",\"params\":{\"type\":3,\"message\":\"starting\"}}"
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in init)) + ",\"result\":{\"capabilities\":{}}}")
+    expect fixture method "initialized"
+    set note to the next fixture message
+    expect fixture JSON (the JSON member named "method" in note) matching "\"custom/note\""
+    expect fixture JSON (the JSON member named "params" in note) matching "{\"value\":7}"
+    set echo to the next fixture message
+    expect fixture JSON (the JSON member named "method" in echo) matching "\"custom/echo\""
+    expect fixture JSON (the JSON member named "params" in echo) matching "{\"text\":\"hello\"}"
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in echo)) + ",\"result\":{\"text\":\"hello\"}}")
+    set custom to the next fixture message
+    expect fixture JSON (the JSON member named "method" in custom) matching "\"custom/identified\""
+    expect fixture JSON (the JSON member named "id" in custom) matching "41"
+    expect fixture JSON (the JSON member named "params" in custom) matching "{\"value\":41}"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":41,\"result\":{\"value\":41}}"
+    free custom
+    set custom to the next fixture message
+    expect fixture JSON (the JSON member named "method" in custom) matching "\"custom/string-id\""
+    expect fixture JSON (the JSON member named "id" in custom) matching "\"chosen\""
+    require condition (custom lacks JSON member named "params") reporting "Unexpected params member"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":\"chosen\",\"result\":null}"
+    set pending to the next fixture message
+    expect fixture JSON (the JSON member named "method" in pending) matching "\"custom/pending\""
+    require condition (pending lacks JSON member named "params") reporting "Unexpected params member"
+    set cancel to the next fixture message
+    expect fixture JSON (the JSON member named "method" in cancel) matching "\"$/cancelRequest\""
+    require condition (whether fixture JSON (the JSON member named "id" in (the JSON member named "params" in cancel)) equals (the JSON member named "id" in pending)) reporting "Unexpected request identifier"
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in pending)) + ",\"error\":{\"code\":-32800,\"message\":\"cancelled\"}}")
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"custom/get\",\"params\":{\"value\":9}}"
+    set reply to the next fixture message
+    expect fixture JSON (the JSON member named "id" in reply) matching "7"
+    expect fixture JSON (the JSON member named "result" in reply) matching "{\"accepted\":true}"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":\"abc\",\"method\":\"custom/fail\",\"params\":{}}"
+    free reply
+    set reply to the next fixture message
+    expect fixture JSON (the JSON member named "id" in reply) matching "\"abc\""
+    expect fixture JSON (the JSON member named "error" in reply) matching "{\"code\":-32602,\"message\":\"bad input\",\"data\":{\"field\":\"value\"}}"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"method\":\"custom/event\",\"params\":{\"ready\":true}}"
+    send fixture JSON "{\"jsonrpc\":\"2.0\",\"id\":\"unknown\",\"result\":null}"
+    set shutdown to the next fixture message
+    expect fixture JSON (the JSON member named "method" in shutdown) matching "\"shutdown\""
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in shutdown)) + ",\"result\":null}")
+    expect fixture method "exit"
+    free cancel
+    free custom
+    free echo
+    free init
+    free note
+    free pending
+    free reply
+    free shutdown
 
-set script to "import json,sys\ndef read():\n h={}\n while True:\n  line=sys.stdin.buffer.readline()\n  if line==b'\\r\\n': break\n  n,v=line.decode('ascii').split(':',1);h[n.lower()]=v.strip()\n return json.loads(sys.stdin.buffer.read(int(h['content-length'])))\ndef send(m):\n p=json.dumps(m,separators=(',',':')).encode();sys.stdout.buffer.write(b'Content-Length: '+str(len(p)).encode()+b'\\r\\n\\r\\n'+p);sys.stdout.buffer.flush()\ninit=read();assert init['method']=='initialize';send({'jsonrpc':'2.0','method':'window/logMessage','params':{'type':3,'message':'starting'}});send({'jsonrpc':'2.0','id':init['id'],'result':{'capabilities':{}}});assert read()['method']=='initialized'\nnote=read();assert note['method']=='custom/note' and note['params']=={'value':7}\necho=read();assert echo['method']=='custom/echo' and echo['params']=={'text':'hello'};send({'jsonrpc':'2.0','id':echo['id'],'result':{'text':'hello'}})\ncustom=read();assert custom['method']=='custom/identified' and custom['id']==41 and custom['params']=={'value':41};send({'jsonrpc':'2.0','id':41,'result':{'value':41}})\ncustom=read();assert custom['method']=='custom/string-id' and custom['id']=='chosen' and 'params' not in custom;send({'jsonrpc':'2.0','id':'chosen','result':None})\npending=read();assert pending['method']=='custom/pending' and 'params' not in pending\ncancel=read();assert cancel['method']=='$/cancelRequest' and cancel['params']['id']==pending['id'];send({'jsonrpc':'2.0','id':pending['id'],'error':{'code':-32800,'message':'cancelled'}})\nsend({'jsonrpc':'2.0','id':7,'method':'custom/get','params':{'value':9}});reply=read();assert reply['id']==7 and reply['result']=={'accepted':True}\nsend({'jsonrpc':'2.0','id':'abc','method':'custom/fail','params':{}});reply=read();assert reply['id']=='abc' and reply['error']=={'code':-32602,'message':'bad input','data':{'field':'value'}}\nsend({'jsonrpc':'2.0','method':'custom/event','params':{'ready':True}})\nsend({'jsonrpc':'2.0','id':'unknown','result':None})\nshutdown=read();assert shutdown['method']=='shutdown';send({'jsonrpc':'2.0','id':shutdown['id'],'result':None});assert read()['method']=='exit'"
-set command to a process command for the LSP generic message test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add script as an argument to command
+set arguments to the command line arguments
+if arguments' length > 0:
+    set mode to the argument at 0 in arguments
+    require condition (mode = "script") reporting "Unknown child mode"
+    serve the fixture client
+    exit the program with status 0
+
+set command to the fixture child command for "script"
 
 set started to the result of starting an LSP client using command waiting up to 2000 milliseconds
 print line started succeeded

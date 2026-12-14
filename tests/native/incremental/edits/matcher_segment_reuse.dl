@@ -1,0 +1,6 @@
+to alpha: @intrinsic("discard", 1)
+to beta: @intrinsic("discard", 2)
+to gamma: @intrinsic("discard", 3)
+alpha
+beta
+gamma

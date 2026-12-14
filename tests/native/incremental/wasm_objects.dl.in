@@ -1,0 +1,7 @@
+import provider.dl
+integer means: @intrinsic("type", "int")
+to get stable item:
+    @intrinsic("return", @intrinsic("add", item, 10))
+@intrinsic("call", "env", "record_text", @intrinsic("type", "nothing"), "stable data")
+@intrinsic("store", number, @intrinsic("call", "env", "read_number", integer))
+@intrinsic("return", @intrinsic("add", base number, stable number))

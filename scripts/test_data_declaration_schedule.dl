@@ -1,0 +1,37 @@
+import ./parallel_test.dl
+import lib/time.dl
+
+set args to the command line arguments
+if args' length > 0:
+    require condition (args' length = 3) reporting "Expected the rendezvous directory, worker number, and failing worker"
+    set root to the argument at 0 in args
+    set number to the argument at 1 in args
+    write test file (root + "/ready-" + number) containing "ready"
+    set ready to false
+    loop attempt from 0 to 300:
+        if not ready:
+            set ready to true
+            loop index from 0 to 5:
+                set marker to the file system entry at (formatted "{root}/ready-{index}")
+                check tool result (marker lookup succeeded) reporting (marker's error message)
+                if marker was absent: set ready to false
+            if not ready: sleep for 10 milliseconds
+    check tool result ready reporting "The five projects did not reach the rendezvous together"
+    write test file (root + "/done-" + number) containing "done"
+    if number = (the argument at 2 in args): exit the program with status 17
+    exit the program with status 0
+
+set self to the running executable path
+check tool result (self succeeded) reporting (self's error message)
+for each failing in ["none", "0"]:
+    set root to the test directory
+    set commands to an empty list of process command
+    loop index from 0 to 5:
+        set worker to the test command for (self's value) in root with root, (the string form of index) and failing
+        append worker to commands
+    set passed to all test workers passed for commands
+    free commands
+    check tool result (passed = ((the string form of failing) = "none")) reporting "The project schedule lost a worker's exit status"
+    loop index from 0 to 5:
+        check tool result ((the test file contents at (formatted "{root}/done-{index}")) = "done") reporting "A worker did not finish"
+    remove test tree root

@@ -1,0 +1,13 @@
+import ./fixture_tests.dl
+
+set args to the command line arguments
+require condition (args' length = 8) reporting "Expected project, compiler, tests, outputs, suite, shard, shard count and result file"
+set project to the argument at 0 in args
+set compiler to the argument at 1 in args
+set tests to the argument at 2 in args
+set output to the argument at 3 in args
+set suite to the argument at 4 in args
+set shard to the decimal integer in (the argument at 5 in args)
+set count to the decimal integer in (the argument at 6 in args)
+set results to the fixture partition in project using compiler from tests writing output for suite shard shard of count
+write test file (the argument at 7 in args) containing (the fixture results transport for results)

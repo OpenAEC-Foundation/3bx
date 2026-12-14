@@ -1,0 +1,81 @@
+import ./lsp_test.dl
+
+to get [the test symbol named] {C string:name} [in] {a pointer to a JSON value:symbols}:
+    loop index from 0 to (the number of JSON items in symbols):
+        set symbol to the JSON value at index index in symbols
+        if (the JSON text named "name" in symbol) = name: return symbol
+    check tool result false reporting (formatted "Missing symbol {name}: {the compact JSON form of symbols}")
+    return 0 as a pointer to a JSON value
+
+to [check symbol] {a pointer to a JSON value:symbol} [spans lines] {integer:first} [through] {integer:last} [of] {a pointer to a list:lines}:
+    set trace to the compact JSON form of symbol
+    set span to the JSON member named "range" in symbol
+    set start to the JSON member named "start" in span
+    set end to the JSON member named "end" in span
+    set row to the item at last in lines
+    set width to the UTF-16 position of UTF-8 byte offset (row's length) in row
+    check tool result ((the status of width) = the text position success status) reporting row
+    check tool result ((the JSON number named "line" in start) = first) reporting trace
+    check tool result ((the JSON number named "line" in end) = last) reporting trace
+    check tool result ((the JSON number named "character" in end) = width's position) reporting trace
+    set selection to the JSON member named "selectionRange" in symbol
+    set start to the JSON member named "start" in selection
+    set end to the JSON member named "end" in selection
+    check tool result ((the JSON number named "line" in start) >= first) reporting trace
+    check tool result ((the JSON number named "line" in end) <= last) reporting trace
+
+to [check editor symbols have authored names in] {a pointer to a JSON value:symbols}:
+    loop index from 0 to (the number of JSON items in symbols):
+        set symbol to the JSON value at index index in symbols
+        set name to the JSON text named "name" in symbol
+        check tool result (not (name starts with "__section_body_")) reporting name
+        if symbol has JSON member named "children":
+            check editor symbols have authored names in (the JSON member named "children" in symbol)
+
+to [test editor symbols] {string:server} [in] {string:project}:
+    set path to project + "/tests/lsp/symbols.dl"
+    set source to (
+            (the string form of "to outer:\n    to inner:\n        @intrinsic(\"discard\", \"😀é\")\n    inner\nouter\n\n") +
+            "function another:\n    execute:\n        @intrinsic(\"discard\", 2)\nanother\n\n" +
+            "an integer means: @intrinsic(\"type\", \"int\", 32)\nclass:\n    patterns:\n        crate\n    members:\n        size as an integer\n"
+        )
+    set client to the test LSP client for server in project
+    open test LSP document path containing source using client
+    set symbols to the test symbols for path using client
+    set lines to source split at "\n"
+    set outer to the test symbol named "outer" in symbols
+    check symbol outer spans lines 0 through 3 of lines
+    set children to the JSON member named "children" in outer
+    check symbol (the JSON value at index 0 in children) spans lines 1 through 2 of lines
+    check symbol (the test symbol named "another" in symbols) spans lines 6 through 8 of lines
+    check symbol (the test symbol named "crate" in symbols) spans lines 12 through 16 of lines
+    free lines
+    free symbols
+    set updated to source with "    inner\nouter" replaced by "    @intrinsic(\"discard\", \"🌽\")\nouter"
+    send full test edit to path at version 2 with updated using client
+    set symbols to the test symbols for path using client
+    set lines to updated split at "\n"
+    check symbol (the test symbol named "outer" in symbols) spans lines 0 through 3 of lines
+    free lines
+    free symbols
+    set deferred to the test file contents at (project + "/tests/required/deferred_data_sections_nested/main.dl")
+    set updated to deferred with "    run body:" replaced by "    to nested helper:\n        @intrinsic(\"discard\", 0)\n    run body:"
+    send full test edit to path at version 3 with updated using client
+    set symbols to the test symbols for path using client
+    check editor symbols have authored names in symbols
+    ignore the test symbol named "nested helper" in symbols
+    free symbols
+    set rendered to the test LSP result of "dynlex/renderSemanticTokens" with (an LSP text document identifier for (the test URI for path)) using client
+    set markup to (the text of rendered) split at "\n"
+    set lines to updated split at "\n"
+    set index to the index of (the string form of "    run body:") in lines
+    check tool result (index >= 0) reporting updated
+    set header to the item at index in markup
+    check tool result (header contains "<section>") reporting header
+    check tool result (not (header contains "<patternDefinition>")) reporting header
+    check tool result (not (header contains "<variable>")) reporting header
+    check tool result (not (header contains "<type>")) reporting header
+    free lines
+    free markup
+    free rendered
+    finish LSP test using client

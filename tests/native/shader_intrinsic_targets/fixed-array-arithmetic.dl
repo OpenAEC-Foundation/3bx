@@ -1,0 +1,5 @@
+import lib/shader.dl
+
+set source to [1.0, 2.0]
+set moved to source + [10.0, 20.0]
+set the fragment color with a red channel of (the item at 0 in moved), a green channel of (the item at 1 in moved), a blue channel of 0.0 and an alpha channel of 1.0

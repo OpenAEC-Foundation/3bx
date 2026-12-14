@@ -1,0 +1,5 @@
+integer means: @intrinsic("type", "int")
+to leaf: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "leaf"))
+to caller: leaf
+caller
+@intrinsic("discard", 1)

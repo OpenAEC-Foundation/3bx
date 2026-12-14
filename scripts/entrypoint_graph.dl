@@ -1,0 +1,92 @@
+import ./entrypoint_checks.dl
+
+to get [the relative source path for] {string:path} [in] {string:root}:
+    set offset to root's length + 1
+    check tool result (path starts with (root + "/")) reporting (formatted "Source outside the repository: {path}")
+    return the substring of path from offset spanning (path's length - offset) bytes
+
+to get [the first failure line in] {string:diagnostics}:
+    set lines to diagnostics split at "\n"
+    set result to the string form of "compiler rejected this target"
+    set found to false
+    for each raw in lines:
+        set line to raw trimmed
+        if (not found) and (line is not empty):
+            set result to line
+            if line contains "Error:": set found to true
+    free lines
+    return result
+
+to get [the default compiler in] {string:root} [for] {a pointer to a JSON value:options}:
+    set executable to "build/dynlex.exe" if the build target is Windows, else "build/dynlex"
+    set requested to the option "--compiler" in options defaulting to executable
+    set path to the resolved tool path for requested relative to root
+    check tool result (path is a regular file) reporting (formatted "Compiler not found: {path}")
+    return path
+
+to [record paths in] {a pointer to a JSON value:paths} [as covered by] {a pointer to a JSON value:covered}:
+    loop index from 0 to (paths' length):
+        set path to (the JSON text at index index in paths) with "\\" replaced by "/"
+        set JSON member (JSON flag path is true) in covered
+
+to get [the repository entry points in] {string:root} [using] {string:compiler} [within] {integer:duration} [milliseconds recording] {a pointer to a JSON value:dependencies}:
+    set files to the DynLex files under root
+    set sources to a new JSON value of kind the JSON object kind
+    for each path in files:
+        if not (path ends with "/config.dl"):
+            set JSON member (JSON flag path is true) in sources
+    set imported to a new JSON value of kind the JSON object kind
+    set covered to a new JSON value of kind the JSON object kind
+    print line (formatted "Inspecting compiler dependency data for {sources' length} source files...")
+    loop index from 0 to (sources' length):
+        set path to (the item at index in (sources' members))'s name
+        set relative to the relative source path for path in root
+        set data to the entry dependencies for path in root using compiler within duration milliseconds
+        if not (the JSON boolean named "complete" in data):
+            set diagnostics to the JSON text named "diagnostics" in data
+            check tool result (expected dependency error diagnostics for relative in root) reporting (formatted "FAIL {relative}: failed to import dependencies: {diagnostics}")
+            print line (formatted "PASS expected dependency diagnostic: {relative}")
+            record paths in (the JSON member named "configurations" in data) as covered by covered
+            set JSON member (JSON flag path is true) in covered
+            free data
+        else:
+            set inputs to the JSON member named "sources" in data
+            loop sourceIndex from 0 to (inputs' length):
+                set source to (the JSON text at index sourceIndex in inputs) with "\\" replaced by "/"
+                check tool result (sources has JSON member named source) reporting (formatted "FAIL {relative}: compiler imported a file outside the discovered source tree: {source}")
+                if source != path: set JSON member (JSON flag source is true) in imported
+            set JSON member (JSON child path is data) in dependencies
+    set entries to an empty list of string
+    loop index from 0 to (dependencies' length):
+        set member to the item at index in (dependencies' members)
+        set path to member's name
+        set entry to imported lacks JSON member named path
+        if entry: append path to entries
+        if entry or (existing test source (the relative source path for path in root)):
+            for each group in ["sources", "configurations"]:
+                record paths in (the JSON member named group in (member's value)) as covered by covered
+    set complete to true
+    for each path in files:
+        if covered lacks JSON member named path:
+            set relative to the relative source path for path in root
+            if path ends with "/config.dl": print line (formatted "FAIL syntax configuration not selected by any entry point: {relative}")
+            else: print line (formatted "FAIL source unreachable from any entry point: {relative}")
+            set complete to false
+    check tool result complete reporting "Incomplete compiler dependency graph"
+    free sources
+    free files
+    free imported
+    free covered
+    return entries
+
+to get [the sorted relative dependencies of] {string:path} [in] {a pointer to a JSON value:dependencies} [under] {string:root}:
+    set sources to the JSON member named "sources" in (the JSON member named path in dependencies)
+    set paths to an empty list of string
+    loop index from 0 to (sources' length):
+        set source to (the JSON text at index index in sources) with "\\" replaced by "/"
+        append (the relative source path for source in root) to paths
+    sort paths stably in bytewise order
+    set array to a new JSON value of kind the JSON array kind
+    for each source in paths: add (a JSON string for source) to the JSON array array
+    free paths
+    return array

@@ -39,7 +39,7 @@ correct ranges. The matching pass is linear in source and query length, with
 storage proportional to the query and returned matches. The original text is
 not folded into another string. Unicode tables are immutable static arrays and
 use binary lookup. They are generated offline from the pinned, licensed inputs
-under `data/unicode/17.0.0`; `python3 scripts/generate_unicode_properties.py
+under `data/unicode/17.0.0`; `dynlex run scripts/generate_unicode_properties.dl --
 --check` verifies them.
 
 The integration fixture checks every Unicode code point against an independently

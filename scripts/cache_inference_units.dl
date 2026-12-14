@@ -1,0 +1,77 @@
+import ./cache_graph.dl
+
+# The on-disk graph interns paths, variant keys and source products. Compare
+# their values across builds, since edits can change the table positions.
+to get [the sources of unit] {a pointer to a JSON value:unit} [in graph] {a pointer to a JSON value:graph}:
+    set paths to the JSON member named "paths" in graph
+    set products to the JSON member named "inference_unit_sources" in graph
+    set indexes to the JSON value at index 1 in unit
+    set result to a new JSON value of kind the JSON object kind
+    loop i from 0 to (indexes' length):
+        set slot to (the JSON number at index i in indexes) as an integer
+        set product to the JSON value at index slot in products
+        set index to (the JSON number at index 0 in product) as an integer
+        set key to the JSON text at index index in paths
+        add a JSON member named key with value (a copy of JSON node (the JSON value at index 1 in product)) to result
+    return result
+
+to get [the source products for] {an incremental test build:build} [aggregate only] {boolean:aggregate}:
+    set graph to the payload named "section_dependency_graph" for build build
+    set paths to the JSON member named "paths" in graph
+    set keys to the JSON member named "inference_unit_keys" in graph
+    set units to the JSON member named "inference_units" in graph
+    set result to a new JSON value of kind the JSON object kind
+    loop index from 0 to (units' length):
+        set variants to the JSON value at index index in units
+        set owner to the JSON text at index index in paths
+        loop i from 0 to (variants' length):
+            set unit to the JSON value at index i in variants
+            set key to (the JSON number at index 0 in unit) as an integer
+            if aggregate:
+                if (owner != "root") and ((the JSON text at index key in keys) = "*"):
+                    add a JSON member named owner with value (the sources of unit unit in graph graph) to result
+            else:
+                set sources to the sources of unit unit in graph graph
+                loop j from 0 to (sources' length):
+                    set member to the item at j in (sources' members)
+                    if member's name != "root":
+                        set JSON member (JSON child (member's name) is (a copy of JSON node (member's value))) in result
+                free sources
+    free graph
+    return result
+
+to get [the resolved references at] {integer:column} [of unit] {a pointer to a JSON value:unit} [in graph] {a pointer to a JSON value:graph}:
+    set paths to the JSON member named "paths" in graph
+    set keys to the JSON member named "inference_unit_keys" in graph
+    set references to the JSON value at index column in unit
+    set result to a new JSON value of kind the JSON array kind
+    loop index from 0 to (references' length):
+        set reference to the JSON value at index index in references
+        set path to (the JSON number at index 0 in reference) as an integer
+        set variant to (the JSON number at index 1 in reference) as an integer
+        set resolved to a new JSON value of kind the JSON array kind
+        add (a copy of JSON node (the JSON value at index path in paths)) to the JSON array resolved
+        add (a copy of JSON node (the JSON value at index variant in keys)) to the JSON array resolved
+        loop i from 2 to (reference's length):
+            add (a copy of JSON node (the JSON value at index i in reference)) to the JSON array resolved
+        add resolved to the JSON array result
+    return result
+
+to get [the inference units for] {string:owner} [in] {an incremental test build:build}:
+    set graph to the payload named "section_dependency_graph" for build build
+    set keys to the JSON member named "inference_unit_keys" in graph
+    set slot to the section index of owner in graph graph
+    set variants to the JSON value at index slot in (the JSON member named "inference_units" in graph)
+    set result to a new JSON value of kind the JSON object kind
+    loop i from 0 to (variants' length):
+        set unit to the JSON value at index i in variants
+        set key to (the JSON number at index 0 in unit) as an integer
+        set resolved to a new JSON value of kind the JSON array kind
+        add (the sources of unit unit in graph graph) to the JSON array resolved
+        add (the resolved references at 2 of unit unit in graph graph) to the JSON array resolved
+        add (the resolved references at 4 of unit unit in graph graph) to the JSON array resolved
+        for each column in [3, 5, 6]:
+            add (a copy of JSON node (the JSON value at index column in unit)) to the JSON array resolved
+        add a JSON member named (the JSON text at index key in keys) with value resolved to result
+    free graph
+    return result

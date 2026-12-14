@@ -1,0 +1,47 @@
+import ./native_abi.dl
+
+set suite to the C ABI suite for "native_pointer_calls"
+set ir to the unoptimized LLVM for suite
+set lines to the ABI header lines
+add ABI alias "CALL_ADDITION" for "call_addition_3" containing "_callable" from ir to lines
+add ABI alias "CALL_INCREMENT" for "call_increment_3" containing "_callable" from ir to lines
+add ABI alias "CALL_FLOAT32" for "call_float32_3" containing "_callable" from ir to lines
+add ABI alias "CALL_FLOAT64" for "call_float64_3" containing "_callable" from ir to lines
+add ABI alias "CALL_POINTER_RESULT" for "call_pointer_result_3" containing "_callable" from ir to lines
+add ABI alias "CALL_PREDICATE" for "call_predicate_3" containing "_callable" from ir to lines
+add ABI alias "CALL_SIGNED_OCTET_RESULT" for "call_signed_octet_result_3" containing "_callable" from ir to lines
+add ABI alias "CALL_UNSIGNED_OCTET_RESULT" for "call_unsigned_octet_result_3" containing "_callable" from ir to lines
+add ABI alias "CALL_SIGNED_HALFWORD_RESULT" for "call_signed_halfword_result_3" containing "_callable" from ir to lines
+add ABI alias "CALL_UNSIGNED_HALFWORD_RESULT" for "call_unsigned_halfword_result_3" containing "_callable" from ir to lines
+add ABI alias "CALL_SCALAR" for "call_scalar_3" containing "_callable" from ir to lines
+add ABI alias "CALL_ZERO_ARGUMENTS" for "call_zero_arguments_3" containing "_callable" from ir to lines
+write test file (suite's root + "/abi_symbols.h") containing ((lines joined with "\n") + "\n")
+free lines
+exercise the C caller for suite with threads false
+reject ABI fixture "non-pointer-callee.dl" expecting "call pointer callee must be a native pointer" in suite
+reject ABI fixture "non-type-return.dl" expecting "call return type must be a compile-time type reference" in suite
+reject ABI fixture "unresolved-return.dl" expecting "call return type must be a concrete runtime type" in suite
+check tool result (ir contains "call i32 %callee_val(i32 %left_val, i32 %right_val)") reporting "Missing indirect SSA addition call"
+set irLines to ir split at "\n"
+set triple to the string form of ""
+set scalar to the string form of ""
+for each line in irLines:
+    if line starts with "target triple = \"": set triple to the substring of line from 17 spanning (line's length - 18) bytes
+    if (line contains "call i64 %callee_val(i1 ") or (line contains "call zeroext i64 %callee_val(i1 "): set scalar to line
+free irLines
+check tool result (triple is not empty) reporting "Missing LLVM target triple"
+set arm to ((triple starts with "aarch64") or (triple starts with "arm64")) and (not (triple contains "apple"))
+set windows to (triple starts with "x86_64") and (triple contains "windows")
+set boolExt to the string form of ("" if arm, else "zeroext ")
+set signedExt to the string form of ("" if arm or windows, else "signext ")
+set unsignedExt to the string form of ("" if arm or windows, else "zeroext ")
+check tool result (ir contains (formatted "call {boolExt}i1 %callee_val(i1 {boolExt}%value_val)")) reporting "Missing indirect Boolean ABI"
+check tool result (scalar contains (formatted "(i1 {boolExt}")) reporting "Missing indirect scalar Boolean parameter"
+for each width in [8, 16]:
+    for each extension in [signedExt, unsignedExt]:
+        check tool result (ir contains (formatted "call {extension}i{width} %callee_val()")) reporting (formatted "Missing indirect {extension}i{width} return")
+        check tool result (scalar contains (formatted "i{width} {extension}")) reporting (formatted "Missing indirect i{width} {extension} parameter")
+set target to suite's fixture + "/target.dl"
+require successful command (the native ABI result from (the test command for suite's compiler in suite's root with target, "--emit-wasm", "-o" and (suite's root + "/target.wasm")) using suite's chain)
+reject ABI command (the test command for suite's compiler in suite's root with target, "--emit-spirv", "--shader-stage=fragment", "-o" and (suite's root + "/target.spv")) expecting "Intrinsic 'call pointer' is only available when emitting native CPU or WebAssembly code" in suite
+remove test tree suite's root

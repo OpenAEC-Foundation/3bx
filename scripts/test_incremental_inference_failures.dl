@@ -1,0 +1,250 @@
+import ./inference_cache_test.dl
+
+to [check retained trial observations in] {an incremental test project:project} [with] {string:fixtures}:
+    set source to the test file contents at (fixtures + "/retained_trial_observations.dl")
+    set main to project's directory + "/retained_trial_observations.dl"
+    write test file main containing source
+    set generated to the checked build of main in project expecting success true
+    set call to the string form of "@intrinsic(\"discard\", shifted 0)\n"
+    set edited to source with "shifted 5" replaced by "shifted 8"
+    set changed to edited with call replaced by (call + "@intrinsic(\"discard\", shifted @intrinsic(\"command line argument count\"))\n")
+    set count to 3
+    for each text in [source, changed, (changed + "@intrinsic(\"discard\", shifted 7)\n")]:
+        write test file main containing text
+        set result to the checked build of main in project expecting success true
+        set references to the payload named "inference_summaries" for build result
+        set prefix to the cache records of kind "inference-summary" for build result
+        set found to false
+        loop index from 0 to (references' length):
+            set section to the item at index in (references' members)
+            set variants to section's value
+            loop variant from 0 to (variants' length):
+                set member to the item at variant in (variants' members)
+                set document to the cache document at (the record at prefix referenced by (member's value))
+                set summary to the JSON member named "summary" in document
+                if summary has JSON member named "pure_values":
+                    set values to the JSON member named "pure_values" in summary
+                    if values' length = count: set found to true
+                free document
+        free references
+        check tool result found reporting (formatted "Expected {count} pure argument observations after rollback")
+        if count = 5: check tool result ((the build counter "function_body_inference_passes" for result) = 0) reporting (result's statistics)
+        increment count
+
+
+to [check failed units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/inference_failure_units")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set source to the test file contents at (fixtures + "/failed_units.dl")
+    write test file main containing source
+    set first to the checked build of main in project expecting success false
+    check tool result ((the build counter "function_body_inference_passes" for first) = 2) reporting (first's statistics)
+    set changed to (source with "\"add\", value, 0" replaced by "\"add\", value, 1")
+    write test file main containing changed
+    set edited to the checked build of main in project expecting success false
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 1) reporting (edited's statistics)
+    check tool result ((the build counter "inference_failures_reused" for edited) = 1) reporting (edited's statistics)
+    write test file main containing (changed + "@intrinsic(\n")
+    set initial to the cached build of main in project expecting success false
+    write test file main containing changed
+    set recovered to the checked build of main in project expecting success false
+    check tool result ((the build counter "function_body_inference_passes" for recovered) = 0) reporting (recovered's statistics)
+    write test file main containing (changed + "missing means: 0\n")
+    set repaired to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for repaired) = 1) reporting (repaired's statistics)
+    check tool result ((the build counter "inference_instantiations_reused" for repaired) > 0) reporting (repaired's statistics)
+
+to [check failed native bridge] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    # A failed semantic snapshot can be newer than the last native executable.
+    # An interface comparison against that newer snapshot cannot validate old IR.
+    set folder to (root + "/inference_failure_native")
+    make test directory folder
+    set native to folder + "/native_bridge.dl"
+    set initial to the test file contents at (fixtures + "/failed_native_bridge.dl")
+    write test file native containing initial
+    check cached build (the cached build of native in project expecting success true) printed "1\n"
+    set changed to (initial with "@intrinsic(\"command line argument count\"))" replaced by "@intrinsic(\"add\", @intrinsic(\"command line argument count\"), 4294967296))")
+    write test file native containing (changed + "broken\n")
+    set failed to the checked build of native in project expecting success false
+    write test file native containing (changed with "4294967296" replaced by "4294967297")
+    set recovered to the checked build of native in project expecting success true
+    check cached build recovered printed "4294967298\n"
+
+to [check failed caller trace] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    # Failure traces are relative to their concrete unit, not an earlier caller.
+    set folder to (root + "/inference_failure_trace")
+    make test directory folder
+    set main to folder + "/caller.dl"
+    set source to the test file contents at (fixtures + "/failed_caller_trace.dl")
+    write test file main containing source
+    set failed to the checked build of main in project expecting success false
+    write test file main containing (source with "wrapper 1" replaced by "@intrinsic(\"discard\", 3)\nwrapper 2")
+    set moved to the checked build of main in project expecting success false
+    check tool result ((the build counter "function_body_inference_passes" for moved) = 0) reporting (moved's statistics)
+    check tool result ((the build counter "inference_failures_reused" for moved) > 0) reporting (moved's statistics)
+
+to [check failed class units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    # Class layouts and successful typed bodies must also survive failed builds.
+    set folder to (root + "/inference_failure_class")
+    make test directory folder
+    set main to folder + "/class.dl"
+    set source to the test file contents at (fixtures + "/failed_class_units.dl")
+    write test file main containing source
+    set failed to the checked build of main in project expecting success false
+    write test file main containing (source with "healthy 1)" replaced by "healthy 2)")
+    set changed to the checked build of main in project expecting success false
+    check tool result ((the build counter "function_body_inference_passes" for changed) = 0) reporting (changed's statistics)
+    check tool result ((the build counter "inference_failures_reused" for changed) > 0) reporting (changed's statistics)
+    write test file main containing (source with "@intrinsic(\"multiply\", value, 2)" replaced by "value")
+    set repaired to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for repaired) = 1) reporting (repaired's statistics)
+
+to [check failed wording] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    # Wording-only configuration changes still replay the complete error result.
+    set wordingFolder to (root + "/inference_failure_wording")
+    make test directory wordingFolder
+    set main to wordingFolder + "/main.dl"
+    set config to wordingFolder + "/config.dl"
+    set source to (the string form of "to broken: @intrinsic(\"discard\", missing)\nbroken\n")
+    write test file main containing source
+    set wording to (the string form of "dynlex options:\n    messages:\n        variable has no type: \"First wording for {name}\"\n")
+    write test file config containing wording
+    set first to the cached build of main in project expecting success false
+    check tool result ((first's diagnostics) contains "First wording") reporting "Failed wording failed"
+    write test file config containing (wording with "First" replaced by "Second")
+    set renamed to the checked build of main in project expecting success false
+    check tool result (the build flag "frontend_reused" for renamed) reporting (renamed's statistics)
+    check tool result ((the build counter "function_body_inference_passes" for renamed) = 0) reporting (renamed's statistics)
+    check tool result ((the build counter "objects_built" for renamed) = 0) reporting (renamed's statistics)
+    check tool result ((the build counter "link_ms" for renamed) = 0) reporting (renamed's statistics)
+    write test file main containing ("@intrinsic(\"discard\", 3)\n" + source)
+    set edited to the checked build of main in project expecting success false
+    check tool result ((edited's diagnostics) contains "Second wording") reporting "Failed wording failed"
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting (edited's statistics)
+    write test file main containing "to broken {value}: @intrinsic(\"discard\", @intrinsic(\"multiply\", value, \"text\"))\nbroken 1\n"
+    set wording to the test file contents at (fixtures + "/failed_wording.dl")
+    write test file config containing wording
+    set first to the cached build of main in project expecting success false
+    check tool result ((first's diagnostics) contains "First math wording") reporting "Failed wording failed"
+    write test file config containing (wording with "First" replaced by "Second")
+    set renamed to the checked build of main in project expecting success false
+    check tool result ((renamed's diagnostics) contains "Second math wording") reporting "Failed wording failed"
+    check tool result (the build flag "frontend_reused" for renamed) reporting (renamed's statistics)
+    check tool result ((the build counter "function_body_inference_passes" for renamed) = 0) reporting (renamed's statistics)
+    write test file main containing ("@intrinsic(\"discard\", 4)\n" + (the test file contents at main))
+    set edited to the checked build of main in project expecting success false
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting (edited's statistics)
+
+to [check failed exposed unit] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/inference_failure_exposed")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set source to the test file contents at (fixtures + "/failed_exposed_unit.dl")
+    write test file main containing source
+    set failed to the checked build of main in project expecting success false
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    set changed to the checked build of main in project expecting success false
+    check tool result ((the build counter "function_body_inference_passes" for changed) = 1) reporting (changed's statistics)
+    check tool result ((the build counter "inference_failures_reused" for changed) > 0) reporting (changed's statistics)
+
+to [check provisional inference failure] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/inference_failure_provisional")
+    make test directory folder
+    for each operation in ["discard", "store"]:
+        set main to (folder + "/" + (operation + ".dl"))
+        set arguments to ("" if (operation = "discard"), else "answer, ")
+        set source to (formatted "function spare:\n    globals:\n        amount\n    execute:\n        @intrinsic(\"{operation}\", {arguments}@intrinsic(\"add\", amount, 1))\nto runner: @intrinsic(\"discard\", 0)\n@intrinsic(\"store\", amount, 7)\nrunner\n")
+        write test file main containing source
+        set initial to the cached build of main in project expecting success true
+        write test file main containing (source with "to runner: @intrinsic(\"discard\", 0)" replaced by "to runner: @intrinsic(\"call pointer\", @intrinsic(\"function\", \"spare\"), @intrinsic(\"type\", \"nothing\"))")
+        set changed to the checked build of main in project expecting success true
+
+to [check failed conversion lookup] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/inference_failure_conversion")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set source to the test file contents at (fixtures + "/failed_conversion_lookup.dl")
+    write test file main containing source
+    set failed to the checked build of main in project expecting success false
+    write test file main containing (source + "convert {integer:value}:\n    execute: @intrinsic(\"return\", @intrinsic(\"construct\", box, value))\n")
+    set repaired to the checked build of main in project expecting success true
+    check tool result ((the build counter "callable_lookups_changed" for repaired) > 0) reporting (repaired's statistics)
+    check tool result ((the build counter "inference_instantiations_reused" for repaired) > 0) reporting (repaired's statistics)
+
+to [check failed conversion domain] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/inference_failure_conversion_domain")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set source to the test file contents at (fixtures + "/failed_conversion_domain.dl")
+    write test file main containing source
+    set failed to the checked build of main in project expecting success false
+    write test file main containing (source with "domain means: @intrinsic(\"type\", \"float\")" replaced by "domain means: @intrinsic(\"type\", \"int\")")
+    set repaired to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for repaired) > 0) reporting (repaired's statistics)
+    write test file main containing source
+    set rejected to the checked build of main in project expecting success false
+
+to [check trial product views] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/inference_trial_product_views")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set source to the test file contents at (fixtures + "/trial_product_views.dl")
+    write test file main containing source
+    set clean to the clean build of main in project expecting success true
+    set generated to the cached build of main in project expecting success true
+    check equivalent test builds generated and clean
+    check tool result ((the build counter "inference_source_index_builds" for generated) = 1) reporting (generated's statistics)
+    check tool result ((the build counter "inference_source_expressions_indexed" for generated) > 0) reporting (generated's statistics)
+    set unchanged to the cached build of main in project expecting success true
+    check tool result (the build flag "frontend_reused" for unchanged) reporting (unchanged's statistics)
+    check tool result ((the build counter "inference_source_index_builds" for unchanged) = 0) reporting (unchanged's statistics)
+    write test file main containing (source + "@intrinsic(\"discard\", 1)\n")
+    set changed to the checked build of main in project expecting success true
+
+to [check argument reference recursion] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/argument_reference_recursion.dl"
+    set recursive to the test file contents at (fixtures + "/argument_reference_recursion.dl")
+    set call to (the string form of "assign target to 1\n")
+    write test file main containing (recursive + call)
+    set failed to the checked build of main in project expecting success false
+    check tool result ((failed's diagnostics) contains "recursive flex expansion") reporting "Argument reference recursion failed"
+
+    set scalar to (the string form of "function assign name to value:\n    replacement: @intrinsic(\"store\", name, value)\n")
+    write test file main containing (((recursive + scalar) + call) + "@intrinsic(\"return\", @intrinsic(\"subtract\", target, 1))\n")
+    set repaired to the checked build of main in project expecting success true
+
+    write test file main containing (recursive + call)
+    set removed to the checked build of main in project expecting success false
+    check equivalent test builds removed and failed
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check failed units in project with fixtures
+check failed native bridge in project with fixtures
+check failed caller trace in project with fixtures
+check failed class units in project with fixtures
+check failed wording in project with fixtures
+check failed exposed unit in project with fixtures
+check provisional inference failure in project with fixtures
+check failed conversion lookup in project with fixtures
+check failed conversion domain in project with fixtures
+check trial product views in project with fixtures
+check argument reference recursion in project with fixtures
+check retained trial observations in project with fixtures
+remove test tree root

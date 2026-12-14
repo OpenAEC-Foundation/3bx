@@ -1,0 +1,5 @@
+function initialize {destination} using {condition}:
+    replacement:
+        maybe condition:
+            @intrinsic("store", destination, 1)
+        @intrinsic("discard", 0)

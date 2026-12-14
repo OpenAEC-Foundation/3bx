@@ -18,6 +18,7 @@
 #include "numberScopeRules.h"
 #include "patternDefinition.h"
 #include "patternReference.h"
+#include "runProgram.h"
 #include "runtimeConstantCall.h"
 #include "sectionFlexBody.h"
 #include "sectionIdentity.h"
@@ -631,6 +632,7 @@ CodegenResult generateExpressionCode(ParseContext &context, Expression *expr) {
 			);
 			// The declaration scope owns parameters omitted by a choice path.
 			// Allocate its unbound locals as well as the replacement scopes.
+			const size_t firstLocal = context.managedLocalStorage.size();
 			allocateSectionVariables(context, matchedSection, expr->inferredFlexBody.get());
 			bool succeeded = true;
 			matchedSection->forEachDefinitionBodySection([&](Section *definitionBodySection) {
@@ -672,7 +674,7 @@ CodegenResult generateExpressionCode(ParseContext &context, Expression *expr) {
 				context.sectionFlexBodyFrames.pop_back();
 			}
 
-			if (succeeded && !releaseManagedStorageForSection(context, matchedSection))
+			if (succeeded && !releaseManagedStorageForSection(context, matchedSection, firstLocal))
 				succeeded = false;
 
 			popBindingScopeOrFail(context.flexBindingFrames, "Missing flex binding scope after flex pattern call");
@@ -733,14 +735,9 @@ CodegenResult generateExpressionCode(ParseContext &context, Expression *expr) {
 				llvm::AllocaInst *tempAlloca = createEntryAlloca(context, "tmp", argTypes[runtimeParameterIndex]);
 				const DataType &argumentType = argTypes[runtimeParameterIndex];
 				if (typeHasManagedLifecycle(argumentType)) {
-					// The call releases its argument temporaries after all operands have
-					// been evaluated. A nested expansion of the same flex definition
-					// must not clean up an outer call's arguments by source section.
-					Section *ownerSection = currentFunctionLifetimeSection(context);
-					requireCompilerInvariant(ownerSection != nullptr, "managed call temporary has no owning function");
 					if (!managedExpressionResultIsOwned(context, argExpr) && !retainManagedValue(context, argumentType, argVal))
 						return CodegenResult::failure();
-					registerManagedStorage(context, tempAlloca, argumentType, ownerSection);
+					registerManagedTemporaryStorage(context, tempAlloca, argumentType);
 					initializeManagedStorage(context, tempAlloca, argumentType, argVal);
 					managedTemporaryArguments.push_back(tempAlloca);
 				} else {
@@ -799,6 +796,7 @@ bool generateSectionCode(ParseContext &context, Section *section, InstantiatedSe
 		InstantiatedSectionBody *saved;
 		~InstantiatedBodyRestore() { context.currentInstantiatedSectionBody = saved; }
 	} instantiatedBodyRestore{context, savedInstantiatedBody};
+	const size_t firstLocal = context.managedLocalStorage.size();
 	allocateSectionVariables(context, section, body);
 
 	std::optional<size_t> terminatingRuntimeChainEnd;
@@ -936,7 +934,7 @@ bool generateSectionCode(ParseContext &context, Section *section, InstantiatedSe
 			break;
 	}
 
-	if (!releaseManagedStorageForSection(context, section))
+	if (!releaseManagedStorageForSection(context, section, firstLocal))
 		return false;
 	if (generatedValue)
 		*generatedValue = lastGeneratedValue;

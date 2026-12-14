@@ -1,0 +1,105 @@
+import ./vulkan_test_environment.dl
+
+to [check Vulkan lookup] {process command:command} [yields] {string:expected} [or reports] {C string:fragment}:
+    set result to the test result from command
+    if (the string form of fragment) is empty:
+        require successful command result
+        check result printed (expected + "\n")
+    else:
+        check tool result ((result's exit code != 0) and (result's standard error contains fragment)) reporting (result's standard error + result's standard output)
+
+to [make Vulkan test directory] {string:directory}:
+    create a directory tree at directory and set created to it
+    check tool result (created succeeded) reporting (created's error message)
+
+set args to the command line arguments
+set separator to the string form of (";" if the build target is Windows, else ":")
+if args' length > 0:
+    set operation to the argument at 0 in args
+    if operation = "directories":
+        set directories to the Vulkan directory list
+        for each directory in directories: print line directory
+        free directories
+    else if operation = "discover": print line the test Vulkan manifest
+    else if operation = "lavapipe":
+        set paths to an empty list of string
+        loop index from 1 to args' length: append (the argument at index in args) to paths
+        print line the Lavapipe manifest under paths for (the string form of "x86_64")
+        free paths
+    else if operation = "environment":
+        for each variable in ["DISPLAY", "XDG_SESSION_TYPE", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "VK_DRIVER_FILES", "VK_ICD_FILENAMES", "UNCHANGED"]:
+            print line (the test environment value variable defaulting to "<absent>")
+    else if operation = "brew":
+        check tool result (args' length = 4) reporting "Expected a prefix and formula request"
+        check tool result (((the argument at 2 in args) = "--prefix") and ((the argument at 3 in args) = "molten-vk")) reporting "Unexpected Homebrew query"
+        print line (the argument at 1 in args)
+    else:
+        check tool result false reporting operation
+    exit the program with status 0
+
+set self to the running executable path
+check tool result (self succeeded) reporting (self's error message)
+set executable to self's value
+set root to the test directory
+set empty to the string form of ""
+set command to the test command for executable in root with "directories"
+for each variable in ["XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "XDG_DATA_HOME", "XDG_DATA_DIRS"]:
+    set environment variable variable of command to ""
+set home to the Vulkan test home
+set expected to (formatted "{home}/.config/vulkan/icd.d\n/etc/xdg/vulkan/icd.d\n/usr/local/etc/vulkan/icd.d\n/etc/vulkan/icd.d\n{home}/.local/share/vulkan/icd.d\n/usr/local/share/vulkan/icd.d\n/usr/share/vulkan/icd.d")
+check Vulkan lookup command yields expected or reports ""
+set environment variable "XDG_CONFIG_HOME" of command to "/config-home"
+set environment variable "XDG_CONFIG_DIRS" of command to ("/config-first" + separator + "/config-second")
+set environment variable "XDG_DATA_HOME" of command to "/data-home"
+set environment variable "XDG_DATA_DIRS" of command to ("/data-first" + separator + "/data-second")
+set expected to the string form of "/config-home/vulkan/icd.d\n/config-first/vulkan/icd.d\n/config-second/vulkan/icd.d\n/usr/local/etc/vulkan/icd.d\n/etc/vulkan/icd.d\n/data-home/vulkan/icd.d\n/data-first/vulkan/icd.d\n/data-second/vulkan/icd.d"
+check Vulkan lookup command yields expected or reports ""
+
+set configured to root + "/configured.json"
+write test file configured containing "{}"
+set driver to the Vulkan path for configured
+set command to the test command for executable in root with "discover"
+set environment variable "DYNLEX_TEST_VULKAN_ICD" of command to configured
+check Vulkan lookup command yields driver or reports ""
+set command to the test command for executable in root with "environment"
+set environment variable "UNCHANGED" of command to "original"
+set environment variable "DISPLAY" of command to ":99"
+set environment variable "XDG_SESSION_TYPE" of command to "wayland"
+set environment variable "WAYLAND_DISPLAY" of command to "wayland-0"
+set environment variable "WAYLAND_SOCKET" of command to "4"
+set environment variable "VK_DRIVER_FILES" of command to "/ambient/current.json"
+set environment variable "VK_ICD_FILENAMES" of command to "/ambient/deprecated.json"
+select private X11 for command
+use Vulkan manifest driver for command
+check Vulkan lookup command yields (formatted ":99\nx11\n<absent>\n<absent>\n{driver}\n{driver}\noriginal") or reports ""
+
+set first to root + "/first"
+set second to root + "/second"
+make test directory first
+make test directory second
+set command to the test command for executable in root with "lavapipe", first and second
+check Vulkan lookup command yields empty or reports "no Lavapipe ICD manifest"
+write test file (first + "/lvp_icd.aarch64.json") containing "{}"
+write test file (first + "/lvp_icd.i686.json") containing "{}"
+check Vulkan lookup command yields empty or reports "none match x86_64"
+set matching to second + "/lvp_icd.x86_64.json"
+write test file matching containing "{}"
+check Vulkan lookup command yields (the Vulkan path for matching) or reports ""
+write test file (first + "/lvp_icd.amd64.json") containing "{}"
+check Vulkan lookup command yields empty or reports "multiple Lavapipe"
+set neutral to second + "/lvp_icd.json"
+write test file neutral containing "{}"
+check Vulkan lookup command yields (the Vulkan path for neutral) or reports ""
+set neutral to first + "/lvp_icd.json"
+write test file neutral containing "{}"
+check Vulkan lookup command yields (the Vulkan path for neutral) or reports ""
+
+make Vulkan test directory (root + "/etc/vulkan/icd.d")
+set molten to root + "/etc/vulkan/icd.d/MoltenVK_icd.json"
+write test file molten containing "{}"
+set selected to the MoltenVK manifest under root
+check tool result (selected = (the Vulkan path for molten)) reporting selected
+set query to the test command for executable in root with "brew" and root
+set selected to the Homebrew Vulkan manifest from query
+check tool result (selected = (the Vulkan path for molten)) reporting selected
+remove test tree root

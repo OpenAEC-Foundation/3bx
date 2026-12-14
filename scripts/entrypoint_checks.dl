@@ -1,0 +1,131 @@
+import ./compiler_trial.dl
+import ./tool_options.dl
+import ./tool_clock.dl
+import ./executable_headers.dl
+
+to get [existing test source] {string:relative}:
+    return (relative starts with "tests/required/") or (relative starts with "tests/integration/") or (relative starts with "tests/native/") or (relative = "tests/purity_dump/main.dl")
+
+to get [expected dependency error] {string:diagnostics} [for] {string:relative} [in] {string:root}:
+    if not (existing test source relative): return false
+    set components to relative split at "/"
+    set path to root
+    loop index from 0 to 3:
+        add ("/" + (the item at index in components)) to path
+    free components
+    add "/expected_diagnostics.txt" to path
+    if not (path is a regular file): return false
+    set expected to the normalized diagnostics for (the test file contents at path) in root rejecting lines true
+    check tool result (expected succeeded) reporting (expected's error message)
+    set actual to the normalized diagnostics for diagnostics in root rejecting lines false
+    return expected's value = actual's value
+
+to get [the entry dependencies for] {string:path} [in] {string:root} [using] {string:compiler} [within] {integer:duration} [milliseconds]:
+    set command to the test command for compiler in root with path and "--dump-dependencies"
+    set result to the compiler trial for command within duration milliseconds
+    set status to result's exit code
+    check tool result ((result succeeded) and ((status = 0) or (status = 1))) reporting (formatted "FAIL {path}: dependency inspection exited with status {status}: {result's standard error}{result's error message}")
+    parse (result's standard output) as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting (formatted "Invalid dependency JSON for {path}: {result's standard output}")
+    set data to the value of parsed
+    check tool result ((the JSON boolean named "complete" in data) = (status = 0)) reporting (formatted "Inconsistent dependency status for {path}")
+    set JSON member (JSON text "diagnostics" is (result's standard error trimmed)) in data
+    return data
+
+to get [a JSON string for] {string:text}:
+    set value to a new JSON value of kind the JSON text kind
+    set value's text to text
+    return value
+
+to get [the shader word at] {integer:offset} [in] {executable image:image}:
+    return (the little endian field of 4 bytes at (offset as a 64 bit integer) in image) as an integer
+
+to get [the shader error for] {string:bytes} [expecting] {integer:model} [recording] {a pointer to a JSON value:points}:
+    if (bytes' length < 20) or ((bytes' length mod 4) != 0): return the string form of "compiler emitted an invalid SPIR-V header"
+    set image to @intrinsic("construct", an executable image, the string form of "shader", bytes)
+    if (the shader word at 0 in image) != 119734787: return the string form of "compiler emitted an invalid SPIR-V magic number"
+    set cursor to 20
+    set matches to true
+    loop while cursor < bytes' length:
+        set word to the shader word at cursor in image
+        set count to (word >> 16) bitwise and 65535
+        set opcode to word bitwise and 65535
+        set end to cursor + (4 * count)
+        if (count = 0) or (end > bytes' length): return the string form of "compiler emitted an invalid SPIR-V instruction"
+        if opcode = 15:
+            if count < 4: return the string form of "compiler emitted an incomplete SPIR-V entry point"
+            set stage to the shader word at (cursor + 4) in image
+            set start to cursor + 12
+            set limit to the index of (the byte string for 0) in bytes starting at start
+            if (limit < 0) or (limit >= end): return the string form of "compiler emitted an unterminated SPIR-V entry-point name"
+            set name to the substring of bytes from start spanning (limit - start) bytes
+            if not (valid UTF8 metadata name): return the string form of "invalid UTF-8 in SPIR-V entry-point name"
+            add (a JSON array containing [(a new JSON number from stage), (a JSON string for name)]) to the JSON array points
+            if (stage != model) or (name != "main"): set matches to false
+        set cursor to end
+    if (points' length != 1) or (not matches): return formatted "unexpected compiled shader entry points: {the compact JSON form of points}"
+    return the string form of ""
+
+to get [the entry attempt for] {string:path} [in] {string:root} [writing] {string:directory} [using] {string:compiler} [validating with] {string:validator} [targeting] {string:mode} [within] {integer:duration} [milliseconds]:
+    set started to the monotonic milliseconds
+    set shader to mode != "llvm"
+    set output to directory + "/" + mode + (".spv" if shader, else ".ll")
+    if output is a regular file:
+        delete the filesystem entry at output and set removed to it
+        check tool result (removed succeeded) reporting (removed's error message)
+    set command to the test command for compiler in root with path
+    set model to 0
+    if shader:
+        set stage to the substring of mode from 6 spanning (mode's length - 6) bytes
+        if stage = "fragment": set model to 4
+        if stage = "compute": set model to 5
+        add "--emit-spirv" as an argument to command
+        add ("--shader-stage=" + stage) as an argument to command
+    else:
+        add "--emit-llvm" as an argument to command
+    add "-o" as an argument to command
+    add output as an argument to command
+    set result to the compiler trial for command within duration milliseconds
+    set diagnostics to result's standard error trimmed
+    set points to a new JSON value of kind the JSON array kind
+    set status to result's exit code
+    set error to the string form of ""
+    if result failed:
+        set error to result's error message
+    else if (status != 0) and (status != 1):
+        set error to formatted "compiler exited with status {status}\n{diagnostics}"
+    else if status = 0:
+        read the file at output and set read to it
+        if (read failed) or (read's contents is empty):
+            set error to the string form of "compiler succeeded without emitting a nonempty output"
+        else if shader:
+            set error to the shader error for (read's contents) expecting model recording points
+            if error is empty:
+                set validation to the compiler trial for (the test command for validator in root with "--target-env", "vulkan1.3" and output) within duration milliseconds
+                if (validation failed) or (validation's exit code != 0):
+                    set error to formatted "emitted SPIR-V failed validation (status {validation's exit code}):\n{validation's standard output}{validation's standard error}{validation's error message}"
+    set fatal to error is not empty
+    if fatal: set diagnostics to error trimmed
+    set seconds to (((the monotonic milliseconds) - started) as a 64 bit floating-point number) / 1000.0
+    return a JSON object containing [(JSON text "mode" is mode), (JSON flag "succeeded" is ((status = 0) and (not fatal))), (JSON text "diagnostics" is diagnostics), (JSON number "seconds" is seconds), (JSON child "entry_points" is points), (JSON flag "fatal" is fatal)]
+
+to get [the inspected entry point] {string:path} [in] {string:root} [writing] {string:directory} [using] {string:compiler} [validating with] {string:validator} [within] {integer:duration} [milliseconds]:
+    set attempts to a new JSON value of kind the JSON array kind
+    for each mode in ["llvm", "spirv-vertex", "spirv-fragment", "spirv-compute"]:
+        set attempt to the entry attempt for path in root writing directory using compiler validating with validator targeting (the string form of mode) within duration milliseconds
+        add attempt to the JSON array attempts
+    return attempts
+
+to get [the accepted modes of] {a pointer to a JSON value:attempts}:
+    set modes to an empty list of string
+    loop index from 0 to (attempts' length):
+        set attempt to the JSON value at index index in attempts
+        if the JSON boolean named "succeeded" in attempt: append (the JSON text named "mode" in attempt) to modes
+    set result to modes joined with ", "
+    free modes
+    return result
+
+to get [entry attempts] {a pointer to a JSON value:attempts} [succeeded]:
+    loop index from 0 to (attempts' length):
+        if the JSON boolean named "fatal" in (the JSON value at index index in attempts): return false
+    return (the accepted modes of attempts) is not empty

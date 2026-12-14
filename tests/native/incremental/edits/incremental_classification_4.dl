@@ -1,0 +1,3 @@
+flex section [answer] [selected] [name] [or] [other] [name]:
+    replacement:
+        @intrinsic("discard", 0)

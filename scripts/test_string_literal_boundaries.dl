@@ -1,0 +1,51 @@
+import ./tool_test.dl
+
+to get [the quoted DynLex literal for] {string:value}:
+    set escaped to value with "\\" replaced by "\\\\"
+    set quoted to escaped with "\"" replaced by "\\\""
+    return "\"" + quoted + "\""
+
+to [check invalid literal] {C string:name} [in] {string:body} [diagnosed with] {C string:fragment} [using] {string:compiler} [under] {string:root}:
+    set source to formatted "{root}/{name}.dl"
+    write test file source containing body
+    set command to the test command for compiler in root with source, "--emit-llvm", "-o" and (source + ".ll")
+    set built to the test result from command
+    set diagnostics to (built's standard output) + (built's standard error)
+    check tool result (built's exit code > (0 as a 64 bit integer)) reporting (formatted "Accepted invalid source {name}")
+    check tool result (diagnostics contains fragment) reporting diagnostics
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set source to root + "/strings.dl"
+set output to root + ("/strings.exe" if the build target is Windows, else "/strings.out")
+set values to an empty list of string
+loop count from 0 to 9:
+    set slashes to "\\" repeated count times
+    append ("tail" + slashes) to values
+    append ("middle" + slashes + "\"#[]()end") to values
+set bell to a new string buffer containing 1 byte
+store (7 as a byte) into the data of bell at 0
+append ("reserved" + bell + "\\\\") to values
+set statements to an empty list of string
+loop index from 0 to (the length of values):
+    set literal to the quoted DynLex literal for (the item at index in values)
+    append (formatted "@intrinsic(\"discard\", (\n    @intrinsic(\"call\", \"libc\", \"puts\", @intrinsic(\"type\", \"int\"),\n        {literal} # comment containing unmatched \" and brackets ) ]\n    )\n))\n") to statements
+write test file source containing (statements joined with "")
+free statements
+set built to the test result from (the test command for compiler in project with source, "-o" and output)
+require successful command built
+check built printed ""
+check tool result (built's standard error is empty) reporting (built's standard error)
+set actual to the test result from (the test command for output in project)
+check actual exited with 0
+check actual printed ((values joined with "\n") + "\n")
+free values
+set tail to the quoted DynLex literal for (the string form of "tail\\")
+set partial to the string form of "@intrinsic(\"discard\", "
+check invalid literal "unterminated" in (partial + "\"tail" + ("\\" repeated 3 times) + "\")\n") diagnosed with "unmatched string character" using compiler under root
+check invalid literal "reserved_after" in (partial + tail + ")" + bell + "\n") diagnosed with "U+0007" using compiler under root
+check invalid literal "reserved_comment" in (partial + tail + ") # " + bell + "\n") diagnosed with "U+0007" using compiler under root
+remove test tree root

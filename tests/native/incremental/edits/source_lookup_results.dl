@@ -1,0 +1,12 @@
+integer means: @intrinsic("type", "int", 32)
+class:
+    patterns: a record
+    members: number as integer
+function a record using value:
+    replacement: @intrinsic("construct", a record, value)
+function observe:
+    globals: current
+    execute: @intrinsic("discard", @intrinsic("property", current, "number"))
+@intrinsic("store", current, a record using 1)
+observe
+@intrinsic("return", @intrinsic("subtract", @intrinsic("property", current, "number"), 1))

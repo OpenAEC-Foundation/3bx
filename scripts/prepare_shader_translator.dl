@@ -1,0 +1,250 @@
+import ./file_digest.dl
+import lib/std.dl
+import lib/platform.dl
+import ./tool_support.dl
+import lib/filesystem.dl
+import lib/json.dl
+import lib/text.dl
+import lib/sort.dl
+import lib/unicode.dl
+
+set translatorScratch to the string form of ""
+
+local function [remember translator scratch directory] {string:path}:
+    globals: translatorScratch
+    execute:
+        set translatorScratch to path
+
+exposed function [remove unfinished translator preparation]:
+    globals: translatorScratch
+    execute:
+        if translatorScratch is not empty:
+            remove the filesystem tree at translatorScratch and set removal to it
+            if removal failed:
+                write (formatted "Could not remove {translatorScratch}: {removal's error message}\n") to standard error
+
+to get [the translator input at] {string:path}:
+    read the file at path and set reading to it
+    check tool result (reading succeeded) reporting (formatted "{path}: {reading's error message}")
+    return reading's contents
+
+to [write translator data] {string:text} [to] {string:path}:
+    write text to the file at path and set written to it
+    check tool result (written succeeded) reporting (formatted "{path}: {written's error message}")
+
+to [move translator entry] {string:source} [to] {string:target}:
+    rename the filesystem entry at source to target and set moved to it
+    check tool result (moved succeeded) reporting (formatted "{source} -> {target}: {moved's error message}")
+
+to [remove translator tree] {string:path}:
+    remove the filesystem tree at path and set removed to it
+    check tool result (removed succeeded) reporting (removed's error message)
+
+to get [the translator JSON in] {string:path}:
+    parse (the translator input at path) as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting (formatted "Invalid JSON in {path} at byte {the JSON error position in parsed}")
+    return the value of parsed
+
+to [collect translator files under] {string:root} [relative to] {string:prefix} [into] {a pointer to a list:names}:
+    open the directory at (root + "/" + prefix) and set listing to it
+    check tool result (listing succeeded) reporting (listing's error message)
+    loop while true:
+        read the next directory entry from listing and set entry to it
+        check tool result (entry lookup succeeded) reporting (entry's error message)
+        if entry was absent: return nothing
+        set name to prefix + entry's name
+        if entry is a directory:
+            collect translator files under root relative to (name + "/") into names
+        else if entry is a regular file:
+            append name to names
+
+to get [the translator file receipt for] {string:root}:
+    set names to an empty list of string
+    collect translator files under root relative to (the string form of "") into names
+    sort names stably in bytewise order
+    set entries to an empty list of string
+    set index to 0
+    loop while index < (the length of names):
+        # Keep each command below native command-line limits as the crate grows.
+        set command to a process command for "cmake"
+        use root as the working directory of command
+        add "-E" as an argument to command
+        add "sha256sum" as an argument to command
+        set start to index
+        loop while (index < (the length of names)) and ((index - start) < 32):
+            add (the item at index in names) as an argument to command
+            increment index
+        run command and set result to it
+        require successful command result
+        set lines to result's standard output split at "\n"
+        check tool result ((the length of lines) = ((index - start) + 1)) reporting "Incomplete SHA256 output"
+        loop position from start to index:
+            set line to the item at (position - start) in lines
+            set digest to the substring of line from 0 spanning 64 bytes
+            set key to the escaped JSON form of (the item at position in names)
+            append (formatted "    {key}: \"{digest}\"") to entries
+        free lines
+    set contents to entries joined with ",\n"
+    free names
+    free entries
+    return "{\n" + contents + "\n  }"
+
+to [check cached translator files in] {string:path} [against] {a pointer to a JSON value:expected}:
+    parse (the translator file receipt for path) as JSON and set parsed to it
+    require condition (parsed succeeded) reporting "Invalid generated translator file receipt"
+    set actual to the value of parsed
+    set valid to (the number of JSON members in expected) = (the number of JSON members in actual)
+    loop index from 0 to (the number of JSON members in actual):
+        set member to the item at index in (actual's members)
+        if expected lacks JSON member named member's name:
+            set valid to false
+        else if (the JSON text named member's name in expected) != (the text of member's value):
+            set valid to false
+    free parsed
+    check tool result valid reporting "Prepared Naga source differs from its receipt; remove .cache/shader-translator before preparing it again"
+
+to get [the translator cache lock for] {string:cache}:
+    set path to cache + "/prepare.lock"
+    set stream to 0 as a pointer
+    if the build target is Windows:
+        set wide to the UTF-16 encoding of path
+        set mode to the UTF-16 encoding of (the string form of "a+b")
+        check tool result wide's success reporting "Could not encode the shader translator cache path"
+        set stream to @intrinsic("call", "libc", "_wfopen", a pointer, the data of wide's storage, the data of mode's storage)
+    else:
+        set stream to @intrinsic("call", "libc", "fopen", a pointer, the data of path, "a+b")
+    check tool result (stream != (0 as a pointer)) reporting (formatted "Could not open {path}")
+    if the build target is Windows:
+        set descriptor to @intrinsic("call", "libc", "_fileno", an integer, stream)
+        # _LK_LOCK locks from the current offset. The lock file stays empty.
+        check tool result (@intrinsic("call", "libc", "_locking", an integer, descriptor, 1, 1 as a C long integer) = 0) reporting (formatted "Could not lock {path}")
+    else:
+        set descriptor to @intrinsic("call", "libc", "fileno", an integer, stream)
+        check tool result (@intrinsic("call", "libc", "flock", an integer, descriptor, 2) = 0) reporting (formatted "Could not lock {path}")
+    return stream
+
+to [finish prepared translator from] {string:stage} [in] {string:cache}:
+    set staged to stage + "/next"
+    set source to cache + "/naga"
+    set nextEntry to the file system entry at staged
+    check tool result (nextEntry lookup succeeded) reporting (nextEntry's error message)
+    if nextEntry is a directory:
+        set current to the file system entry at source
+        check tool result (current lookup succeeded) reporting (current's error message)
+        if current is a directory: move translator entry source to (stage + "/previous")
+        move translator entry staged to source
+    set receipt to stage + "/source.json"
+    if receipt is a regular file: move translator entry receipt to (cache + "/source.json")
+    remove translator tree stage
+
+to [prepare translator in] {string:project} [checking only] {boolean:checking}:
+    set metadata to project + "/metadata/SHADER_TRANSLATOR"
+    set spec to the translator JSON in metadata
+    set patchPath to project + "/" + (the JSON text named "patch" in spec)
+    set archiveURL to the JSON text named "archive" in spec
+    set checksum to the JSON text named "sha256" in spec
+    set version to the JSON text named "version" in spec
+    free spec
+    set cache to project + "/.cache/shader-translator"
+    set stage to cache + "/preparing"
+    set source to cache + "/naga"
+    if checking:
+        set existing to the file system entry at cache
+        check tool result (existing lookup succeeded) reporting (existing's error message)
+        check tool result (existing is a directory) reporting "Pinned shader translator source has not been prepared for these inputs"
+    create a directory tree at cache and set created to it
+    check tool result (created succeeded) reporting (created's error message)
+    set lock to the translator cache lock for cache
+    set previous to the file system entry at stage
+    check tool result (previous lookup succeeded) reporting (previous's error message)
+    if previous is a directory:
+        check tool result (not checking) reporting "Interrupted shader translator preparation. Run the preparer without --check."
+        if (stage + "/ready") is a regular file:
+            finish prepared translator from stage in cache
+        else:
+            remove translator tree stage
+    create a temporary directory and set temporary to it
+    check tool result (temporary succeeded) reporting (temporary's error message)
+    remember translator scratch directory temporary's directory path
+    set nul to a new string buffer containing 1 byte
+    store (0 as a byte) into the data of nul at 0
+    set patch to the translator input at patchPath
+    set identityPath to temporary's directory path + "/identity"
+    write translator data ((the translator input at metadata) + nul + patch + nul + (the translator input at (project + "/scripts/prepare_shader_translator.dl"))) to identityPath
+    set identity to the SHA256 digest of file identityPath
+    remove translator tree temporary's directory path
+    remember translator scratch directory (the string form of "")
+    set existing to the file system entry at source
+    check tool result (existing lookup succeeded) reporting (existing's error message)
+    if existing is a directory:
+        set recorded to the translator JSON in (cache + "/source.json")
+        check cached translator files in source against (the JSON member named "files" in recorded)
+        set matches to (the JSON text named "identity" in recorded) = identity
+        free recorded
+        if matches:
+            print line (formatted "Pinned shader translator source verified: {source}")
+            check tool result (@intrinsic("call", "libc", "fclose", an integer, lock) = 0) reporting "Could not close the shader translator lock"
+            return nothing
+    check tool result (not checking) reporting "Pinned shader translator source has not been prepared for these inputs"
+    create a directory at stage and set created to it
+    check tool result (created succeeded) reporting (created's error message)
+    remember translator scratch directory stage
+    set archiveName to formatted "naga-{version}.crate"
+    set archive to cache + "/" + archiveName
+    if not (archive is a regular file):
+        set pending to stage + "/download"
+        set download to a process command for "curl"
+        add "--fail" as an argument to download
+        add "--location" as an argument to download
+        add "--max-time" as an argument to download
+        add "30" as an argument to download
+        add "--output" as an argument to download
+        add pending as an argument to download
+        add archiveURL as an argument to download
+        run download and set result to it
+        require successful command result
+        check tool result ((the SHA256 digest of file pending) = checksum) reporting "Downloaded Naga source does not match its pinned SHA-256"
+        move translator entry pending to archive
+    check tool result ((the SHA256 digest of file archive) = checksum) reporting "Cached Naga archive does not match its pinned SHA-256"
+    set unpack to a process command for "cmake"
+    use stage as the working directory of unpack
+    add "-E" as an argument to unpack
+    add "tar" as an argument to unpack
+    add "xf" as an argument to unpack
+    add ("../" + archiveName) as an argument to unpack
+    run unpack and set result to it
+    require successful command result
+    set prepared to stage + (formatted "/naga-{version}")
+    write translator data patch to (stage + "/upstream.patch")
+    set patcher to a process command for "patch"
+    use prepared as the working directory of patcher
+    for each option in ["--batch", "--fuzz=0", "-p1", "-i", "../upstream.patch"]:
+        add option as an argument to patcher
+    run patcher and set result to it
+    require successful command result
+    set files to the translator file receipt for prepared
+    write translator data ("{\n  \"identity\": \"" + identity + "\",\n  \"files\": " + files + "\n}\n") to (stage + "/source.json")
+    move translator entry prepared to (stage + "/next")
+    write translator data (the string form of "ready\n") to (stage + "/ready")
+    remember translator scratch directory (the string form of "")
+    finish prepared translator from stage in cache
+    check tool result (@intrinsic("call", "libc", "fclose", an integer, lock) = 0) reporting "Could not close the shader translator lock"
+    print line (formatted "Prepared pinned shader translator source: {source}")
+
+set args to the command line arguments
+set project to the string form of "."
+set checking to false
+set index to 0
+loop while index < args' length:
+    set option to the argument at index in args
+    if option = "--check":
+        set checking to true
+    else if option = "--project" and index + 1 < args' length:
+        increment index
+        set project to the argument at index in args
+    else:
+        write "Usage: prepare_shader_translator.dl [--check] [--project DIR]\n" to standard error
+        exit the program with status (0 if option = "--help", else 2)
+    increment index
+check tool result (@intrinsic("call", "libc", "atexit", an integer, the function named "remove unfinished translator preparation") = 0) reporting "Could not register translator staging cleanup"
+prepare translator in project checking only checking

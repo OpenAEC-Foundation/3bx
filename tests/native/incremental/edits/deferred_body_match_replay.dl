@@ -1,0 +1,12 @@
+integer means: @intrinsic("type", "int")
+section using {integer:id}:
+    receiver: integer
+    returns: integer
+    value: @intrinsic("discard", @intrinsic("invoke", @intrinsic("deferred body"), 0))
+to test:
+    using 1:
+        @intrinsic("return", @intrinsic("receiver"))
+to keep: test
+to touch: @intrinsic("discard", 1)
+keep
+touch

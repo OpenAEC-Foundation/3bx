@@ -1,0 +1,27 @@
+import ./tool_test.dl
+
+to get [the unoptimized LLVM lines for the supplied fixture]:
+    set arguments to the command line arguments
+    if arguments' length != 2:
+        write "Expected a compiler and a DynLex source file.\n" to standard error
+        exit the program with status 2
+    set compiler to the argument at 0 in arguments
+    set source to the argument at 1 in arguments
+    set directory to the test directory
+    set output to directory + "/fixture.ll"
+    set command to the test command for compiler in "." with source, "--emit-llvm", "-O0", "-o" and output
+    set result to the test result from command
+    if result's exit code != (0 as a 64 bit integer):
+        remove test tree directory
+        require successful command result
+    set contents to the test file contents at output
+    remove test tree directory
+    return contents split at "\n"
+
+to get [whether LLVM instruction] {string:line} [allocates] {C string:fragment} [with suffix] {C string:tail}:
+    if not (line starts with fragment):
+        return false
+    set index to the length of fragment
+    loop while index < line's length and ((the character at index in line) is between 48 and 57):
+        increment index
+    return line has tail at offset index

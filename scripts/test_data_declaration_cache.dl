@@ -1,0 +1,94 @@
+import ./parallel_test.dl
+
+class:
+    patterns: [a|] data declaration project
+    members:
+        compiler as a string
+        root as a string
+        unoptimized as a boolean
+
+to [verify data edit] {string:text} [expecting] {a value:expected} [in] {data declaration project:suite}:
+    set source to suite's root + "/main.dl"
+    set program to suite's root + ("/main.exe" if the build target is Windows, else "/main.out")
+    write test file source containing text
+    loop pass from 0 to 2:
+        set command to the test command for suite's compiler in suite's root with source
+        if pass = 0:
+            add "--cache-dir" as an argument to command
+            add (suite's root + "/cache") as an argument to command
+        else:
+            add "--no-incremental" as an argument to command
+        if suite's unoptimized: add "-O0" as an argument to command
+        add "-o" as an argument to command
+        add program as an argument to command
+        set built to the test result from command within 15 seconds
+        require successful command built
+        check tool result (built's standard error is empty) reporting (built's standard error)
+        set ran to the test result from (the test command for program in suite's root) within 5 seconds
+        require successful command ran
+        check ran printed expected
+        check tool result (ran's standard error is empty) reporting (ran's standard error)
+
+to get [the declaration fixture] {a value:name} [in] {string:project}:
+    return the test file contents at (formatted "{project}/tests/required/{name}/main.dl")
+
+set args to the command line arguments
+require condition (2 <= args' length <= 3) reporting "Expected the project directory and compiler"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+if args' length = 2:
+    set self to the running executable path
+    check tool result (self succeeded) reporting (self's error message)
+    set commands to an empty list of process command
+    for each name in ["global", "inputs", "snapshot", "inline", "callback"]:
+        append (the test command for (self's value) in project with project, compiler and name) to commands
+    set passed to all test workers passed for commands
+    free commands
+    check tool result passed reporting "Data declaration cache checks failed"
+    exit the program with status 0
+
+set selection to the argument at 2 in args
+set root to the test directory
+set suite to @intrinsic("construct", a data declaration project, compiler, root, (selection != "global") and (selection != "inputs"))
+if selection = "global":
+    set original to the declaration fixture "data_declaration_function_globals" in project
+    set changed to original with "42" replaced by "43"
+    set renamed to changed with "sample entry" replaced by "another answer"
+    for each text in [original, changed, (original with "42" replaced by "44"), renamed, renamed, original]:
+        verify data edit text expecting "" in suite
+else if selection = "inputs":
+    set original to the test file contents at (project + "/tests/native/data_declaration/value_inputs.dl")
+    set provider to original with "\"return\", 42" replaced by "\"return\", 43"
+    set argument to provider with "sample entry from initial:" replaced by "sample entry from 44:"
+    verify data edit original expecting "42\n" in suite
+    verify data edit provider expecting "43\n" in suite
+    verify data edit argument expecting "44\n" in suite
+    verify data edit argument expecting "44\n" in suite
+    verify data edit original expecting "42\n" in suite
+else if selection = "snapshot":
+    set original to the declaration fixture "data_section_cross_function_value" in project
+    set changed to original with "    1\n" replaced by "    2\n"
+    set reordered to changed with "numbers first palette:" replaced by "numbers unused palette:\n    9\nnumbers first palette:"
+    set renamed to reordered with "first palette" replaced by "new palette"
+    verify data edit original expecting "1\n" in suite
+    for each text in [changed, reordered, renamed, renamed]:
+        verify data edit text expecting "2\n" in suite
+    verify data edit original expecting "1\n" in suite
+else if selection = "inline":
+    set original to the declaration fixture "data_section_main_flex_capture" in project
+    set changed to original with "value: 42" replaced by "value: 43"
+    set renamed to changed with "answer" replaced by "named number"
+    set forward to the declaration fixture "data_section_main_flex_forward" in project
+    verify data edit original expecting "43\n" in suite
+    verify data edit changed expecting "44\n" in suite
+    verify data edit renamed expecting "44\n" in suite
+    verify data edit forward expecting "43\n" in suite
+    verify data edit original expecting "43\n" in suite
+else:
+    check tool result (selection = "callback") reporting selection
+    set original to the declaration fixture "data_section_callback_snapshot" in project
+    set renamed to original with "callback answer" replaced by "another callback"
+    for each text in [original, renamed, renamed, original]:
+        verify data edit text expecting "1 1\n" in suite
+remove test tree root
+print line (formatted "Passed cached and clean data declaration edits for {selection}")

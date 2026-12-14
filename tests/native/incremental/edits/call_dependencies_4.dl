@@ -1,0 +1,16 @@
+integer means: @intrinsic("type", "int")
+section if condition:
+    replacement:
+        @intrinsic("if", condition)
+to first {integer:depth}:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "first"))
+    if @intrinsic("greater than", depth, 0):
+        second @intrinsic("subtract", depth, 1)
+to second {integer:depth}:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "second"))
+    if @intrinsic("greater than", depth, 0):
+        first @intrinsic("subtract", depth, 1)
+to unrelated:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))
+first 2
+unrelated

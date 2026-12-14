@@ -1,0 +1,113 @@
+import ./incremental_edit_test.dl
+
+to get [the layout call for] {string:action} [on] {a value:name}:
+    return formatted "@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"putchar\", integer, @intrinsic(\"add\", 48, @intrinsic(\"cast\", {action} {name}, integer))))\n"
+
+to [check class layout restoration] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set recursive to root + "/recursive_class_constraint.dl"
+    set recursiveSource to the test file contents at (fixtures + "/class_layout_restoration.dl")
+    write test file recursive containing recursiveSource
+    set initial to the cached build of recursive in project expecting success true
+    write test file recursive containing (recursiveSource with "\"discard\", 1" replaced by "\"discard\", 2")
+    set edited to the checked build of recursive in project expecting success true
+    check tool result ((the build counter "constraint_values_reused" for edited) >= 1) reporting "recursive class constraint was not restored across processes"
+
+    set variants to root + "/class_layout_order.dl"
+    set source to the test file contents at (fixtures + "/class_layout_restoration_2.dl")
+    write test file variants containing source
+    set initial to the cached build of variants in project expecting success true
+    write test file variants containing (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    set edited to the checked build of variants in project expecting success true
+    check tool result ((the build counter "constraint_values_reused" for edited) >= 1) reporting (edited's statistics)
+
+    set provider to root + "/class_field_type_provider.dl"
+    set source to the test file contents at (fixtures + "/class_layout_restoration_3.dl")
+    write test file provider containing source
+    set initial to the cached build of provider in project expecting success true
+    write test file provider containing (source with "\"type\", \"int\"" replaced by "\"type\", \"float\"")
+    set changed to the checked build of provider in project expecting success true
+    check tool result ((the build counter "constraint_probes_run" for changed) >= 1) reporting "changed class field type was not re-evaluated"
+    check tool result ((changed's output) != (initial's output)) reporting "class field type edit did not change its runtime layout"
+
+    set provider to root + "/class_field_function_provider.dl"
+    set source to (source with "integer means: @intrinsic(\"type\", \"int\")\n" replaced by "function [integer]:\n    execute: @intrinsic(\"return\", @intrinsic(\"type\", \"int\"))\n")
+    write test file provider containing source
+    set initial to the cached build of provider in project expecting success true
+    write test file provider containing (source with "\"type\", \"int\"" replaced by "\"type\", \"float\"")
+    set changed to the checked build of provider in project expecting success true
+    check tool result ((changed's output) != (initial's output)) reporting "a restored class request hid a changed field-type function"
+
+to [check equivalent recursive layouts] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/equivalent_recursive_layouts.dl"
+    set source to the test file contents at (fixtures + "/equivalent_recursive_layouts.dl")
+    write test file main containing source
+    set cold to the checked build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_values_reused" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_instantiations_reused" for edited) > 0) reporting (edited's statistics)
+
+to [check class symbol identity] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/class_symbol_identity.dl"
+    set source to the test file contents at (fixtures + "/class_symbol_identity.dl")
+    for each aggregate in [false, true]:
+        set prepared to source
+        set action to (the string form of "inspect box")
+        if aggregate:
+            add "@intrinsic(\"store\", {first group}, [first])\n" to prepared
+            add "@intrinsic(\"store\", {second group}, [second])\n" to prepared
+            set action to (the string form of "inspect collection")
+        set first to the layout call for action on ("{first group}" if aggregate, else "first")
+        set second to the layout call for action on ("{second group}" if aggregate, else "second")
+        for each level in [0, 1]:
+            set project's flags to "-O0"
+            if level = 1: set project's flags to "-O0 -O2"
+            write test file main containing (prepared + first + second)
+            check cached build (the cached build of main in project expecting success true) printed "10"
+            write test file main containing (prepared + second + first)
+            set changed to the checked build of main in project expecting success true
+            check tool result ((the build counter "inference_instantiations_reused" for changed) > 0) reporting "class call edit did not reuse inference"
+            check cached build changed printed "01"
+
+to [check recursive request restoration] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set baseline to (the string form of "[a|] type means: @intrinsic(\"type\", \"type\")\n[an|] integer means: @intrinsic(\"type\", \"int\", 32)\n[a|] pointer to {type:kind} means: @intrinsic(\"add pointer depth\", kind)\n\nclass:\n    patterns:\n        [a|] node\n    members:\n        link as a pointer to member\n\nclass:\n    patterns:\n        [a|] member\n    members:\n        owner as a pointer to node\n\nto inspect {node:value}: @intrinsic(\"discard\", value)\n\nfunction [first node]:\n    execute:\n        @intrinsic(\"return\", @intrinsic(\"call\", \"libc\", \"malloc\", a pointer to node, @intrinsic(\"size of\", node)))\n\nfunction [second node]:\n    execute:\n        @intrinsic(\"discard\", 1)\n        @intrinsic(\"return\", @intrinsic(\"call\", \"libc\", \"malloc\", a pointer to node, @intrinsic(\"size of\", node)))\n\n@intrinsic(\"store\", left, first node)\n@intrinsic(\"store\", right, second node)\n@intrinsic(\"discard\", [left, right])\n@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", an integer, \"graph\"))\n@intrinsic(\"call\", \"libc\", \"free\", @intrinsic(\"type\", \"nothing\"), left)\n@intrinsic(\"call\", \"libc\", \"free\", @intrinsic(\"type\", \"nothing\"), right)\n")
+    set parameterized to (baseline with "[a|] node\n" replaced by "[a|] node of {type:kind}\n")
+    set parameterized to (parameterized with "[a|] member\n" replaced by "[a|] member of {type:kind}\n")
+    set parameterized to (parameterized with "link as a pointer to member" replaced by "payload as kind\n        link as a pointer to member of kind")
+    set parameterized to (parameterized with "owner as a pointer to node" replaced by "owner as a pointer to node of kind")
+    set parameterized to (parameterized with "{node:value}" replaced by "{node of an integer:value}")
+    set parameterized to (parameterized with "a pointer to node," replaced by "a pointer to node of an integer,")
+    set parameterized to (parameterized with "\"size of\", node)" replaced by "\"size of\", node of an integer)")
+    set nameCases to ["fixed", "parameterized"]
+    set sourceCases to [baseline, parameterized]
+    loop caseIndex from 0 to 2:
+        set name to the string form of (the item at caseIndex in nameCases)
+        set source to (the item at caseIndex in sourceCases)
+        set entry to (root + "/" + (formatted "recursive_request_{name}.dl"))
+        write test file entry containing source
+        set initial to the cached build of entry in project expecting success true
+        check cached build initial printed "graph\n"
+        check tool result (initial's diagnostics is empty) reporting (initial's diagnostics)
+        write test file entry containing (source with "@intrinsic(\"discard\", 1)" replaced by "@intrinsic(\"discard\", 2)")
+        set edited to the cached build of entry in project expecting success true
+        check tool result ((the build counter "constraint_values_reused" for edited) >= 1) reporting "the recursive layouts were not restored"
+        check tool result ((the build counter "inference_instantiations_reused" for edited) >= 1) reporting "the unchanged allocation was not reused"
+        check equivalent test builds edited and (the clean build of entry in project expecting success true)
+        check tool result ((edited's diagnostics) = "") reporting "Recursive request restoration failed"
+        check cached build edited printed "graph\n"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check class layout restoration in project with fixtures
+check equivalent recursive layouts in project with fixtures
+check class symbol identity in project with fixtures
+check recursive request restoration in project with fixtures
+remove test tree root

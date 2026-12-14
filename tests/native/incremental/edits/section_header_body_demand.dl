@@ -1,0 +1,9 @@
+integer means: @intrinsic("type", "int")
+flex section if condition:
+    replacement: @intrinsic("if", condition)
+to get spare {integer:seed}:
+    if @intrinsic("greater than", seed, 0):
+        @intrinsic("return", seed)
+    @intrinsic("return", 0)
+@intrinsic("discard", 0)
+@intrinsic("return", 0)

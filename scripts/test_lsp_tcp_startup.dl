@@ -1,0 +1,64 @@
+import lib/ipv4.dl
+import ./tool_test.dl
+
+to [test editor TCP startup] {string:server} [in] {string:project}:
+    if the build target is Windows:
+        set startup to a new string buffer containing 512 bytes
+        set status to @intrinsic("call", "ws2_32", "WSAStartup", an integer, 514 as a 16 bit unsigned integer, the data of startup)
+        check tool result (status = 0) reporting (formatted "WSAStartup returned {status}")
+    set listener to 0 as a word sized integer
+    if the build target is Windows:
+        set listener to @intrinsic("call", "ws2_32", "socket", a word sized integer, 2, 1, 0)
+    else:
+        set listener to @intrinsic("call", "libc", "socket", an integer, 2, 1, 0) as a word sized integer
+    check tool result (listener != ((-1) as a word sized integer)) reporting "Could not open the test socket"
+    if the build target is Windows:
+        set enabled to 1
+        set exclusive to @intrinsic("call", "ws2_32", "setsockopt", an integer, listener, 65535, -5, the address of enabled, 4)
+        check tool result (exclusive = 0) reporting "Could not reserve the test socket exclusively"
+    set address to the IPv4 loopback address for port 0
+    set bytes to the data of address
+    set bound to 0
+    if the build target is Windows:
+        set bound to @intrinsic("call", "ws2_32", "bind", an integer, listener, bytes, 16)
+    else:
+        set bound to @intrinsic("call", "libc", "bind", an integer, listener as an integer, bytes, 16)
+    check tool result (bound = 0) reporting "Could not bind the test socket to loopback"
+    set ready to 0
+    if the build target is Windows:
+        set ready to @intrinsic("call", "ws2_32", "listen", an integer, listener, 1)
+    else:
+        set ready to @intrinsic("call", "libc", "listen", an integer, listener as an integer, 1)
+    check tool result (ready = 0) reporting "Could not listen on the test socket"
+    set size to 16
+    set located to 0
+    if the build target is Windows:
+        set located to @intrinsic("call", "ws2_32", "getsockname", an integer, listener, bytes, the address of size)
+    else:
+        set located to @intrinsic("call", "libc", "getsockname", an integer, listener as an integer, bytes, the address of size)
+    check tool result (located = 0) reporting "Could not read the reserved port"
+    set port to the IPv4 port in address
+    set command to the test command for server in project with "--lsp", "--port" and (the string form of port)
+    launch command and set child to it
+    check tool result (child was launched) reporting (the starting error of child)
+    wait up to 5000 milliseconds for child and set status to it
+    check tool result (status succeeded) reporting (status's error message)
+    if not (status reports completion):
+        kill child and set stopped to it
+        check tool result (stopped succeeded) reporting (stopped's error message)
+        wait for child
+        check tool result false reporting "The TCP server did not exit after failing to bind"
+    check tool result (status's exit code != (0 as a 64 bit integer)) reporting "TCP server reported success after failing to bind"
+    set errors to the string form of ""
+    set ended to false
+    loop while not ended:
+        read the standard error of child and set chunk to it
+        check tool result (chunk succeeded) reporting (chunk's error message)
+        set errors to errors + (chunk's contents)
+        set ended to chunk reached the end of stream
+    check tool result (errors contains "Failed to setup TCP server") reporting errors
+    if the build target is Windows:
+        check tool result (@intrinsic("call", "ws2_32", "closesocket", an integer, listener) = 0) reporting "Could not close the test socket"
+        check tool result (@intrinsic("call", "ws2_32", "WSACleanup", an integer) = 0) reporting "WSACleanup failed"
+    else:
+        check tool result (@intrinsic("call", "libc", "close", an integer, listener as an integer) = 0) reporting "Could not close the test socket"

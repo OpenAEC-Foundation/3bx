@@ -1,0 +1,4 @@
+unused means: 1
+label means: "ready"
+to report: @intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), label))
+report

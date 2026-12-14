@@ -1,0 +1,28 @@
+import ./web_package.dl
+
+set params to the command line arguments
+set usage to the string form of "Usage: package_web_compiler.dl --output PATH"
+set output to the string form of ""
+if params' length = 1:
+    set option to the argument at 0 in params
+    if (option = "--help") or (option = "-h"):
+        print line usage
+        exit the program with status 0
+    if option starts with "--output=":
+        set output to the substring of option from 9 spanning (option's length - 9) bytes
+else if params' length = 2:
+    if (the argument at 0 in params) = "--output": set output to the argument at 1 in params
+if output is empty:
+    write (usage + "\n") to standard error
+    exit the program with status 2
+set command to a process command for "git"
+add "rev-parse" as an argument to command
+add "--show-toplevel" as an argument to command
+add "HEAD" as an argument to command
+run command and set revision to it
+require successful command revision
+set lines to (revision's standard output with "\r\n" replaced by "\n") split at "\n"
+set project to the item at 0 in lines
+set ref to the item at 1 in lines
+print line (the web SDK exported from project to output for ref)
+free lines

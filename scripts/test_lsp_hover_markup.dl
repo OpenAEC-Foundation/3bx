@@ -1,0 +1,26 @@
+import ./lsp_test.dl
+
+to [test editor hover markup] {string:server} [in] {string:project}:
+    set directory to project + "/tests/lsp/hover_markup/"
+    set path to directory + "main.dl"
+    set text to the test file contents at path
+    require condition (not (text contains "import ")) reporting "Hover fixture must be import-free"
+    set client to the test LSP client for server in project
+    open test LSP document path containing text using client
+    set expected to the test file contents at (directory + "expected.json")
+    parse expected as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting expected
+    set entries to the value of parsed
+    loop index from 0 to (the number of JSON items in entries):
+        set item to the JSON value at index index in entries
+        set row to (the JSON number named "line" in item) as an integer
+        set col to (the JSON number named "character" in item) as an integer
+        set hover to the test LSP result of "textDocument/hover" at line row column col in path using client
+        set content to the JSON member named "contents" in hover
+        set report to the compact JSON form of hover
+        check tool result ((the number of JSON members in content) = 2) reporting report
+        check tool result ((the JSON text named "kind" in content) = "markdown") reporting report
+        check tool result ((the JSON text named "value" in content) = (the JSON text named "value" in item)) reporting report
+        free hover
+    free parsed
+    finish LSP test using client

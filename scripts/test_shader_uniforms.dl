@@ -1,0 +1,117 @@
+import ./shader_assembly.dl
+
+the shader float type expression means: "@intrinsic(\"type\", \"float\", 32)"
+to get [the uniform named] {C string:name} [at shader binding] {integer:binding} [using type] {a value:kind}:
+    return formatted "@intrinsic(\"shader uniform\", \"{name}\", {binding}, {kind})"
+
+to get [the scalar shader output for] {a value:expression}:
+    set floatType to the shader float type expression
+    return formatted "@intrinsic(\"shader output\", @intrinsic(\"construct\", @intrinsic(\"vector\", 4, {floatType}), @intrinsic(\"cast\", {expression}, {floatType}), 0.0, 0.0, 1.0))\n"
+
+to get [the scalar from shader matrix] {string:matrix} [at row] {integer:row} [using] {integer:columns} [columns]:
+    set operands to an empty list of string
+    loop columns times: append (the string form of "1.0") to operands
+    set components to operands joined with ", "
+    free operands
+    set floatType to the shader float type expression
+    set vector to formatted "@intrinsic(\"construct\", @intrinsic(\"vector\", {columns}, {floatType}), {components})"
+    return formatted "@intrinsic(\"extract element\", @intrinsic(\"multiply\", {matrix}, {vector}), {row})"
+
+to [check offset] {integer:offset} [of shader member] {integer:index} [in block] {string:id} [using assembly] {string:assembly}:
+    check tool result (assembly contains (formatted "OpMemberDecorate {id} {index} Offset {offset}\n")) reporting assembly
+
+to [check uniform assembly] {string:assembly} [for scalar] {C string:expected} [rows] {integer:rows} [columns] {integer:columns}:
+    set lines to assembly split at "\n"
+    set block to the string form of ""
+    loop index from 0 to (the length of lines):
+        set line to (the item at index in lines) trimmed
+        if line contains " = OpTypeInt ":
+            check tool result (line contains " = OpTypeInt 32 ") reporting line
+        if (line contains " = OpVariable ") and (line ends with " Uniform"):
+            check tool result (block is empty) reporting "Multiple uniform blocks"
+            set identifier to shader word 0 of line
+            check tool result (assembly contains (formatted "OpDecorate {identifier} Binding 1\n")) reporting assembly
+            set pointerType to the shader definition of (shader word 3 of line) in lines lines
+            check tool result (pointerType starts with "OpTypePointer Uniform ") reporting pointerType
+            set block to shader word 2 of pointerType
+    check tool result (block is not empty) reporting "Missing uniform block"
+    check tool result (assembly contains (formatted "OpDecorate {block} Block\n")) reporting assembly
+    check offset 0 of shader member 0 in block block using assembly assembly
+    set definition to the shader definition of block in lines lines
+    set members to definition split at " "
+    check tool result ((definition starts with "OpTypeStruct ") and ((the length of members) = 2)) reporting definition
+    set id to the item at 1 in members
+    free members
+    set kind to the shader definition of id in lines lines
+    if rows > 1:
+        set members to kind split at " "
+        set step to 2 if columns < 4, else 1
+        check tool result ((kind starts with "OpTypeStruct ") and ((the length of members) = (rows * step + 1))) reporting kind
+        set rowType to the item at 1 in members
+        set kind to the shader definition of rowType in lines lines
+        loop row from 0 to rows:
+            set index to row * step
+            check tool result ((the item at (index + 1) in members) = rowType) reporting kind
+            check offset (row * 16) of shader member index in block id using assembly assembly
+            if step = 2:
+                check offset (row * 16 + columns * 4) of shader member (index + 1) in block id using assembly assembly
+                set padding to the shader definition of (the item at (index + 2) in members) in lines lines
+                if columns = 2:
+                    check tool result (padding = (formatted "OpTypeVector {shader word 1 of kind} 2")) reporting padding
+                else:
+                    check tool result (padding = "OpTypeFloat 32") reporting padding
+        free members
+    if columns > 1:
+        check tool result ((kind starts with "OpTypeVector ") and (kind ends with (formatted " {columns}"))) reporting kind
+        set kind to the shader definition of (shader word 1 of kind) in lines lines
+    check tool result (kind = expected) reporting kind
+    free lines
+
+set suite to the shader test using the command line arguments
+set filename to suite's root + "/main.dl"
+set fixture to suite's project + "/tests/runtime/graphics_shaders/uniform_index_order.dl"
+write test file filename containing (the test file contents at fixture)
+for each stage in ["vertex", "fragment"]:
+    for each level in ["-O0", "-O2"]:
+        ignore the validated shader assembly for filename targeting stage with level in suite
+set floats to the shader float type expression
+set integers to "@intrinsic(\"type\", \"int\", 32)"
+set unsigneds to "@intrinsic(\"type\", \"uint\", 32)"
+for each level in ["-O0", "-O2"]:
+    for each scalar in [floats, integers, unsigneds]:
+        set description to "OpTypeFloat 32"
+        if scalar = integers: set description to "OpTypeInt 32 1"
+        if scalar = unsigneds: set description to "OpTypeInt 32 0"
+        set limit to 5 if scalar = floats, else 2
+        loop rows from 1 to limit:
+            set firstColumn to 1 if rows = 1, else 2
+            loop columns from firstColumn to 5:
+                set kind to the string form of scalar
+                if rows > 1:
+                    set kind to formatted "@intrinsic(\"matrix\", {rows}, {columns}, {scalar})"
+                else if columns > 1:
+                    set kind to formatted "@intrinsic(\"vector\", {columns}, {scalar})"
+                set expression to the uniform named "data" at shader binding 1 using type kind
+                if rows > 1:
+                    set expression to the scalar from shader matrix expression at row (rows - 1) using columns columns
+                else if columns > 1:
+                    set expression to formatted "@intrinsic(\"extract element\", {expression}, {columns - 1})"
+                write test file filename containing (the scalar shader output for expression)
+                set assembly to the validated shader assembly for filename targeting "vertex" with level in suite
+                check uniform assembly assembly for scalar description rows rows columns columns
+set matrixType to formatted "@intrinsic(\"matrix\", 3, 2, {floats})"
+set first to the scalar from shader matrix (the uniform named "first" at shader binding 1 using type matrixType) at row 2 using 2 columns
+set second to the scalar from shader matrix (the uniform named "second" at shader binding 2 using type matrixType) at row 1 using 2 columns
+write test file filename containing (the scalar shader output for (formatted "@intrinsic(\"add\", {first}, {second})"))
+for each level in ["-O0", "-O2"]:
+    ignore the validated shader assembly for filename targeting "vertex" with level in suite
+write test file filename containing ("import lib/shader.dl\n" + (the scalar shader output for (formatted "the shader uniform named \"camera\" at binding 1 as {floats}")))
+ignore the validated shader assembly for filename targeting "vertex" with "-O0" in suite
+for each invalid in ["@intrinsic(\"type\", \"float\", 64)", "@intrinsic(\"type\", \"bool\")", "@intrinsic(\"vector\", 8, @intrinsic(\"type\", \"float\", 32))", "@intrinsic(\"matrix\", 1, 3, @intrinsic(\"type\", \"float\", 32))", "@intrinsic(\"matrix\", 5, 4, @intrinsic(\"type\", \"float\", 32))", "@intrinsic(\"matrix\", 3, 3, @intrinsic(\"type\", \"int\", 32))", "@intrinsic(\"add pointer depth\", @intrinsic(\"type\", \"float\", 32))", "42"]:
+    set expression to the uniform named "data" at shader binding 1 using type invalid
+    reject shader source (formatted "@intrinsic(\"discard\", {expression})\n") targeting "vertex" with message "Shader uniform requires" in suite
+set plain to the uniform named "data" at shader binding 1 using type floats
+set wide to the uniform named "data" at shader binding 1 using type (formatted "@intrinsic(\"vector\", 4, {floats})")
+set program to (formatted "@intrinsic(\"discard\", {plain})\n") + (the scalar shader output for (formatted "@intrinsic(\"extract element\", {wide}, 0)"))
+reject shader source program targeting "vertex" with message "uses different types" in suite
+remove test tree suite's root

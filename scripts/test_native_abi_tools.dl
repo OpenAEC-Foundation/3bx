@@ -1,0 +1,67 @@
+import ./native_abi.dl
+import ../tests/release/release_test.dl
+
+to [check ABI driver selection in] {string:root} [using] {C string:language} [with override] {string:override} [expecting] {string:expected} [or error] {C string:problem} [and runtime] {string:bin}:
+    set self to the running executable path
+    check tool result (self succeeded) reporting (self's error message)
+    set command to the test command for (self's value) in root with root and language
+    unset environment variable "CC" of command
+    unset environment variable "CXX" of command
+    if override is not empty:
+        set environment variable ("CC" if language = "C", else "CXX") of command to override
+    set separator to the string form of (";" if the build target is Windows, else ":")
+    set inherited to the environment variable named "PATH"
+    check tool result (inherited succeeded) reporting (inherited's error message)
+    check tool result (inherited was found) reporting "Missing PATH"
+    if bin is not empty:
+        set environment variable "PATH" of command to (inherited's value + separator + bin + separator + bin)
+    set result to the test result from command
+    if (the string form of problem) is not empty:
+        check tool result ((result's exit code != 0) and (result's standard error contains problem)) reporting (result's standard output + result's standard error)
+        return nothing
+    require successful command result
+    set paths to (bin + separator + inherited's value) if bin is not empty, else (the string form of "")
+    set output to (result's standard output) with "\\" replaced by "/"
+    set wanted to (expected + "\n" + paths + "\n") with "\\" replaced by "/"
+    check tool result (output = wanted) reporting (formatted "Expected {wanted}, got {output}")
+
+set args to the command line arguments
+if args' length = 2:
+    set root to the argument at 0 in args
+    set language to the argument at 1 in args
+    set chain to the native ABI toolchain for (root + "/dynlex") using (the data of language)
+    print line chain's driver
+    print line chain's searchPath
+    exit the program with status 0
+require condition (args' length = 0) reporting "Unexpected test arguments"
+set root to the test directory
+set tools to root + "/target tools"
+make test directory tools
+set cc to tools + "/clang.exe"
+set cxx to tools + "/clang++.exe"
+write release test executable cc containing ""
+write release test executable cxx containing ""
+set cache to root + "/CMakeCache.txt"
+set text to formatted "CMAKE_C_COMPILER:FILEPATH={cc}\nCMAKE_CXX_COMPILER_AR:FILEPATH=unrelated\nCMAKE_CXX_COMPILER:STRING={cxx}\n"
+set empty to the string form of ""
+check ABI driver selection in root using "C" with override empty expecting empty or error "configured native C compiler" and runtime empty
+write test file cache containing "CMAKE_C_COMPILER:FILEPATH=/missing/tool\n"
+check ABI driver selection in root using "C" with override empty expecting empty or error "configured native C compiler" and runtime empty
+check ABI driver selection in root using "C" with override (root + "/missing") expecting empty or error "Explicit CC compiler" and runtime empty
+check ABI driver selection in root using "C" with override cc expecting cc or error "" and runtime empty
+check ABI driver selection in root using "CXX" with override cxx expecting cxx or error "" and runtime empty
+write test file cache containing text
+check ABI driver selection in root using "C" with override empty expecting cc or error "" and runtime empty
+check ABI driver selection in root using "CXX" with override empty expecting cxx or error "" and runtime empty
+set target to root + "/target runtime"
+make test directory target
+set bin to target + "/bin"
+make test directory bin
+for each name in ["cc.exe", "c++.exe", "libc++.dll", "libunwind.dll", "libwinpthread-1.dll"]:
+    write release test executable (bin + "/" + (the string form of name)) containing ""
+write test file cache containing (text + (formatted "DYNLEX_WINDOWS_TOOLCHAIN_ROOT:UNINITIALIZED={target}\n"))
+check ABI driver selection in root using "C" with override empty expecting (bin + "/cc.exe") or error "" and runtime bin
+check ABI driver selection in root using "CXX" with override empty expecting (bin + "/c++.exe") or error "" and runtime bin
+remove test tree (bin + "/libwinpthread-1.dll")
+check ABI driver selection in root using "C" with override empty expecting empty or error "libwinpthread-1.dll" and runtime empty
+remove test tree root

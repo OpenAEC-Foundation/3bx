@@ -1,0 +1,22 @@
+integer means: @intrinsic("type", "int", 32)
+class box:
+    members:
+        number as integer
+class target:
+    members:
+        number as integer
+to get wrapped {integer:value}:
+    @intrinsic("return", @intrinsic("add", value, 10))
+to get {integer:value} flipped:
+    @intrinsic("return", @intrinsic("multiply", value, 2))
+implicitly convert {integer:value}:
+    execute:
+        @intrinsic("return", @intrinsic("construct", box, wrapped value flipped))
+implicitly convert {integer:value}:
+    execute:
+        @intrinsic("return", @intrinsic("construct", target, value))
+to take {target:value}:
+    @intrinsic("discard", value)
+to take box {box:value}:
+    @intrinsic("discard", value)
+take 1

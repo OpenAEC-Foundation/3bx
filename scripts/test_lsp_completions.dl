@@ -1,0 +1,131 @@
+import ./lsp_test.dl
+import lib/sort.dl
+
+to get [the completion index of] {string:label} [in items] {a pointer to a JSON value:items}:
+    loop index from 0 to (the number of JSON items in items):
+        set item to the JSON value at index index in items
+        if (the JSON text named "label" in item) = label: return index
+    return -1
+
+to [check completion items] {a pointer to a JSON value:items} [against] {a pointer to a JSON value:example}:
+    loop mode from 0 to 2:
+        set key to "include" if mode = 0, else "exclude"
+        if example has JSON member named key:
+            set names to the JSON member named key in example
+            loop index from 0 to (the number of JSON items in names):
+                set label to the JSON text at index index in names
+                set found to the completion index of label in items items
+                check tool result ((found >= 0) = (mode = 0)) reporting (formatted "Unexpected completion for {label} in {the compact JSON form of items}")
+    if example has JSON member named "excludePlaceholders":
+        loop index from 0 to (the number of JSON items in items):
+            set name to the JSON text named "label" in (the JSON value at index index in items)
+            check tool result (not ((name starts with "<") and (name ends with ">"))) reporting name
+    if example has JSON member named "prefer":
+        set preferred to the JSON text named "prefer" in example
+        set first to the completion index of preferred in items items
+        set firstKey to the JSON text named "sortText" in (the JSON value at index first in items)
+        set names to the JSON member named "include" in example
+        loop index from 0 to (the number of JSON items in names):
+            set label to the JSON text at index index in names
+            if label != preferred:
+                set later to the completion index of label in items items
+                set laterKey to the JSON text named "sortText" in (the JSON value at index later in items)
+                check tool result ((first < later) and ((the bytewise comparison of firstKey with laterKey) < 0)) reporting (the compact JSON form of items)
+
+to get [the test frontiers in] {a pointer to a JSON value:frontiers} [contain transition] {a pointer to a JSON value:pair}:
+    set kind to the JSON text at index 0 in pair
+    set text to the JSON text at index 1 in pair
+    loop index from 0 to (the number of JSON items in frontiers):
+        set frontier to the JSON value at index index in frontiers
+        set transitions to the JSON member named "transitions" in frontier
+        loop edge from 0 to (the number of JSON items in transitions):
+            set transition to the JSON value at index edge in transitions
+            if (the JSON text named "kind" in transition) = kind:
+                set actual to the string form of ""
+                if transition has JSON member named "text": set actual to the JSON text named "text" in transition
+                if actual = text: return true
+    return false
+
+to [check editor frontier at] {integer:column} [on line] {integer:row} [in] {string:path} [against] {a pointer to a JSON value:example} [using] {a pointer to an LSP client:client}:
+    set response to the test LSP result of "dynlex/patternFrontier" at line row column column in path using client
+    set frontiers to the JSON member named "frontiers" in response
+    if example has JSON member named "canComplete":
+        set complete to false
+        loop index from 0 to (the number of JSON items in frontiers):
+            if the JSON boolean named "canComplete" in (the JSON value at index index in frontiers): set complete to true
+        check tool result (complete = (the JSON boolean named "canComplete" in example)) reporting (the compact JSON form of frontiers)
+    loop mode from 0 to 2:
+        set key to "include" if mode = 0, else "exclude"
+        if example has JSON member named key:
+            set pairs to the JSON member named key in example
+            loop index from 0 to (the number of JSON items in pairs):
+                set pair to the JSON value at index index in pairs
+                check tool result ((the test frontiers in frontiers contain transition pair) = (mode = 0)) reporting (the compact JSON form of frontiers)
+    free response
+
+to [check editor continuations at] {integer:column} [on line] {integer:row} [in] {string:path} [against] {a pointer to a JSON value:example} [using] {a pointer to an LSP client:client}:
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for path)) to params
+    add JSON-RPC member "position" containing (an LSP position at line row and character column) to params
+    add JSON-RPC member "continuations" containing (a copy of JSON node (the JSON member named "continuations" in example)) to params
+    set response to the test LSP result of "dynlex/filterContinuations" with params using client
+    set accepted to the JSON member named "accepted" in response
+    set expected to the JSON member named "accepted" in example
+    check tool result ((the number of JSON items in accepted) = (the number of JSON items in expected)) reporting (the compact JSON form of response)
+    loop index from 0 to (the number of JSON items in expected):
+        set wanted to the JSON number at index index in expected
+        set found to false
+        loop candidate from 0 to (the number of JSON items in accepted):
+            if (the JSON number at index candidate in accepted) = wanted: set found to true
+        check tool result found reporting (the compact JSON form of response)
+    free response
+
+to [test editor completion edits in] {string:directory} [starting at] {C string:original} [with cursor] {C string:identifier} [using server] {string:server} [in] {string:project}:
+    set path to directory + "/main.dl"
+    set source to the test file contents at path
+    set lines to source split at "\n"
+    set previous to the string form of original
+    set row to the index of previous in lines
+    check tool result (row >= 0) reporting source
+    free lines
+    set client to the test LSP client for server in project
+    open test LSP document path containing source using client
+    send test cursor identifier at version 1 on line row column (previous's length) in path using client
+    parse (the test file contents at (directory + "/expected.json")) as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting directory
+    set cases to the value of parsed
+    loop index from 0 to (the number of JSON items in cases):
+        set example to the JSON value at index index in cases
+        set text to the JSON text named "line" in example
+        send ranged test edit to path at version (index + 2) on line row from 0 to (previous's length) with text using client
+        set previous to text
+        set count to 2 if example has JSON member named "repeat", else 1
+        loop request from 0 to count:
+            set response to the test LSP result of "textDocument/completion" at line row column (text's length) in path using client
+            check completion items (the JSON member named "items" in response) against example
+            free response
+        if example has JSON member named "frontier":
+            check editor frontier at (text's length) on line row in path against (the JSON member named "frontier" in example) using client
+        if example has JSON member named "continuations":
+            check editor continuations at (text's length) on line row in path against example using client
+    free parsed
+    finish LSP test using client
+
+to [test editor completions] {string:server} [in] {string:project}:
+    set root to project + "/tests/lsp/"
+    test editor completion edits in (root + "completions") starting at "set previous to 5" with cursor "completion-regression" using server server in project
+    test editor completion edits in (root + "completion_substitutions") starting at "get sheep in" with cursor "completion-substitution-regression" using server server in project
+    set path to root + "pattern_frontier_numeric/main.dl"
+    set source to the test file contents at path
+    set lines to source split at "\n"
+    set line to the item at 4 in lines
+    set client to the test LSP client for server in project
+    open test LSP document path containing source using client
+    parse "{\"canComplete\":true,\"continuations\":[\" 1\\n\",\" 1\\nset y to \",\" 1 junk\\n\",[32,110,111,110,115,101,110,115,101,32,119,111,114,100,115,10]],\"accepted\":[0,1]}" as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting "Invalid numeric frontier expectation"
+    set example to the value of parsed
+    check editor frontier at (line's length) on line 4 in path against example using client
+    check editor continuations at (the length of "set x to") on line 4 in path against example using client
+    free parsed
+    free lines
+    finish LSP test using client

@@ -1,0 +1,6 @@
+floating-point means: @intrinsic("type", "float")
+integer means: @intrinsic("type", "int")
+to accept float {floating-point:value}: @intrinsic("discard", value)
+to accept integer {integer:value}: @intrinsic("discard", value)
+accept float 1.0
+accept integer 1

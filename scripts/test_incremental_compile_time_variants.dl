@@ -1,0 +1,252 @@
+import ./cache_graph.dl
+
+to [check compile time variant cascade] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/compile_time_variant_cascade.dl"
+    set source to the test file contents at (fixtures + "/compile_time_variant_cascade.dl")
+    for each destination in ["integer", "boolean"]:
+        add (formatted "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%g\\n\", @intrinsic(\"cast\", (forward @intrinsic(\"command line argument count\") as {destination}), decimal)))\n") to source
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "1\n10\n"
+    set changed to (source with "@intrinsic(\"add\", value, 1)" replaced by "@intrinsic(\"add\", @intrinsic(\"cast\", value, decimal), 1.5)")
+    write test file main containing changed
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "1.5\n10\n"
+    check tool result ((the build counter "preinferred_instantiations" for edited) = 2) reporting (edited's statistics)
+    check tool result ((the build counter "native_functions_lowered" for edited) = 3) reporting (edited's statistics)
+    check tool result ((the build counter "functions_ir_reused" for edited) >= 2) reporting (edited's statistics)
+    set owner to the cached declaration starting with "function [forward]" for edited
+    set summaries to the cached variants for owner in edited
+    check tool result (summaries' length = 2) reporting "Expected two summaries"
+    set variants to the dependency variants of owner in edited
+    check tool result (variants lacks JSON member named "*") reporting "Unexpected aggregate variant"
+    free summaries
+    free variants
+
+    write test file main containing (changed with "decimal), 1.5)" replaced by "decimal), 2.5)")
+    set stable to the checked build of main in project expecting success true
+    check cached build stable printed "2.5\n10\n"
+    check tool result (the build flag "root_execution_reused" for stable) reporting (stable's statistics)
+    check tool result ((the build counter "preinferred_instantiations" for stable) = 1) reporting (stable's statistics)
+    check tool result ((the build counter "native_functions_lowered" for stable) = 1) reporting (stable's statistics)
+
+to [check scalar compile time variants] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/scalar_compile_time_variants.dl"
+    set source to the test file contents at (fixtures + "/scalar_compile_time_variants.dl")
+    for each width in [32, 64]:
+        add (formatted "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%g\\n\", @intrinsic(\"cast\", (forward @intrinsic(\"command line argument count\") using {width}), decimal)))\n") to source
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "1\n10\n"
+    set changed to (source with "@intrinsic(\"add\", value, 1)" replaced by "@intrinsic(\"add\", @intrinsic(\"cast\", value, decimal), 1.5)")
+    write test file main containing changed
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "1.5\n10\n"
+    check tool result ((the build counter "preinferred_instantiations" for edited) = 2) reporting (edited's statistics)
+    check tool result ((the build counter "functions_ir_reused" for edited) >= 2) reporting (edited's statistics)
+    set owner to the cached declaration starting with "function [forward]" for edited
+    set variants to the cached variants for owner in edited
+    check tool result (variants' length = 2) reporting "Expected two variants"
+    set left to the encoded summary of variant 0 among variants in edited
+    set right to the encoded summary of variant 1 among variants in edited
+    set first to the JSON member named "summary" in left
+    set second to the JSON member named "summary" in right
+    check tool result (same cache field "argument_types" in first and second) reporting "Scalar variants have different argument types"
+    check tool result (not (same cache field "compile_time_parameters" in first and second)) reporting "Scalar variants lost their compile-time parameters"
+    for each summary in [first, second]:
+        set parameters to the JSON member named "parameters" in summary
+        set required to the JSON member named "required_compile_time" in parameters
+        check tool result (the cache sequence required contains text "width") reporting "Width was not required at compile time"
+    free left
+    free right
+    free variants
+    write test file main containing (changed with "decimal), 1.5)" replaced by "decimal), 2.5)")
+    set stable to the checked build of main in project expecting success true
+    check cached build stable printed "2.5\n10\n"
+    check tool result (the build flag "root_execution_reused" for stable) reporting (stable's statistics)
+    check tool result ((the build counter "preinferred_instantiations" for stable) = 1) reporting (stable's statistics)
+    check tool result ((the build counter "native_functions_lowered" for stable) = 1) reporting (stable's statistics)
+
+to [check compile time return values] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/compile_time_return_values.dl"
+    set source to the test file contents at (fixtures + "/compile_time_return_values.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "4\n"
+    set changed to (source with "\"discard\", 0)" replaced by "\"discard\", 1)")
+    write test file main containing changed
+    set reused to the checked build of main in project expecting success true
+    check cached build reused printed "4\n"
+    check tool result ((the build counter "pure_value_summary_hits" for reused) > 0) reporting "type-valued result was not restored"
+    set stableSource to (changed with "to get chosen type:\n" replaced by "to get chosen type:\n    @intrinsic(\"discard\", 2)\n")
+    write test file main containing stableSource
+    set stable to the checked build of main in project expecting success true
+    check cached build stable printed "4\n"
+    check tool result (the build flag "root_execution_reused" for stable) reporting (stable's statistics)
+    check tool result ((the build counter "preinfer_pure_values_checked" for stable) = 1) reporting (stable's statistics)
+    check tool result ((the build counter "native_functions_lowered" for stable) = 0) reporting (stable's statistics)
+    check tool result ((the build counter "link_ms" for stable) = 0) reporting (stable's statistics)
+    write test file main containing (stableSource with "\"type\", \"int\", 32)" replaced by "\"type\", \"int\", 64)")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "8\n"
+    check tool result (not (the build flag "root_execution_reused" for edited)) reporting (edited's statistics)
+
+to [check retained pure observations] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/retained_pure_observations.dl"
+    set source to the test file contents at (fixtures + "/retained_pure_observations.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "2\n1\n"
+    set addedCall to (the string form of "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", compute 5))\n")
+    write test file main containing (source + addedCall)
+    set added to the checked build of main in project expecting success true
+    check cached build added printed "2\n1\n2\n"
+    check tool result ((the build counter "functions_ir_reused" for added) >= 1) reporting (added's statistics)
+    set summary to the only summary for "function [compute]" in added
+    set observations to the JSON member named "pure_values" in summary
+    set four to false
+    set five to false
+    loop index from 0 to (observations' length):
+        set observation to the JSON value at index index in observations
+        set arguments to the JSON value at index 0 in observation
+        set argument to the JSON value at index 0 in arguments
+        set number to the JSON number at index 1 in argument
+        check tool result ((number = 4) or (number = 5)) reporting (the compact JSON form of argument)
+        if number = 4: set four to true
+        if number = 5: set five to true
+    check tool result (four and five) reporting "A new argument discarded the value used by retained caller IR"
+    free summary
+    write test file main containing ((source + addedCall) with "\"return\", 1)" replaced by "\"return\", 3)")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "2\n3\n2\n"
+
+to [check meta constraint name stability] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/meta_constraint_name_stability.dl"
+    set source to the test file contents at (fixtures + "/meta_constraint_name_stability.dl")
+    set prefix to the string form of "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", forward @intrinsic(\"command line argument count\") as "
+    set first to prefix + "integer))\n"
+    set second to prefix + "small))\n"
+    write test file main containing (source + first + second)
+    set initial to the cached build of main in project expecting success true
+    check cached build initial printed "4\n4\n"
+    set path to the cached declaration starting with "function [forward]" for initial
+    check symbol count for path in initial is 2
+    write test file main containing (source + second + first + second)
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "4\n4\n4\n"
+    check tool result ((the build counter "native_functions_lowered" for edited) = 1) reporting (edited's statistics)
+
+to [check unused pure summary retention] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/unused_pure_summary_retention.dl"
+    set source to the test file contents at (fixtures + "/unused_pure_summary_retention.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "5\n"
+    set changed to (source with "\"discard\", 1)" replaced by "\"discard\", 2)")
+    write test file main containing changed
+    set reused to the cached build of main in project expecting success true
+    check cached build reused printed "5\n"
+    check tool result (the build flag "root_execution_reused" for reused) reporting (reused's statistics)
+    set path to the cached declaration starting with "function [compute]" for reused
+    set variants to the cached variants for path in reused
+    set dependencies to the dependency variants of path in reused
+    loop index from 0 to (variants' length):
+        set member to the item at index in (variants' members)
+        check tool result (not (dependencies lacks JSON member named (member's name))) reporting "Retained compile-time-only summaries lost their dependencies"
+    free dependencies
+    free variants
+    check symbol count for path in reused is 0
+    write test file main containing (changed + "@intrinsic(\"discard\", compute 4)\n")
+    set queried to the checked build of main in project expecting success true
+    check cached build queried printed "5\n"
+    check tool result ((the build counter "pure_value_summary_hits" for queried) > 0) reporting (queried's statistics)
+    write test file main containing ((the test file contents at main) with "\"add\", value, 1)" replaced by "\"add\", value, 2)")
+    set edited to the cached build of main in project expecting success true
+    check cached build edited printed "6\n"
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+
+to [check compile time only calls] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/compile_time_only_calls.dl"
+    set source to the test file contents at (fixtures + "/compile_time_only_calls.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "4 8\n"
+    set changed to (source with "\"discard\", 0)" replaced by "\"discard\", 1)")
+    write test file main containing changed
+    set reused to the cached build of main in project expecting success true
+    check cached build reused printed "4 8\n"
+    check tool result ((the build counter "pure_value_summary_hits" for reused) >= 2) reporting (reused's statistics)
+    write test file main containing (changed with "    execute:\n" replaced by "    execute:\n        @intrinsic(\"discard\", 2)\n")
+    set stable to the checked build of main in project expecting success true
+    check cached build stable printed "4 8\n"
+    check tool result (the build flag "root_execution_reused" for stable) reporting (stable's statistics)
+    check tool result ((the build counter "preinferred_instantiations" for stable) = 2) reporting (stable's statistics)
+    check tool result ((the build counter "preinfer_pure_values_checked" for stable) = 2) reporting (stable's statistics)
+    check tool result ((the build counter "native_functions_lowered" for stable) = 0) reporting (stable's statistics)
+    check tool result ((the build counter "link_ms" for stable) = 0) reporting (stable's statistics)
+
+to [check wide argument name stability] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/wide_argument_name_stability.dl"
+    set source to the test file contents at (fixtures + "/wide_argument_name_stability.dl")
+    set prefix to the string form of "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", forward @intrinsic(\"command line argument count\") with "
+    set first to prefix + "1267650600228229401496703205377))\n"
+    set second to prefix + "1267650600228229401496703205378))\n"
+    write test file main containing (source + first + second)
+    set initial to the cached build of main in project expecting success true
+    check cached build initial printed "1\n2\n"
+    set path to the cached declaration starting with "function [forward]" for initial
+    check symbol count for path in initial is 2
+    write test file main containing (source + second + first + second)
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "2\n1\n2\n"
+    check tool result ((the build counter "native_functions_lowered" for edited) = 1) reporting (edited's statistics)
+
+to [check constant call promoted to runtime] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set definition to (the string form of "integer means: @intrinsic(\"type\", \"int\")\nfunction [compute] {value}:\n    execute:\n        @intrinsic(\"return\", @intrinsic(\"add\", value, 1))\nto retained caller:\n    @intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", compute 4))\n")
+    set constant to (the string form of "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", compute 4))\n")
+    set runtime to (the string form of "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", compute @intrinsic(\"command line argument count\")))\n")
+    for each constantFirst in [false, true]:
+        set main to (root + "/" + (formatted "constant_call_promoted_to_runtime_{constantFirst}.dl"))
+        set prefix to the string form of ""
+        if constantFirst: set prefix to constant
+        write test file main containing ((definition + prefix) + "retained caller\n")
+        check cached build (the cached build of main in project expecting success true) printed ("5\n5\n" if constantFirst, else "5\n")
+        set promoted to (((definition + prefix) + runtime) + "retained caller\n")
+        write test file main containing promoted
+        set edited to the checked build of main in project expecting success true
+        check cached build edited printed ("5\n1\n5\n" if constantFirst, else "1\n5\n")
+        check tool result ((the build counter "functions_ir_reused" for edited) >= 1) reporting (edited's statistics)
+        write test file main containing (promoted with "\"add\", value, 1)" replaced by "\"add\", value, 2)")
+        set changed to the checked build of main in project expecting success true
+        check cached build changed printed ("6\n2\n6\n" if constantFirst, else "2\n6\n")
+
+to [check nested new pure arguments] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/nested_new_pure_arguments.dl"
+    set source to the test file contents at (fixtures + "/nested_new_pure_arguments.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "4\n8\n"
+    write test file main containing (source + "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", @intrinsic(\"cast\", @intrinsic(\"size of\", @intrinsic(\"array\", relay 5, integer)), integer)))\n")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "4\n8\n36\n"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check compile time variant cascade in project with fixtures
+check scalar compile time variants in project with fixtures
+check compile time return values in project with fixtures
+check retained pure observations in project with fixtures
+check meta constraint name stability in project with fixtures
+check unused pure summary retention in project with fixtures
+check compile time only calls in project with fixtures
+check wide argument name stability in project with fixtures
+check constant call promoted to runtime in project with fixtures
+check nested new pure arguments in project with fixtures
+remove test tree root

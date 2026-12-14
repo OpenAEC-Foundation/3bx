@@ -1,0 +1,5 @@
+import constraint_private_provider.dl
+local flex function [integer]:
+    replacement: @intrinsic("type", "int", 32)
+to consume {integer:value}: @intrinsic("discard", value)
+consume 1

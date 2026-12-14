@@ -1,0 +1,93 @@
+import ./executable_headers.dl
+
+class:
+    patterns: [a|] PE section
+    members:
+        address as a 64 bit integer
+        size as a 64 bit integer
+        offset as a 64 bit integer
+
+to get [the file offset for PE address] {a 64 bit integer:address} [using] {a pointer to a list:sections} [in] {executable image:image}:
+    set index to 0
+    set position to (-1) as a 64 bit integer
+    loop while (index < (the length of sections)) and (position < 0):
+        set section to the item at index in sections
+        set delta to address - section's address
+        if (delta >= 0) and (delta < section's size):
+            set position to section's offset + delta
+        increment index
+    if position < 0:
+        reject image image because (formatted "PE address {address} is outside mapped sections")
+    require 1 image bytes at position in image for "mapped section"
+    return position
+
+to get [the PE import name at] {a 64 bit integer:offset} [in] {executable image:image}:
+    set bytes to image's bytes
+    set start to offset as an integer
+    set end to start
+    set finished to false
+    loop while not finished:
+        if end = bytes' length:
+            reject image image because "unterminated PE import name"
+        set octet to the unsigned byte value of the character at end in bytes
+        if octet > 127:
+            reject image image because "non-ASCII PE import name"
+        if octet = 0:
+            set finished to true
+        else:
+            increment end
+    return the substring of bytes from start spanning (end - start) bytes
+
+to get [the imported libraries of] {executable image:image}:
+    set imports to an empty list of string
+    set coff to (the PE header offset in image) + 4
+    require 20 image bytes at coff in image for "COFF header"
+    set count to the little endian field of 2 bytes at (coff + 2) in image
+    set size to the little endian field of 2 bytes at (coff + 16) in image
+    set optional to coff + 20
+    set magic to the little endian field of 2 bytes at optional in image
+    if (magic != 523) and (magic != 267):
+        reject image image because (formatted "unsupported PE optional-header magic: {magic}")
+    set directoryCount to optional + (108 if magic = 523, else 92)
+    if (the little endian field of 4 bytes at directoryCount in image) < 2:
+        return imports
+    require 8 image bytes at (directoryCount + 12) in image for "import data directory"
+    set address to the little endian field of 4 bytes at (directoryCount + 12) in image
+    if address = 0:
+        return imports
+    set sections to an empty list of PE section
+    loop index from 0 to (count as an integer):
+        set header to (optional + size) + (index * 40)
+        set virtualSize to the little endian field of 4 bytes at (header + 8) in image
+        set start to the little endian field of 4 bytes at (header + 12) in image
+        set rawSize to the little endian field of 4 bytes at (header + 16) in image
+        set offset to the little endian field of 4 bytes at (header + 20) in image
+        append @intrinsic("construct", a PE section, start, (virtualSize if virtualSize > rawSize, else rawSize), offset) to sections
+    set descriptor to the file offset for PE address address using sections in image
+    set finished to false
+    loop while not finished:
+        require 20 image bytes at descriptor in image for "import descriptor"
+        set finished to true
+        loop index from 0 to 20:
+            if (the character at ((descriptor as an integer) + index) in image's bytes) != 0:
+                set finished to false
+        if not finished:
+            set address to the little endian field of 4 bytes at (descriptor + 12) in image
+            set offset to the file offset for PE address address using sections in image
+            append (the PE import name at offset in image) to imports
+            add 20 to descriptor
+    free sections
+    return imports
+
+to get [whether] {string:name} [is a Visual C++ runtime DLL]:
+    set lower to the lowercase form of name
+    set dot to the index of "." in lower
+    if (dot < 0) or (dot != (lower's length - 4)) or (not (lower ends with ".dll")):
+        return false
+    set prefixes to "atl concrt mfc msvcp msvcr vcamp vccorlib vcomp vcruntime" split at " "
+    set matched to false
+    loop index from 0 to (the length of prefixes):
+        if lower starts with (the item at index in prefixes):
+            set matched to true
+    free prefixes
+    return matched

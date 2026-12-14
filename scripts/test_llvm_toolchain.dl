@@ -1,0 +1,216 @@
+import ../tests/release/release_test.dl
+
+the pinned test LLVM revision means: "5bd80996805552ae907c6e7d8190f27a3983b706"
+the pinned test LLVM marker means: (the string form of the pinned test LLVM revision) + ":3:"
+
+to get [the LLVM contract command] {C string:name} [in] {string:root} [from] {string:project} [using] {string:shell}:
+    set command to the test command for shell in root with (project + "/tests/native/toolchain/probe.sh"), name and (project + "/scripts/llvm_toolchain.sh")
+    set environment variable "DYNLEX_LLVM_CACHE_DIR" of command to root
+    return command
+
+to get [the native LLVM contract path for] {string:output} [in] {string:root} [using] {string:shell}:
+    set paths to output
+    if the build target is Windows:
+        set paths to the verified release output of (the test command for shell in root with "-c", "cygpath -w \"$1\"", "native-path" and output)
+    return paths with "\\" replaced by "/"
+
+to [check LLVM contract text] {string:source} [contains] {a value:fragment}:
+    check tool result (source contains fragment) reporting (formatted "Missing LLVM contract: {fragment}")
+
+to [check LLVM contract text] {string:source} [excludes] {a value:fragment}:
+    check tool result (not (source contains fragment)) reporting (formatted "Unexpected LLVM contract: {fragment}")
+
+to [check LLVM build scripts in] {string:project}:
+    set native to the test file contents at (project + "/scripts/build.sh")
+    set web to the test file contents at (project + "/scripts/build_web.sh")
+    for each source in [native, web]:
+        check LLVM contract text source contains ". \"$SCRIPT_DIR/llvm_toolchain.sh\""
+        for each fragment in ["llvm_version.sh", "${LLVM_DIR", "${DYNLEX_LLVM_VERSION"]:
+            check LLVM contract text source excludes fragment
+    check LLVM contract text native contains "dynlex_ensure_llvm_toolchain native"
+    check LLVM contract text web contains "dynlex_ensure_llvm_toolchain web"
+    check LLVM contract text native contains "BUILD_TYPE=Optimized"
+    check LLVM contract text native contains "--debug) BUILD_TYPE=Debug"
+    set script to the test file contents at (project + "/scripts/llvm_toolchain.sh")
+    for each fragment in ["llvm-tblgen;llvm-dwarfdump", "sparse-checkout set llvm cmake libc third-party", "for source_component in llvm cmake libc third-party"]:
+        check LLVM contract text script contains fragment
+    for each fragment in ["mapfile", "native_arguments"]: check LLVM contract text script excludes fragment
+    set debugSource to the test file contents at (project + "/scripts/test_debug_info.dl")
+    check LLVM contract text debugSource contains "project + \"/scripts/llvm_toolchain.sh\""
+    check LLVM contract text debugSource contains "$DYNLEX_LLVM_NATIVE_INSTALL_DIR"
+    check LLVM contract text debugSource excludes "/.cache/llvm-toolchain"
+    check LLVM contract text debugSource excludes "the executable named \"llvm-dwarfdump\""
+    set cmake to the test file contents at (project + "/CMakeLists.txt")
+    check LLVM contract text cmake excludes "add_definitions(${LLVM_DEFINITIONS})"
+    check LLVM contract text cmake contains "separate_arguments(DYNLEX_LLVM_COMPILE_OPTIONS NATIVE_COMMAND \"${LLVM_DEFINITIONS}\")"
+    set linkStart to the index of "function(dynlex_link_llvm target)" in cmake
+    set optionsStart to the index of "target_compile_options(${target} PRIVATE ${DYNLEX_LLVM_COMPILE_OPTIONS})" in cmake starting at (linkStart + 1)
+    check tool result ((linkStart >= 0) and (optionsStart > linkStart)) reporting "The LLVM target does not receive its compile options"
+    for each fragment in ["CMAKE_CXX_FLAGS_OPTIMIZED", "-O2 -g", "set(DYNLEX_LLVM_METADATA_FILE \"${CMAKE_SOURCE_DIR}/metadata/LLVM_TOOLCHAIN\")", "set(DYNLEX_REQUIRED_LLVM_VERSION \"${DYNLEX_LLVM_MAJOR}\")", "if(NOT LLVM_PACKAGE_VERSION VERSION_EQUAL \"${DYNLEX_REQUIRED_LLVM_VERSION}.0.0git\")", "include/llvm/Support/VCSRevision.h", "${DYNLEX_LLVM_REPOSITORY}", "${DYNLEX_LLVM_REQUIRED_PROFILE}", "include(cmake/Packaging.cmake)"]:
+        check LLVM contract text cmake contains fragment
+    set lines to cmake split at "\n"
+    for each line in lines:
+        set start to the index of "CMAKE_CXX_FLAGS_OPTIMIZED" in line
+        if start >= 0: check tool result ((the index of "NDEBUG" in line starting at start) < 0) reporting line
+    free lines
+    set packaging to the test file contents at (project + "/cmake/Packaging.cmake")
+    for each fragment in ["CPACK_DEBIAN_PACKAGE_DEPENDS", "binutils", "build-essential", "clang", "libc6-dev", "libfreetype-dev", "libglfw3-dev", "libvulkan-dev"]:
+        check LLVM contract text packaging contains fragment
+    for each fragment in ["libgl-dev", "zlib1.dll"]: check LLVM contract text (cmake + packaging) excludes fragment
+    set debian to project + "/packaging/launchpad"
+    check LLVM contract text (the test file contents at (debian + "/debian/control")) excludes "llvm-20-dev"
+    set rules to the test file contents at (debian + "/debian/rules")
+    check LLVM contract text rules excludes "DYNLEX_LLVM_VERSION"
+    check LLVM contract text rules contains "./scripts/build_llvm.sh native"
+    set builder to the test file contents at (debian + "/scripts/build-source-package.sh")
+    for each fragment in ["\"$DYNLEX_LLVM_SOURCE_DIR\"", ".cache/llvm-toolchain/source", ".dynlex-llvm-source", "--exclude=.git"]:
+        check LLVM contract text builder contains fragment
+    for each fragment in ["--exclude=/libc", "--exclude=/third-party"]: check LLVM contract text builder excludes fragment
+
+to [check LLVM codegen API in] {string:project}:
+    set directory to project + "/src/cpp/compiler/codegen"
+    open the directory at directory and set files to it
+    check tool result (files succeeded) reporting (files' error message)
+    set pieces to an empty list of string
+    set scanning to true
+    loop while scanning:
+        read the next directory entry from files and set entry to it
+        check tool result (entry lookup succeeded) reporting (entry's error message)
+        if entry was absent: set scanning to false
+        else if (entry's name ends with ".cpp") or (entry's name ends with ".h") or (entry's name ends with ".inl"):
+            append (the test file contents at (directory + "/" + entry's name)) to pieces
+    set content to pieces joined with "\n"
+    free pieces
+    for each pattern in ["->hasTerminator()", "llvm::CondBrInst", "llvm::Triple targetTriple", "llvm::ArrayRef<llvm::Metadata *>{}"]: check LLVM contract text content contains pattern
+    for each pattern in ["basicBlockHasTerminator", "llvm::BranchInst"]: check LLVM contract text content excludes pattern
+    set position to the index of "->getTerminator()" in content
+    loop while position >= 0:
+        set offset to position - 1
+        loop while (offset >= 0) and ((the character at offset in content) != 59) and ((the character at offset in content) != 10):
+            check tool result ((the character at offset in content) != 33) reporting "Codegen negated getTerminator()"
+            decrement offset
+        if (offset >= 0) and ((the character at offset in content) = 10):
+            loop while (offset >= 0) and ((the character at offset in content) is an ASCII whitespace character): decrement offset
+            if offset >= 0: check tool result ((the character at offset in content) != 33) reporting "Codegen negated getTerminator()"
+        set position to the index of "->getTerminator()" in content starting at (position + 1)
+
+to [check LLVM checkout contracts in] {string:root} [from] {string:project} [using] {string:shell}:
+    set files to ["metadata/LLVM_TOOLCHAIN", "metadata/LLVM_MINGW_TOOLCHAIN", "metadata/VCPKG_TOOLCHAIN", "metadata/release-manifest.txt", "scripts/llvm_toolchain.sh", "scripts/release-asset.sh", "scripts/install_release.sh"]
+    set checkout to root + "/checkout"
+    make test directory checkout
+    set command to the test command for "git" in project with "-c", "core.autocrlf=true", "checkout-index", "--force", (formatted "--prefix={checkout}/") and "--"
+    for each name in files: add name as an argument to command
+    require successful command (the test result from command)
+    for each name in files:
+        check LLVM contract text (the test file contents at (checkout + "/" + name)) excludes "\r\n"
+    set primary to root + "/primary"
+    set linked to root + "/linked"
+    make test directory primary
+    for each name in ["scripts/llvm_toolchain.sh", "metadata/LLVM_TOOLCHAIN"]:
+        copy release test file (the string form of name) from project to primary
+    initialize release repository primary
+    commit release fixture in primary
+    ignore the release Git output in primary with "worktree", "add", "--detach", linked and "HEAD"
+    for each repository in [primary, linked]:
+        set probe to the test command for shell in repository with (project + "/tests/native/toolchain/probe.sh"), "shared-cache" and (repository + "/scripts/llvm_toolchain.sh")
+        unset environment variable "DYNLEX_LLVM_CACHE_DIR" of probe
+        set path to the native LLVM contract path for (the verified release output of probe) in root using shell
+        check tool result (path = (primary + "/.cache/llvm-toolchain")) reporting path
+
+to [check LLVM backend selection in] {string:root} [from] {string:project} [using] {string:shell}:
+    set target to the LLVM contract command "host-target" in root from project using shell
+    for each value in ["x86_64", "aarch64-pc-windows-msvc", "arm64", "x86_64-apple-darwin", "x86_64", "arm-unknown-linux-gnueabihf", "x86_64", "riscv64-unknown-linux-gnu"]: add value as an argument to target
+    set names to the verified release output of target
+    check tool result (names = "AArch64\nX86\nARM\nRISCV") reporting names
+    for each name in ["lib", "lib/cmake", "lib/cmake/llvm", "include", "include/llvm", "include/llvm/Config", "bin"]: make test directory (root + "/" + name)
+    write test file (root + "/lib/cmake/llvm/LLVMConfig.cmake") containing ""
+    for each name in ["llvm-tblgen", "llvm-dwarfdump"]: write release test executable (root + "/bin/" + name) containing "#!/bin/sh\nexit 0\n"
+    set command to the LLVM contract command "cache-backend" in root from project using shell
+    add root as an argument to command
+    set classifications to the verified release output of command
+    check tool result (classifications = "CURRENT\nSTALE\nSTALE\nCURRENT\nCURRENT\nCURRENT") reporting classifications
+    set layout to the verified release output of (the LLVM contract command "layout" in root from project using shell)
+    set lines to layout split at "\n"
+    check tool result ((the length of lines) = 6) reporting layout
+    check tool result ((the item at 0 in lines) = "https://github.com/OpenAEC-Foundation/llvm-project.git") reporting layout
+    check tool result ((the item at 1 in lines) = the pinned test LLVM revision) reporting layout
+    check tool result ((the item at 2 in lines) = "23") reporting layout
+    set paths to ["/source", "/native/install", "/web/install"]
+    loop i from 0 to 3:
+        set actual to the native LLVM contract path for (the item at (i + 3) in lines) in root using shell
+        check tool result (actual = (root + (the item at i in paths))) reporting actual
+    free lines
+
+to [check LLVM linker profiles in] {string:root} [from] {string:project} [using] {string:shell}:
+    set prepared to the verified release output of (the LLVM contract command "patches" in root from project using shell)
+    check tool result (prepared = "original\npatched") reporting prepared
+    set selected to the verified release output of (the LLVM contract command "select-lld" in root from project using shell)
+    check tool result (selected = "selected") reporting selected
+    set prefix to the string form of the pinned test LLVM marker
+    set markers to the verified release output of (the LLVM contract command "windows-crt" in root from project using shell)
+    check tool result (markers = (formatted "{prefix}native:static-msvc-crt\n{prefix}web\n-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded")) reporting markers
+    set output to the verified release output of (the LLVM contract command "lld" in root from project using shell)
+    set lines to output split at "\n"
+    check tool result ((the length of lines) = 6) reporting output
+    for each index in [0, 2]:
+        set configure to the item at index in lines
+        check LLVM contract text configure contains "-DLLVM_DISTRIBUTION_COMPONENTS=lldWasm;lldCommon;lld-headers;lld-cmake-exports"
+        check LLVM contract text configure contains "-DLLVM_INCLUDE_TESTS=OFF"
+        check LLVM contract text (the item at (index + 1) in lines) contains "--target install-lldWasm install-lldCommon install-lld-headers install-lld-cmake-exports"
+        set normalized to configure with "\\" replaced by "/"
+        if index = 0:
+            check LLVM contract text configure contains "-DCMAKE_CXX_COMPILER=fixture-clang++"
+            check LLVM contract text normalized contains "/native/install/lib/cmake/llvm"
+        else:
+            check LLVM contract text configure excludes "-DCMAKE_CXX_COMPILER=fixture-clang++"
+            check LLVM contract text normalized contains "/web/install/lib/cmake/llvm"
+    set suffix to "native:static-msvc-crt" if the build target is Windows, else "native"
+    check tool result ((the item at 4 in lines) = (prefix + suffix)) reporting output
+    check tool result ((the item at 5 in lines) = (prefix + "web")) reporting output
+    free lines
+
+to [check LLVM bootstrap compilers in] {string:root} [from] {string:project} [using] {string:shell}:
+    write test file (root + "/clang.exe") containing "fixture\n"
+    set suffix to the LLVM contract command "suffix" in root from project using shell
+    add (root + "/clang") as an argument to suffix
+    set complete to the verified release output of suffix
+    check tool result ((complete with "\\" replaced by "/") = (root + "/clang.exe")) reporting complete
+    for each version in ["22", "19"]:
+        set directory to root + "/" + version
+        make test directory directory
+        for each name in ["clang.exe", "clang++.exe"]:
+            write release test executable (directory + "/" + name) containing (formatted "#!/usr/bin/env bash\nprintf 'clang version {version}.1.0\\n'\n")
+    set selected to the LLVM contract command "configured" in root from project using shell
+    use release test tools in (root + "/19") for selected
+    set environment variable "DYNLEX_LLVM_BOOTSTRAP_CC" of selected to (root + "/22/clang.exe")
+    set environment variable "DYNLEX_LLVM_BOOTSTRAP_CXX" of selected to (root + "/22/clang++.exe")
+    set configured to the verified release output of selected
+    set lines to configured split at "\n"
+    check tool result ((the length of lines) = 2) reporting configured
+    set names to ["clang.exe", "clang++.exe"]
+    loop index from 0 to 2:
+        set actual to the native LLVM contract path for (the item at index in lines) in root using shell
+        check tool result (actual = (root + "/22/" + (the item at index in names))) reporting actual
+    free lines
+    set missing to the LLVM contract command "pair" in root from project using shell
+    set environment variable "DYNLEX_LLVM_BOOTSTRAP_CC" of missing to "/configured/clang"
+    unset environment variable "DYNLEX_LLVM_BOOTSTRAP_CXX" of missing
+    set failed to the test result from missing
+    check tool result (failed's exit code != 0) reporting (failed's standard output)
+    check LLVM contract text (failed's standard error) contains "DYNLEX_LLVM_BOOTSTRAP_CC and DYNLEX_LLVM_BOOTSTRAP_CXX must be configured together"
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to (the argument at 0 in args) with "\\" replaced by "/"
+set root to the test directory with "\\" replaced by "/"
+set selected to the environment variable named "DYNLEX_TEST_BASH"
+check tool result (selected succeeded) reporting (selected's error message)
+check tool result ((selected was found) and (selected's value is a regular file)) reporting "DYNLEX_TEST_BASH must name the Bash executable selected by scripts/test.sh"
+set shell to selected's value
+check LLVM build scripts in project
+check LLVM codegen API in project
+check LLVM checkout contracts in root from project using shell
+check LLVM backend selection in root from project using shell
+check LLVM linker profiles in root from project using shell
+check LLVM bootstrap compilers in root from project using shell
+remove test tree root

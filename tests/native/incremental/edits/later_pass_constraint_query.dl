@@ -1,0 +1,8 @@
+changing type means: @intrinsic("type", "int", 32)
+stable integer means: @intrinsic("type", "int", 32)
+to consume stable {a type from 1:value}: @intrinsic("discard", value)
+function a type from {stable integer:value}:
+    execute: @intrinsic("return", @intrinsic("type", "float", 64))
+to consume changed {changing type:value}: @intrinsic("discard", value)
+consume stable 1.0
+consume changed (@intrinsic("cast", @intrinsic("command line argument count"), changing type))

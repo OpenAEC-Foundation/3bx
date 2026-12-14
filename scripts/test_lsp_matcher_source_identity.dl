@@ -1,0 +1,91 @@
+import ./lsp_incremental_test.dl
+
+class:
+    patterns: [an|] editor import fixture
+    members:
+        revision as an editor revision fixture
+        mainSource as a string
+        helper as a string
+        helperReport as a string
+
+to get [the checked imported editor revision with] {string:source} [expecting an error] {boolean:error} [using] {a pointer to an editor import fixture:state}:
+    set fixture to the address of (state's revision)
+    increment fixture's version
+    set path to fixture's path
+    set helper to state's helper
+    send full test edit to helper at version fixture's version with source using fixture's client
+    set actual to the incremental editor observation for path also reading helper with previous secondary report state's helperReport using fixture's client
+    set state's helperReport to actual's secondaryDiagnostics
+    set fresh to the incremental editor client for fixture's server in fixture's directory tracing false
+    open test LSP document helper containing source using fresh
+    open test LSP document path containing state's mainSource using fresh
+    set expected to the incremental editor observation for path also reading helper with previous secondary report (the string form of "[]") using fresh
+    finish LSP test using fresh
+    compare incremental editor observation actual to expected at version fixture's version expecting an error error
+    return actual
+
+to [test editor source provider edits with server] {string:server} [checking syntax] {boolean:syntax}:
+    set base to the test directory
+    set directory to base + "/provider identity"
+    make test directory directory
+    set helper to directory + "/helper.dl"
+    set source to the string form of "to stable {value}: @intrinsic(\"discard\", value)\nto edited {value}: @intrinsic(\"discard\", value)\n"
+    if syntax:
+        set source to source with "{value}" replaced by "{integer:value}"
+        set source to "integer means: @intrinsic(\"type\", \"int\", 32)\n" + source
+    write test file helper containing source
+    set mainSource to the string form of "import helper.dl\nstable 1\nedited 2\n"
+    set revision to the editor revision fixture for server in directory opening mainSource
+    set client to revision's client
+    set path to revision's path
+    set initial to the incremental editor observation for path also reading helper with previous secondary report (the string form of "[]") using client
+    check tool result ((initial's diagnostics = "[]") and (initial's secondaryDiagnostics = "[]")) reporting (initial's diagnostics + initial's secondaryDiagnostics)
+    set fixture to @intrinsic("construct", an editor import fixture, revision, mainSource, helper, initial's secondaryDiagnostics)
+    set state to the address of fixture
+    open test LSP document helper containing source using client
+    ignore the incremental editor tokens for path using client
+    ignore the incremental editor tokens for helper using client
+    set first to the checked imported editor revision with ("# move source lines\n" + source) expecting an error false using state
+    if syntax:
+        check tool result ((the editor counter "syntax_expressions_reused" from first) > 0) reporting (first's trace)
+        check tool result ((the editor counter "syntax_definitions_reused" from first) > 0) reporting (first's trace)
+        check tool result ((the editor counter "syntax_expression_parses" from first) = 0) reporting (first's trace)
+        check tool result ((the editor counter "syntax_temporary_reused" from first) > 0) reporting (first's trace)
+    else:
+        check tool result ((the editor counter "matcher_computations" from first) = 0) reporting (first's trace)
+        check tool result ((the editor counter "matcher_hits" from first) > 0) reporting (first's trace)
+    check tool result ((the editor counter "contexts_evaluated" from first) = 2) reporting (first's trace)
+    set lines to source split at "\n"
+    set row to 1 if syntax, else 0
+    set original to the item at row in lines
+    set revised to original with "\"discard\", value" replaced by "\"discard\", @intrinsic(\"add\", value, 1)"
+    set edited to source with original replaced by revised
+    free lines
+    set changed to the checked imported editor revision with edited expecting an error false using state
+    check tool result ((the editor counter "matcher_hits" from changed) > 0) reporting (changed's trace)
+    ignore the checked imported editor revision with (source + "to stable 1: @intrinsic(\"discard\", 7)\n") expecting an error false using state
+    ignore the checked imported editor revision with source expecting an error false using state
+    set implicit to the string form of "to implicit item: @intrinsic(\"discard\", item)\nimplicit 3\n"
+    ignore the checked imported editor revision with (source + implicit) expecting an error false using state
+    set unresolved to implicit with "\"discard\", item" replaced by "\"discard\", 0"
+    ignore the checked imported editor revision with (source + unresolved) expecting an error true using state
+    set before to the checked imported editor revision with (source + implicit) expecting an error false using state
+    if syntax:
+        set config to directory + "/config.dl"
+        loop version from 1 through 2:
+            set prefix to "//" if version = 1, else "#"
+            set text to formatted "dynlex options:\n    comment: \"{prefix}\"\n"
+            write test file config containing text
+            if version = 1:
+                open test LSP document config containing text using client
+            else:
+                send full test edit to config at version version with text using client
+            set actual to the incremental editor observation for path also reading helper with previous secondary report fixture's helperReport using client
+            set fixture's helperReport to actual's secondaryDiagnostics
+            compare incremental editor observation actual to before at version version expecting an error false
+            check tool result ((the editor counter "syntax_expressions_reused" from actual) = 0) reporting (actual's trace)
+        ignore the checked imported editor revision with (source + "@intrinsic(\"discard\", \"\n") expecting an error true using state
+        set restored to the checked imported editor revision with source expecting an error false using state
+        check tool result ((the editor counter "syntax_expressions_reused" from restored) > 0) reporting (restored's trace)
+    finish LSP test using client
+    remove test tree base

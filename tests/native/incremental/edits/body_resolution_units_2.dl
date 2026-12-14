@@ -1,0 +1,6 @@
+integer means: @intrinsic("type", "int")
+to report {message}: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, message))
+to first: report "first"
+to second: report "second"
+first
+second

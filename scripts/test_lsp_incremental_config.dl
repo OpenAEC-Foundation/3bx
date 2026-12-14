@@ -1,0 +1,160 @@
+import ./lsp_incremental_test.dl
+
+to get [the observed editor config for] {string:path} [evaluating] {integer:count} [using] {a pointer to an LSP client:client}:
+    set contents to the test LSP result of "dynlex/readDocument" with (an LSP text document identifier for (the test URI for path)) using client
+    free contents
+    set observed to the incremental editor observation for path using client
+    check tool result ((the editor counter "contexts_evaluated" from observed) = count) reporting (observed's trace)
+    check tool result ((the editor counter "contexts_reused" from observed) = (2 - count)) reporting (observed's trace)
+    return observed
+
+to get [the diagnostic starting with] {C string:prefix} [in editor observation] {incremental editor observation:observed}:
+    parse observed's diagnostics as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting (observed's diagnostics)
+    set entries to the value of parsed
+    loop index from 0 to (the number of JSON items in entries):
+        set item to the JSON value at index index in entries
+        if (the JSON text named "message" in item) starts with prefix:
+            set copy to a copy of JSON node item
+            free parsed
+            return copy
+    check tool result false reporting (observed's diagnostics)
+    return 0 as a pointer to a JSON value
+
+to [check editor observation] {incremental editor observation:observed} [includes message] {C string:text}:
+    set diagnostic to the diagnostic starting with text in editor observation observed
+    check tool result ((the JSON text named "message" in diagnostic) = text) reporting (observed's diagnostics)
+    free diagnostic
+
+to get [the notes in] {a pointer to a JSON value:diagnostic} [include a message starting with] {C string:prefix}:
+    if diagnostic lacks JSON member named "relatedInformation": return false
+    set notes to the JSON member named "relatedInformation" in diagnostic
+    loop index from 0 to (the number of JSON items in notes):
+        set note to the JSON value at index index in notes
+        if (the JSON text named "message" in note) starts with prefix: return true
+    return false
+
+to [check updated builtin note in] {incremental editor observation:observed} [is present] {boolean:expected}:
+    parse observed's diagnostics as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting (observed's diagnostics)
+    set entries to the value of parsed
+    set found to false
+    loop index from 0 to (the number of JSON items in entries):
+        set diagnostic to the JSON value at index index in entries
+        if the notes in diagnostic include a message starting with "updated builtin note": set found to true
+    check tool result (found = expected) reporting (observed's diagnostics)
+    free parsed
+
+to [check configured editor conversion action for] {string:path} [in] {incremental editor observation:observed} [using] {a pointer to an LSP client:client}:
+    set diagnostic to the diagnostic starting with "changed return " in editor observation observed
+    check tool result (the notes in diagnostic include a message starting with "changed origin ") reporting (observed's diagnostics)
+    set data to the JSON member named "data" in diagnostic
+    set fixes to the JSON member named "quickFixes" in data
+    set title to the JSON text named "title" in (the JSON value at index 0 in fixes)
+    check tool result (title starts with "changed conversion ") reporting title
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for path)) to params
+    add JSON-RPC member "range" containing (a copy of JSON node (the JSON member named "range" in diagnostic)) to params
+    set selected to a new JSON-RPC array
+    add diagnostic to the JSON array selected
+    set context to a new JSON-RPC object
+    add JSON-RPC member "diagnostics" containing selected to context
+    add JSON-RPC member "context" containing context to params
+    set actions to the test LSP result of "textDocument/codeAction" with params using client
+    check tool result ((the number of JSON items in actions) = 1) reporting (the compact JSON form of actions)
+    set title to the JSON text named "title" in (the JSON value at index 0 in actions)
+    check tool result (title starts with "changed conversion ") reporting title
+    free actions
+
+to [test editor incremental config] {string:server} [in] {string:project}:
+    set base to the test directory
+    set directory to base + "/incremental config"
+    make test directory directory
+    set app to directory + "/app"
+    make test directory app
+    set path to app + "/main.dl"
+    set config to directory + "/config.dl"
+    set helper to directory + "/shared.dl"
+    write test file helper containing "picked means: 10\r\n"
+    set source to the string form of "import shared.dl\nmarker means: 1\nto apply {marker}:\n    @intrinsic(\"discard\", marker)\napply 2\n@intrinsic(\"discard\", picked)\n"
+    write test file path containing source
+    set text to the string form of "dynlex options:\n    messages:\n        ambiguous single word reference:\n            message: \"first {token}\"\n            related parameter: \"first parameter\"\n"
+    write test file config containing text
+    set client to the incremental editor client for server in directory tracing true
+    open test LSP document config containing text using client
+    open test LSP document path containing source using client
+    set initial to the observed editor config for path evaluating 2 using client
+    check editor observation initial includes message "first marker"
+    set text to text with "first" replaced by "second"
+    send full test edit to config at version 2 with text using client
+    set observed to the observed editor config for path evaluating 0 using client
+    set diagnostic to the diagnostic starting with "second marker" in editor observation observed
+    check tool result ((the JSON text named "message" in diagnostic) = "second marker") reporting (observed's diagnostics)
+    check tool result (the notes in diagnostic include a message starting with "second parameter") reporting (observed's diagnostics)
+    free diagnostic
+    check tool result (initial's tokens = observed's tokens) reporting "Editing a diagnostic message changed semantic tokens"
+
+    set builtin to project + "/lib/config.dl"
+    set builtinSource to the test file contents at builtin
+    set heading to the index of "        ambiguous single word reference:" in builtinSource
+    check tool result (heading >= 0) reporting "Missing builtin ambiguous single word reference message"
+    set first to the index of "            related matched pattern:" in builtinSource starting at heading
+    set end to the index of "\n" in builtinSource starting at first
+    check tool result ((first > heading) and (end > first)) reporting "Missing builtin related pattern note"
+    set revised to (the substring of builtinSource from 0 spanning first bytes) + "            related matched pattern: \"updated builtin note\""
+    set revised to revised + (the substring of builtinSource from end spanning (builtinSource's length - end) bytes)
+    open test LSP document builtin containing builtinSource using client
+    check editor reads path as source using client
+    send full test edit to builtin at version 2 with revised using client
+    set observed to the observed editor config for path evaluating 0 using client
+    check updated builtin note in observed is present true
+    close test editor document builtin using client
+    set observed to the observed editor config for path evaluating 0 using client
+    check updated builtin note in observed is present false
+
+    write test file helper containing "picked means: 11\r\n"
+    send full test edit to config at version 3 with (text with "second" replaced by "third") using client
+    ignore the observed editor config for path evaluating 2 using client
+    check editor reads helper as (the test file contents at helper) using client
+    set shadow to app + "/shared.dl"
+    write test file shadow containing "picked means: 20\r\n"
+    send full test edit to config at version 4 with (text with "second" replaced by "fourth") using client
+    ignore the observed editor config for path evaluating 2 using client
+    check editor reads shadow as (the test file contents at shadow) using client
+
+    set nearer to app + "/config.dl"
+    open test LSP document nearer containing (text with "second" replaced by "nearer") using client
+    check editor observation (the observed editor config for path evaluating 0 using client) includes message "nearer marker"
+    close test editor document nearer using client
+    check editor observation (the observed editor config for path evaluating 0 using client) includes message "fourth marker"
+    open test LSP document shadow containing (the string form of "picked means: 21\n") using client
+    ignore the observed editor config for path evaluating 2 using client
+    close test editor document shadow using client
+    ignore the observed editor config for path evaluating 2 using client
+    check editor reads shadow as (the test file contents at shadow) using client
+
+    send full test edit to config at version 5 with (text with "dynlex options:\n" replaced by "dynlex options:\n    comment: \"//\"\n") using client
+    ignore the observed editor config for path evaluating 2 using client
+    send full test edit to config at version 6 with "dynlex options:\n    messages:\n        unfinished: \"" using client
+    set observed to the observed editor config for path evaluating 2 using client
+    check tool result (observed's hasError) reporting (observed's diagnostics)
+    send full test edit to config at version 7 with text using client
+    check editor observation (the observed editor config for path evaluating 2 using client) includes message "second marker"
+    send full test edit to path at version 2 with (the test file contents at (project + "/tests/required/incompatible_return_type/main.dl")) using client
+    ignore the observed editor config for path evaluating 2 using client
+    set text to the string form of "dynlex options:\n    messages:\n        incompatible return type:\n            message: \"changed return {actual_type}\"\n            related origin: \"changed origin {type}\"\n            quick fix convert: \"changed conversion {type}\"\n"
+    send full test edit to config at version 8 with text using client
+    set observed to the observed editor config for path evaluating 0 using client
+    check configured editor conversion action for path in observed using client
+    send full test edit to path at version 3 with "import invented.dl\n@intrinsic(\"discard\", found)\n" using client
+    set observed to the observed editor config for path evaluating 2 using client
+    check tool result (observed's hasError) reporting (observed's diagnostics)
+    set invented to app + "/invented.dl"
+    open test LSP document invented containing (the string form of "found means: 1\n") using client
+    set observed to the observed editor config for path evaluating 2 using client
+    check tool result (not (observed's hasError)) reporting (observed's diagnostics)
+    close test editor document invented using client
+    set observed to the observed editor config for path evaluating 2 using client
+    check tool result (observed's hasError) reporting (observed's diagnostics)
+    finish LSP test using client
+    remove test tree base

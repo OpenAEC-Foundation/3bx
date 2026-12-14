@@ -1,0 +1,244 @@
+import ./cache_inference_units.dl
+import ./executable_headers.dl
+
+to [check cached bitcode at] {string:path}:
+    set image to @intrinsic("construct", an executable image, path, the cache entry bytes at path)
+    check tool result ((the little endian field of 4 bytes at (0 as a 64 bit integer) in image) = 1380535364) reporting "Missing DLIR header"
+    check tool result ((the little endian field of 4 bytes at (4 as a 64 bit integer) in image) = 1) reporting "Unexpected DLIR version"
+    set count to the little endian field of 4 bytes at (12 as a 64 bit integer) in image
+    set offset to 16 + (4 * count)
+    # Mach-O wraps the raw LLVM stream in a five-word little-endian header.
+    if (the little endian field of 4 bytes at offset in image) = 186106078:
+        set version to the little endian field of 4 bytes at (offset + 4) in image
+        set start to the little endian field of 4 bytes at (offset + 8) in image
+        set size to the little endian field of 4 bytes at (offset + 12) in image
+        add start to offset
+        check tool result ((version = 0) and (start >= 20) and (size >= 4) and ((offset + size) <= image's bytes' length)) reporting path
+    check tool result ((the little endian field of 4 bytes at offset in image) = 3737142082) reporting "Missing LLVM bitcode magic"
+
+to [check retained dependency closure for] {an incremental test build:build}:
+    set manifest to the manifest for build build
+    set functions to the JSON member named "function_sections" in manifest
+    set instantiations to the JSON member named "function_instantiations" in manifest
+    set graph to the payload named "section_dependency_graph" for build build
+    set paths to the JSON member named "paths" in graph
+    set required to a new JSON value of kind the JSON object kind
+    set units to a new JSON value of kind the JSON object kind
+    loop index from 0 to (paths' length):
+        set path to the JSON text at index index in paths
+        set variants to the inference units for path in build
+        add a JSON member named path with value variants to units
+        set live to a new JSON value of kind the JSON object kind
+        add a JSON member named path with value live to required
+        loop i from 0 to (variants' length):
+            set member to the item at i in (variants' members)
+            if member's name != "*": set JSON member (JSON flag (member's name) is true) in live
+    set root to the JSON member named "root" in required
+    set JSON member (JSON flag "*" is true) in root
+    loop index from 0 to (functions' length):
+        set member to the item at index in (functions' members)
+        set key to the JSON text named (member's name) in instantiations
+        set live to the JSON member named (member's value's text) in required
+        set JSON member (JSON flag key is true) in live
+    # Propagate demand from concrete variants and emitted functions to callees.
+    set changed to true
+    loop while changed:
+        set changed to false
+        loop index from 0 to (required's length):
+            set owner to the item at index in (required's members)
+            set live to owner's value
+            set variants to the JSON member named (owner's name) in units
+            loop i from 0 to (live's length):
+                set member to the item at i in (live's members)
+                set unit to the JSON member named (member's name) in variants
+                set callees to the JSON value at index 1 in unit
+                loop j from 0 to (callees' length):
+                    set callee to the JSON value at index j in callees
+                    set target to the JSON member named (the JSON text at index 0 in callee) in required
+                    set key to the JSON text at index 1 in callee
+                    if target lacks JSON member named key:
+                        set JSON member (JSON flag key is true) in target
+                        set changed to true
+    loop index from 0 to (units' length):
+        set owner to the item at index in (units' members)
+        set live to the JSON member named (owner's name) in required
+        check tool result (same cache keys in live and (owner's value)) reporting "Unreachable aggregate inference unit"
+    free required
+    free units
+    free graph
+    free manifest
+
+to [check type sharing for] {an incremental test build:build}:
+    set references to the payload named "inference_summaries" for build build
+    set shared to false
+    loop index from 0 to (references' length):
+        set member to the item at index in (references' members)
+        set variants to member's value
+        loop i from 0 to (variants' length):
+            set document to the encoded summary of variant i among variants in build
+            check tool result ((document's length = 2) and (not (document lacks JSON member named "types"))) reporting (the compact JSON form of document)
+            set summary to the JSON member named "summary" in document
+            set types to the JSON member named "argument_types" in summary
+            if types' length = 2:
+                if (the JSON number at index 0 in types) = (the JSON number at index 1 in types): set shared to true
+            free document
+    check tool result shared reporting "Equal argument types were duplicated"
+    free references
+
+to [check shared class type graph] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/shared_class_type_graph.dl"
+    set source to the test file contents at (fixtures + "/shared_class_type_graph.dl")
+    set previous to (the string form of "seed")
+    loop index from 0 to 13:
+        set addressText to (formatted "@intrinsic(\"address of\", {previous})")
+        set layer to (formatted "layer{index}")
+        add (formatted "@intrinsic(\"store\", {layer}, @intrinsic(\"construct\", pair, {addressText}, {addressText}))\n") to source
+        set previous to layer
+    add (formatted "@intrinsic(\"discard\", retain {previous})\n") to source
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check equivalent test builds cold and (the clean build of main in project expecting success true)
+    check tool result ((cold's diagnostics) = "") reporting "Shared class type graph failed"
+    check cached build cold printed "graph\n"
+    set summaries to all cached summaries for cold
+    check tool result (summaries' length > 0) reporting "Graph type was not cached"
+    free summaries
+    set manifest to the manifest for build cold
+    set keys to the JSON member named "inference_summary_keys" in manifest
+    check tool result (keys' length > 0) reporting "Graph type has no concrete inference payload"
+    set prefix to the cache records of kind "inference-summary" for build cold
+    loop index from 0 to (keys' length):
+        set path to prefix + (the JSON text at index index in keys) + ".entry"
+        set bytes to the test file contents at path
+        check tool result (bytes' length < (64 * 1024)) reporting "Shared class types expanded into a tree"
+    free manifest
+    check tool result (the build flag "frontend_reused" for (the cached build of main in project expecting success true)) reporting "Shared class type graph failed"
+    write test file main containing (source with "\"store\", seed, 1" replaced by "\"store\", seed, 1.0")
+    set verified to the checked build of main in project expecting success true
+    check cached build verified printed "graph\n"
+    check tool result (verified's diagnostics is empty) reporting (verified's diagnostics)
+
+to [check graph encoding] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/graph_encoding.dl"
+    set source to the test file contents at (fixtures + "/graph_encoding.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check tool result ((the build counter "graph_encoding_columns_built" for cold) > 0) reporting (cold's statistics)
+    check tool result ((the build counter "graph_encoding_columns_reused" for cold) = 0) reporting (cold's statistics)
+    check tool result ((the build counter "graph_encoding_records_reused" for cold) = 0) reporting (cold's statistics)
+    set previous to the payload named "section_dependency_graph" for build cold
+    for each word in ["second", "third"]:
+        write test file main containing (source with "\"first\"" replaced by (formatted "\"{word}\""))
+        set edited to the checked build of main in project expecting success true
+        set current to the payload named "section_dependency_graph" for build edited
+        for each field in ["paths", "forward", "reverse", "instantiations"]:
+            check tool result (same cache field field in previous and current) reporting (formatted "Graph column {field} changed")
+        free previous
+        check tool result ((the build counter "graph_encoding_columns_reused" for edited) >= 4) reporting "a body edit re-encoded unchanged graph paths and edge columns"
+        check tool result ((the build counter "graph_encoding_columns_built" for edited) > 0) reporting (edited's statistics)
+        check tool result ((the build counter "graph_encoding_records_reused" for edited) > 0) reporting (edited's statistics)
+        set previous to current
+    set withCall to (source with "to alpha: " replaced by "to alpha:\n    beta\n    ")
+    for each text in [withCall, source]:
+        write test file main containing text
+        set changed to the checked build of main in project expecting success true
+        set current to the payload named "section_dependency_graph" for build changed
+        check tool result (same cache field "paths" in previous and current) reporting "Graph paths changed"
+        for each field in ["forward", "reverse"]:
+            check tool result (not (same cache field field in previous and current)) reporting (formatted "Stale graph column {field}")
+        free previous
+        check tool result ((1 <= (the build counter "graph_encoding_columns_reused" for changed)) and ((the build counter "graph_encoding_columns_reused" for changed) < 4)) reporting "an added or removed call retained changed edge columns"
+        set previous to current
+    free previous
+    set added to (source with "alpha\nbeta\n" replaced by "aardvark\nalpha\nbeta\n") + "to aardvark: @intrinsic(\"discard\", 1)\n"
+    for each text in [added, source]:
+        write test file main containing text
+        set changed to the checked build of main in project expecting success true
+        check tool result ((the build counter "graph_encoding_columns_reused" for changed) = 0) reporting "changed path IDs retained an encoded edge column"
+        check reverse dependencies of changed
+    set main to root + "/graph_early_error.dl"
+    set source to (the string form of "integer means: @intrinsic(\"type\", \"int\")\n@intrinsic(\"store\", {integer:value}, 1)\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "integer means:" replaced by "other means:")
+    loop attempt from 0 to 2:
+        set verified to the checked build of main in project expecting success false
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+
+to [check program payloads] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/program_payloads.dl"
+    set source to the test file contents at (fixtures + "/program_payloads.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set manifestPath to the manifest path for build initial
+    set manifest to the manifest for build initial
+    set keys to the JSON member named "payload_keys" in manifest
+    set fields to ["all_function_projection", "section_dependency_graph", "inference_summaries", "generated_ir", "native_units", "optimization_units", "validation_units", "debug_ir_inputs", "root_grouping"]
+    check tool result (keys' length = (the length of fields)) reporting (the compact JSON form of keys)
+    set prefix to the cache records of kind "payload" for build initial
+    set records to an empty list of a cache snapshot
+    set total to 0
+    for each field in fields:
+        check tool result (manifest lacks JSON member named field) reporting (formatted "Inline field {field}")
+        set key to the JSON text named field in keys
+        set record to the cache snapshot at (prefix + key + ".entry")
+        add (record's content's length) to total
+        append record to records
+    free manifest
+    set metadata to the test file contents at manifestPath
+    check tool result (metadata's length < total) reporting "Manifest exceeds combined payload size"
+    check type sharing for initial
+    write test file main containing ("# comment\n" + source)
+    set commented to the checked build of main in project expecting success true
+    check tool result (the build flag "frontend_reused" for commented) reporting (commented's statistics)
+    check tool result ((the build counter "objects_built" for commented) = 0) reporting (commented's statistics)
+    for each snapshot in records:
+        check unchanged cache snapshot snapshot
+    free records
+    write test file main containing ("# comment\n" + (source with "\"first\"" replaced by "\"second\""))
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "cache_payloads_loaded" for edited) = 7) reporting (edited's statistics)
+    check retained dependency closure for edited
+    set updated to the manifest for build edited
+    set keys to the JSON member named "payload_keys" in updated
+    check cached bitcode at (prefix + (the JSON text named "generated_ir" in keys) + ".entry")
+    set projection to the payload named "all_function_projection" for build edited
+    for each field in ["matches", "match_entries"]:
+        set table to the JSON member named field in projection
+        loop index from 0 to (table's length):
+            set member to the item at index in (table's members)
+            set key to member's value
+            check tool result ((key's kind = the JSON text kind) and (key's text's length = 64)) reporting "Expected reusable match record key"
+    free projection
+    set graphPath to prefix + (the JSON text named "section_dependency_graph" in keys) + ".entry"
+    free updated
+    set graph to the structured cache payload at graphPath
+    check tool result ((the JSON member named "forward" in graph) is a JSON array) reporting graphPath
+    free graph
+    remove test file graphPath
+    write test file main containing ("# comment\n" + (source with "\"first\"" replaced by "\"third\""))
+    set evicted to the cached build of main in project expecting success true
+    check tool result (not (the build flag "frontend_reused" for evicted)) reporting "missing dependency payload changed compilation"
+    check equivalent test builds evicted and (the clean build of main in project expecting success true)
+    set unusedSource to ((the test file contents at main) + "to unused: @intrinsic(\"discard\", 1)\n")
+    write test file main containing unusedSource
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (unusedSource with "\"discard\", 1" replaced by "\"discard\", 2")
+    set unused to the checked build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for unused) reporting "unused edit loaded dependency, inference, or generated-code payloads"
+    check tool result ((the build counter "cache_payloads_loaded" for unused) = 2) reporting "unused edit loaded dependency, inference, or generated-code payloads"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check shared class type graph in project with fixtures
+check graph encoding in project with fixtures
+check program payloads in project with fixtures
+remove test tree root

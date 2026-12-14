@@ -304,11 +304,15 @@ local function the result of writing all {string:contents} to {a pointer to a JS
         return a successful JSON-RPC operation
 
 to get the result of sending JSON-RPC value {a pointer to a JSON value:envelope} using {a pointer to a JSON-RPC connection:connection}:
-    if connection's state != the JSON-RPC open state or connection's input closure:
-        return a failed JSON-RPC operation with status the JSON-RPC I/O error status reporting "JSON-RPC input is not open"
     set validation to the validation of outbound JSON-RPC message envelope
     if validation failed:
         return validation
+    return the result of sending framed JSON envelope using connection
+
+# DAP uses the same Content-Length transport with its own message schema.
+to get the result of sending framed JSON {a pointer to a JSON value:envelope} using {a pointer to a JSON-RPC connection:connection}:
+    if connection's state != the JSON-RPC open state or connection's input closure:
+        return a failed JSON-RPC operation with status the JSON-RPC I/O error status reporting "JSON-RPC input is not open"
     set payload to the compact JSON form of envelope
     if the length of payload > connection's limits's maximum payload length:
         return a failed JSON-RPC operation with status the JSON-RPC limit exceeded status reporting "JSON-RPC output payload exceeds its configured limit"

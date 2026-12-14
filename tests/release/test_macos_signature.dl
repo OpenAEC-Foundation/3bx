@@ -1,0 +1,38 @@
+import ./release_test.dl
+import ../../scripts/bounded_test.dl
+
+if the build target is Windows: exit the program with status 0
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set root to the test directory
+set bin to root + "/bin"
+make test directory bin
+set package to root + "/dynlex.pkg"
+set binary to root + "/dynlex"
+write test file package containing ""
+set success to the string form of "#!/bin/bash\nexit 0\n"
+write release test executable binary containing success
+write release test executable (bin + "/xcrun") containing success
+write release test executable (bin + "/spctl") containing success
+write release test executable (bin + "/pkgutil") containing "#!/bin/bash\nprintf '%s\\n' \"$MOCK_INSTALLER_IDENTITY\"\n"
+write release test executable (bin + "/codesign") containing (the test file contents at (project + "/tests/release/fixtures/codesign.sh"))
+set application to "Developer ID Application: Example (ABCDEFGHIJ)"
+set installer to "Developer ID Installer: Example (ABCDEFGHIJ)"
+for each scenario in ["signed", "wrong-installer", "missing-runtime"]:
+    set command to the test command for (project + "/scripts/verify-macos-signature.sh") in root with package and binary
+    use release test tools in bin for command
+    set environment variable "APPLE_APPLICATION_SIGNING_IDENTITY" of command to application
+    set environment variable "APPLE_INSTALLER_SIGNING_IDENTITY" of command to installer
+    set environment variable "APPLE_TEAM_ID" of command to "ABCDEFGHIJ"
+    set environment variable "MOCK_APPLICATION_IDENTITY" of command to application
+    set environment variable "MOCK_TEAM_ID" of command to "ABCDEFGHIJ"
+    set environment variable "MOCK_INSTALLER_IDENTITY" of command to ("Developer ID Installer: Other (ZZZZZZZZZZ)" if (the string form of scenario) = "wrong-installer", else installer)
+    set environment variable "MOCK_CODE_FLAGS" of command to ("0x0(none)" if (the string form of scenario) = "missing-runtime", else "0x10000(runtime)")
+    set verified to the test result from command within 5 seconds
+    if (the string form of scenario) = "signed":
+        require successful command verified
+    else:
+        set detail to "not signed by the expected Apple Developer ID Installer identity" if (the string form of scenario) = "wrong-installer", else "does not have the hardened runtime enabled"
+        check tool result ((verified's exit code != 0) and (verified's standard error contains detail)) reporting (verified's standard output + verified's standard error)
+remove test tree root

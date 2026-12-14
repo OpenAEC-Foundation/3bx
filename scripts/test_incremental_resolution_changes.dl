@@ -1,0 +1,146 @@
+import ./incremental_build_test.dl
+
+to [check precedence edits using] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    set cold to the test build of project cached true expecting success true
+    set changed to source with "\"discard\", 1" replaced by "\"discard\", 2"
+    write test file (project's entry) containing changed
+    set edited to the checked test build of project expecting success true
+    set stats to the statistics for test build edited
+    check tool result ((the counter "precedence_match_keys_replayed" in test statistics stats) = 0) reporting (edited's statistics)
+    check tool result ((the counter "body_resolution_units_deferred" in test statistics stats) = 0) reporting (edited's statistics)
+    check tool result ((the counter "precedence_signature_reused" in test statistics stats) >= 1) reporting (edited's statistics)
+    free stats
+    write test file (project's entry) containing (changed with "before: $ times $" replaced by "after: $ times $")
+    set reordered to the checked test build of project expecting success true
+    set updated to the statistics for test build reordered
+    check tool result ((the counter "precedence_signature_reused" in test statistics updated) = 0) reporting (reordered's statistics)
+    free updated
+
+to [check unused source owners using] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    set cold to the test build of project cached true expecting success true
+    check cached build cold printed ""
+    check tool result (cold's diagnostics is empty) reporting (cold's diagnostics)
+    set changed to source with "\"discard\", 0" replaced by "\"discard\", 1"
+    write test file (project's entry) containing changed
+    set edited to the checked test build of project expecting success true
+    set stats to the statistics for test build edited
+    for each key in ["body_resolution_units_deferred", "source_owner_units_retained", "source_owner_references_retained"]:
+        check tool result ((the counter key in test statistics stats) >= 1) reporting (edited's statistics)
+    for each key in ["source_outline_nodes_restored", "source_outline_pattern_references_created", "source_outline_variables_created"]:
+        check tool result ((the counter key in test statistics stats) = 0) reporting (edited's statistics)
+    free stats
+    set active to changed with "runner\n" replaced by "runner\n@intrinsic(\"return\", @intrinsic(\"subtract\", spare 7, 7))\n"
+    write test file (project's entry) containing active
+    set used to the checked test build of project expecting success true
+    set restored to the statistics for test build used
+    for each key in ["source_outline_nodes_restored", "body_resolution_units_demanded"]:
+        check tool result ((the counter key in test statistics restored) >= 1) reporting (used's statistics)
+    free restored
+    set relocated to active with "    @intrinsic(\"return\", seed)" replaced by "    @intrinsic(\"discard\", 0)\n    @intrinsic(\"return\", seed)"
+    set rejected to active with "\"return\", seed" replaced by "\"return\", 0"
+    for each revision in [relocated, ((the string form of "# comment before declarations\n") + relocated), rejected, source]:
+        write test file (project's entry) containing revision
+        set result to the checked test build of project expecting success (revision != rejected)
+
+to [check flex declaration edits using] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    check cached build (the test build of project cached true expecting success true) printed "before\n"
+    set changed to source with "\"before\"" replaced by "\"after\""
+    write test file (project's entry) containing changed
+    set edited to the checked test build of project expecting success true
+    check cached build edited printed "after\n"
+    set stats to the statistics for test build edited
+    check tool result ((the counter "declaration_input_units_checked" in test statistics stats) = 1) reporting (edited's statistics)
+    check tool result ((the counter "declaration_projection_units_built" in test statistics stats) = 0) reporting (edited's statistics)
+    check tool result ((the counter "declaration_projection_units_reused" in test statistics stats) >= 4) reporting (edited's statistics)
+    free stats
+    write test file (project's entry) containing (changed with "identity value means: value" replaced by "identity value means: 7")
+    set signature to the checked test build of project expecting success true
+    set updated to the statistics for test build signature
+    check tool result ((the counter "declaration_projection_units_built" in test statistics updated) >= 1) reporting (signature's statistics)
+    free updated
+
+to [check summary capture using] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    check cached build (the test build of project cached true expecting success true) printed "before\nbefore\nbefore\nbefore\n"
+    for each message in ["after", "again"]:
+        write test file (project's entry) containing (source with "\"before\"" replaced by (formatted "\"{message}\""))
+        set edited to the checked test build of project expecting success true
+        check cached build edited printed (formatted "{message}\n{message}\n{message}\n{message}\n")
+        set stats to the statistics for test build edited
+        check tool result ((the counter "preinferred_instantiations" in test statistics stats) = 4) reporting (edited's statistics)
+        check tool result ((the counter "preinfer_summary_sections_captured" in test statistics stats) = 3) reporting (edited's statistics)
+        check tool result ((the counter "preinfer_summary_instantiations_captured" in test statistics stats) = 4) reporting (edited's statistics)
+        free stats
+
+to [check callback identity using] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    check cached build (the test build of project cached true expecting success true) printed "0\n"
+    set old to the string form of "        @intrinsic(\"return\", @intrinsic(\"cast\", @intrinsic(\"function\", \"callback B\"), pointer))"
+    set changed to source with old replaced by (old with "callback B" replaced by "callback A")
+    for each revision in [changed, (changed with "\"return\", 1)" replaced by "\"return\", 3)")]:
+        write test file (project's entry) containing revision
+        set edited to the checked test build of project expecting success true
+        check cached build edited printed "1\n"
+        set stats to the statistics for test build edited
+        check tool result (the JSON boolean named "root_execution_reused" in stats) reporting (edited's statistics)
+        free stats
+
+to [check forwarded overloads using] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    check cached build (the test build of project cached true expecting success true) printed "3\n"
+    set specific to source + "flex function choice {integer:item}:\n    replacement: @intrinsic(\"multiply\", item, 2)\n"
+    set revisions to [specific, (specific with "\"multiply\", item, 2" replaced by "\"add\", item, 4"), source]
+    set answers to ["0\n", "4\n", "3\n"]
+    loop index from 0 to (the length of revisions):
+        write test file (project's entry) containing (the item at index in revisions)
+        check cached build (the checked test build of project expecting success true) printed (the item at index in answers)
+
+to [check diagnostic ordering using] {an incremental test project:project} [from] {string:source} [expecting lines] {C string:expected}:
+    write test file (project's entry) containing source
+    set cold to the test build of project cached true expecting success true
+    set changed to (source with "to report" replaced by "to renamed") with "report \"idle\"" replaced by "report \"changed\""
+    write test file (project's entry) containing changed
+    set failure to the checked test build of project expecting success false
+    set locations to an empty list of string
+    set text to failure's diagnostics
+    set cursor to 0
+    loop while cursor < text's length:
+        set position to the index of ".dl:" in text starting at cursor
+        if position < 0: set cursor to text's length
+        else:
+            set start to position + 4
+            set cursor to start
+            loop while (cursor < text's length) and ((the character at cursor in text) is between 48 and 57):
+                increment cursor
+            if (cursor > start) and (cursor < text's length) and ((the character at cursor in text) = 58):
+                append (the substring of text from start spanning (cursor - start) bytes) to locations
+    check tool result ((locations joined with ",") = expected) reporting text
+    free locations
+    write test file (project's entry) containing source
+    set restored to the checked test build of project expecting success true
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set directory to the test directory
+set project to the incremental test project in directory for compiler named "precedence" at "-O0"
+check precedence edits using project from (the test file contents at (fixtures + "precedence_products.dl"))
+set project to the incremental test project in directory for compiler named "owners" at "-O0"
+check unused source owners using project from (the test file contents at (fixtures + "source_owners.dl"))
+set project to the incremental test project in directory for compiler named "flex" at "-O0"
+check flex declaration edits using project from (the test file contents at (fixtures + "flex_declarations.dl"))
+set project to the incremental test project in directory for compiler named "summary" at "-O0"
+check summary capture using project from (the test file contents at (fixtures + "preinfer_summaries.dl"))
+for each level in ["-O0", "-O2"]:
+    set project to the incremental test project in directory for compiler named (formatted "identity{level}") at level
+    check callback identity using project from (the test file contents at (fixtures + "callable_identity.dl"))
+set project to the incremental test project in directory for compiler named "forwarded" at "-O0"
+check forwarded overloads using project from (the test file contents at (fixtures + "transitive_overloads.dl"))
+for each mode in ["all", "needed"]:
+    set project to the incremental test project in directory for compiler named "diagnostics" at (formatted "-O0 --check={mode}")
+    check diagnostic ordering using project from (the test file contents at (fixtures + "unresolved_order.dl")) expecting lines ("2,3,4" if (the string form of mode) = "all", else "2")
+remove test tree directory

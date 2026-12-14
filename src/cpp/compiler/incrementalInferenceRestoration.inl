@@ -35,7 +35,7 @@ class Restoration {
 		if (!saved)
 			return false;
 		Entry &entry = stage(section, key, slot);
-		if (evaluatedQuery && !requested)
+		if (use != ParseContext::InferenceReuseUse::SymbolicReference && !requested)
 			requested = &slot;
 		if (entry.ready)
 			return true;
@@ -45,6 +45,15 @@ class Restoration {
 		if (!entry.facts.groupingProduct)
 			return false;
 		entry.facts.groupingAmbiguityRequested = summary.at("grouping_checked").get<bool>();
+		if (&slot == requested) {
+			const auto &product = entry.facts.groupingProduct;
+			// A first execution needs its recorded inputs. Another caller may have already
+			// supplied the same scope with a different grouping or ambiguity-check result.
+			if (!supportsGroupingQuery(entry.facts, caller) ||
+				!(evaluatedQuery ? validateGroupingProduct(owner.context, product, caller)
+								 : validateGroupingResult(owner.context, product, caller)))
+				return false;
+		}
 		if (!types(summary, *reference))
 			return false;
 		if (!owner.globalInputClosureUnchanged(path, *identity))
@@ -192,11 +201,6 @@ class Restoration {
 				return false;
 			const Instantiation &facts = pending == entries.end() ? *reference.slot : pending->second.facts;
 			if (facts.argumentTypes != reference.key.argumentTypes || facts.returnType != reference.result)
-				return false;
-		}
-		for (auto &[slot, entry] : entries) {
-			if (slot == requested && (!supportsGroupingQuery(entry.facts, caller) ||
-									  !validateGroupingProduct(owner.context, entry.facts.groupingProduct, caller)))
 				return false;
 		}
 		for (auto &[slot, entry] : entries) {

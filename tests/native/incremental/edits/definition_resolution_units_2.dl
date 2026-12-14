@@ -1,0 +1,4 @@
+integer means: @intrinsic("type", "int")
+[choose] value means: @intrinsic("add", value, 1)
+to [run] [choice]: @intrinsic("discard", choose 7)
+run choice

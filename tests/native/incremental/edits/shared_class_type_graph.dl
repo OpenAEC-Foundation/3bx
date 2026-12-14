@@ -1,0 +1,13 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        pair
+    members:
+        left
+        right
+
+to get retain value:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "graph"))
+    @intrinsic("return", value)
+
+@intrinsic("store", seed, 1)

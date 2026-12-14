@@ -1,0 +1,44 @@
+import ./lsp_token_test.dl
+
+to get [the variable token snapshot of] {a pointer to a list:tokens}:
+    set entries to an empty list of string
+    for each token in tokens:
+        if token's kind = "variable":
+            append (formatted "{token's row}:{token's column}:{token's word}={token's modifiers}") to entries
+    set result to entries joined with "\n"
+    free entries
+    return result
+
+to [check editor variable] {C string:name} [on line] {integer:row} [in] {a pointer to a list:tokens} [has modifier bit] {integer:bit} [set to] {boolean:expected}:
+    for each token in tokens:
+        if ((token's row = row) and (token's word = name)) and (token's kind = "variable"):
+            check tool result (((token's modifiers bitwise and bit) != 0) = expected) reporting (formatted "{name} on line {row} has modifier mask {token's modifiers}")
+            return nothing
+    check tool result false reporting (formatted "No variable {name} on line {row}")
+
+to [test editor constant modifiers] {string:server} [in] {string:project}:
+    set path to project + "/tests/lsp/constant-modifiers.dl"
+    set source to (
+            (the string form of "to shadow {value}:\n    @intrinsic(\"store\", fixed, value)\n    @intrinsic(\"discard\", fixed)\n") +
+            "@intrinsic(\"store\", fixed, 7)\n@intrinsic(\"store\", moving, @intrinsic(\"command line argument count\"))\n" +
+            "@intrinsic(\"discard\", fixed)\n@intrinsic(\"discard\", moving)\nshadow moving\n"
+        )
+    set updated to source with "fixed, 7)" replaced by "fixed, @intrinsic(\"command line argument count\"))"
+    set client to the test LSP client for server in project
+    set bit to the editor modifier bit for "constant" in (the test token legend from client)
+    open test LSP document path containing source using client
+    set snapshot to the string form of ""
+    loop step from 0 to 4:
+        set text to updated if step = 2, else source
+        if step >= 2: send full test edit to path at version step with text using client
+        set tokens to the editor test tokens for path containing text using client
+        check editor variable "fixed" on line 5 in tokens has modifier bit bit set to (step != 2)
+        check editor variable "fixed" on line 2 in tokens has modifier bit bit set to false
+        check editor variable "moving" on line 6 in tokens has modifier bit bit set to false
+        set current to the variable token snapshot of tokens
+        if step = 0:
+            set snapshot to current
+        else if step != 2:
+            check tool result (current = snapshot) reporting current
+        free tokens
+    finish LSP test using client

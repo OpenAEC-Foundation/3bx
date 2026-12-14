@@ -1,0 +1,9 @@
+import lib/shader.dl
+
+set shade to the fragment x coordinate
+if shade > 2.0:
+    set shade to 2.0
+else if shade > 1.0:
+    set shade to 1.0
+
+set the fragment color with a red channel of shade, a green channel of shade, a blue channel of shade and an alpha channel of 1.0

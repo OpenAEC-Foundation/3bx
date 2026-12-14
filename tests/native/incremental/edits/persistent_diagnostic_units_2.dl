@@ -1,0 +1,4 @@
+to get the other form of value:
+    return value - 1 adjusted
+exposed function another:
+    execute: @intrinsic("discard", the other form of @intrinsic("command line argument count"))

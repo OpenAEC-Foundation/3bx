@@ -12,12 +12,13 @@ struct Instantiation;
 struct PatternDefinition;
 struct InferenceContext;
 
-bool compile(const std::string &path, ParseContext &context);
-bool compileBeforeTypeInference(const std::string &path, ParseContext &context);
+bool compile(const std::string &path, ParseContext &context, const std::string &resolutionRoot = {});
+bool compileBeforeTypeInference(const std::string &path, ParseContext &context, const std::string &resolutionRoot = {});
 bool finishTypeInference(ParseContext &context);
 enum class SourceLoadPurpose { Compilation, Dependencies };
 bool loadSourceFiles(
-	const std::string &path, ParseContext &context, SourceLoadPurpose purpose = SourceLoadPurpose::Compilation
+	const std::string &path, ParseContext &context, SourceLoadPurpose purpose = SourceLoadPurpose::Compilation,
+	const std::string &resolutionRoot = {}
 );
 bool analyzeSections(ParseContext &context);
 bool resolvePatterns(ParseContext &context);

@@ -1,0 +1,4 @@
+integer means: @intrinsic("type", "int")
+function [handler]:
+    execute:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "handler"))

@@ -32,6 +32,13 @@ Import directives use the configured spelling at any indentation level. Imported
 lines retain their authored indentation and source identity; a missing indented
 import reports its path at the original source columns.
 
+The configurable `run` directive resolves a source file with the same path rules
+as `import`. The child compiles in its own scope. Code generation links its entry
+and private definitions into the calling program and invokes the entry each time
+execution reaches the statement. A nonzero child exit status ends the program.
+Dependency inspection includes nested run targets, and changing a child or one of
+its inputs invalidates cached code that includes it.
+
 Each source file fixes its display URI, canonical path and internal-library
 classification when created. Matcher fingerprints, trie mutation signatures,
 import deduplication and source observations share the canonical path. A provider
@@ -501,6 +508,9 @@ Implicit declaration grouping and explicit lookup include the lifecycle body
 itself, then stop there instead of binding a same-named top-level declaration.
 Nested sections and flex replacements still share variables within that body.
 Ordinary functions retain their explicit `globals` declaration behavior.
+Implicit flex locals belong to their own expansion. Explicit enclosing declarations
+and globals remain visible. A top-level variable captured by a replacement needs
+shared storage because the replacement can expand inside another function.
 
 Pattern matching is type-agnostic. This is because we cannot easily match based on types if we do not even know whether a variable exists yet. Also, variables come from the callee to the caller (the function signature defines what is a variable), while types come from the caller to the callee (the arguments define the type).
 
@@ -1189,7 +1199,10 @@ Every generated function has one return cleanup exit. Its initialized owning slo
 released in reverse registration order after the whole body has been generated, including
 subject slots introduced after an earlier return site. A loop can initialize such a slot
 on one iteration and return before its source declaration on the next. Scoped cleanup
-clears the same initialization flags; the shared exit releases each live value once.
+clears the same initialization flags so the shared exit releases each live value once.
+Each section expansion records where its local storage begins. Nested expansions
+of the same flex release only their own locals, preserving the outer collection
+when an inner loop finishes.
 Returned owning values transfer their retained reference across that cleanup.
 
 Raw pointers are non-owning, regardless of their pointee type or pointer depth. Managed-lifecycle classification checks
@@ -1341,7 +1354,7 @@ returns and fragment kills keep their exit edges.
 The dependency archive digest and source patch are pinned in
 `metadata/SHADER_TRANSLATOR` and `tools/wgsl-translator/patches/`. Web builds
 prepare that source under `.cache/shader-translator/`; they never modify Cargo's
-shared registry. Direct Cargo builds first run `scripts/prepare_shader_translator.py`.
+shared registry. Direct Cargo builds first run `dynlex 'run scripts/prepare_shader_translator.dl'` from the checkout.
 
 LLVM expands wide arithmetic according to the selected target. The browser runtime
 provides LLVM's i128 compiler-runtime arithmetic and numeric conversion imports
@@ -1650,6 +1663,9 @@ Number rules retain their successful constraint result through this same product
 Fresh inference validates the rule intrinsic and records its diagnostics; replay
 installs the validated properties and publishes the retained diagnostics once.
 An edited provider invalidates that result through the ordinary query dependencies.
+Section identities use the source file's canonical path. Reaching the same file
+through a different import spelling preserves the IDs used by cached match and
+inference dependencies.
 Class references are keyed by stable class-section paths. Committed class
 instantiation field types and function signatures are saved with the constraint
 probe schedule. When the class declaration still has the same fields, the
@@ -1683,6 +1699,9 @@ function tree used for nested matches. Adding an unrelated pattern can therefore
 matches in unchanged calls, even when the added source line shifts their line numbers.
 Definition fingerprints use pattern content and order without absolute line numbers, so
 inserting an executable line before unchanged definitions also keeps their matches.
+A cached match that uses a subset of the overloads identifies them in file and
+source order. Replaying a match reconstructs that subset in the current endpoint
+order, so moving an import preserves file-private visibility.
 Matcher results live in content-addressed segments selected by the first byte of
 their input digest. A small index records each segment's payload key and entry
 count. Segments load on demand, and their storage owns the string views used by
@@ -2538,6 +2557,7 @@ preserving finalized literal values and other inferred expression constants.
 When their input proof still matches, another grouping trial restores those facts
 instead of inferring the variant again. Existing native variants use the same
 interface comparisons as explicit probes to invalidate or preserve their callers.
+Restoring an already available invocation checks the grouping and ambiguity results published for that scope. A checked layout also satisfies a query that required the same unchecked layout.
 Queries inside an active probe can refresh completed dependencies without starting
 another speculative probe. Native replacement bodies are activated after entry and
 exposed-function inference, outside grouping rollback. Lifecycle discovery consumes

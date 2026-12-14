@@ -1,0 +1,6 @@
+integer means: @intrinsic("type", "int")
+broken type means: 0
+to broken {broken type:value}: @intrinsic("discard", value)
+to first: @intrinsic("discard", integer)
+to second: @intrinsic("discard", integer)
+@intrinsic("discard", 0)

@@ -1,0 +1,8 @@
+integer means: @intrinsic("type", "int")
+floating-point number means: @intrinsic("type", "float")
+function {left} - {right}:
+    execute:
+        @intrinsic("return", 0)
+to consume {floating-point number:value}: @intrinsic("discard", value)
+consume 1.0
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", (4 - 2)))

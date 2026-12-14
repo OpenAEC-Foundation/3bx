@@ -1,0 +1,28 @@
+import ./native_abi.dl
+
+set suite to the C ABI suite for "json_integer64"
+set ir to the unoptimized LLVM for suite
+set lines to the ABI header lines
+add ABI alias "SIGNED_JSON_ROUND_TRIP" for "signed_JSON_round_trip_3" containing "_callable" from ir to lines
+add ABI alias "UNSIGNED_JSON_ROUND_TRIP" for "unsigned_JSON_round_trip_3" containing "_callable" from ir to lines
+write test file (suite's root + "/abi_symbols.h") containing ((lines joined with "\n") + "\n")
+free lines
+exercise the C caller for suite with threads false
+for each kind in ["signed", "unsigned"]:
+    set source to the string form of "import json.dl\n"
+    if the build target is Windows:
+        add "@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"_set_abort_behavior\", a 32 bit unsigned integer, 0 as a 32 bit unsigned integer, 3 as a 32 bit unsigned integer))\n" to source
+    add (formatted "parse \"1.5\" as JSON and set parsed to it\nset outcome to the {kind} 64 bit JSON integer read from the value of parsed\nprint line the {kind} 64 bit integer value of outcome\n") to source
+    set input to suite's root + "/" + (the string form of kind) + ".dl"
+    write test file input containing source
+    set executable to suite's root + ("/abort.exe" if the build target is Windows, else "/abort")
+    require successful command (the native ABI result from (the test command for suite's compiler in suite's root with input, "-o" and executable) using suite's chain)
+    set command to the test command for executable in suite's root
+    if not the build target is Windows:
+        set command to the test command for "/bin/sh" in suite's root with "-c", "ulimit -c 0 && exec \"$1\"", "json-getter" and executable
+    set result to the native ABI result from command using suite's chain
+    if the build target is Windows:
+        check result exited with 3
+    else:
+        check tool result ((result reports termination) and (result's termination signal = 6)) reporting (formatted "Expected SIGABRT, got {result's exit code}: {result's standard error}")
+remove test tree suite's root

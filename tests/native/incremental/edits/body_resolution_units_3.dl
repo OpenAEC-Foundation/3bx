@@ -1,0 +1,6 @@
+to combined value:
+    @intrinsic("discard", value)
+    @intrinsic("store", local, 1)
+    @intrinsic("discard", local)
+to unused: @intrinsic("discard", 0)
+combined 1

@@ -1,0 +1,13 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        box
+    members:
+        number as integer
+convert {integer:value}:
+    execute: @intrinsic("return", @intrinsic("construct", box, @intrinsic("add", value, 11)))
+function report {box:value}:
+    execute: @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", value's number))
+function run {integer:number}:
+    execute: report @intrinsic("cast", number, box)
+run @intrinsic("command line argument count")

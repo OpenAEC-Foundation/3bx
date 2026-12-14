@@ -1,0 +1,25 @@
+import ./bounded_test.dl
+
+# Each worker owns its project and finishes independently. Collect every worker
+# before reporting failure so temporary projects cannot outlive the suite.
+to get [all test workers passed for] {a pointer to a list:commands}:
+    set children to an empty list of process
+    set passed to true
+    for each command in commands:
+        launch command and set child to it
+        if child was launched:
+            append child to children
+        else:
+            write (the starting error of child) to standard error
+            write "\n" to standard error
+            set passed to false
+    for each child in children:
+        wait for child and set status to it
+        check tool result (status succeeded) reporting (status's error message)
+        print (the completed test output from child reading errors false)
+        write (the completed test output from child reading errors true) to standard error
+        if status's exit code != 0: set passed to false
+        clean up child and set cleaned to it
+        check tool result (cleaned succeeded) reporting (cleaned's error message)
+    free children
+    return passed

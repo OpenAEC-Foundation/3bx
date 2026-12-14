@@ -1,0 +1,22 @@
+import lib/platform.dl
+import lib/sort.dl
+
+to get [the IPv4 loopback address for port] {integer:port}:
+    set address to a new string buffer containing 16 bytes
+    set bytes to the data of address
+    ignore @intrinsic("call", "libc", "memset", a pointer, bytes, 0, 16 as a word sized unsigned integer)
+    if the build target is macOS:
+        store (16 as a byte) into bytes at 0
+        store (2 as a byte) into bytes at 1
+    else:
+        store (2 as a 16 bit integer) into (bytes as a pointer to a 16 bit integer) at 0
+    store ((port / 256) as a byte) into bytes at 2
+    store ((port mod 256) as a byte) into bytes at 3
+    store (127 as a byte) into bytes at 4
+    store (1 as a byte) into bytes at 7
+    return address
+
+to get [the IPv4 port in] {string:address}:
+    set high to the unsigned byte value of the character at 2 in address
+    set low to the unsigned byte value of the character at 3 in address
+    return (high * 256) + low

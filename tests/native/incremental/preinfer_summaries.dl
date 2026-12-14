@@ -1,0 +1,18 @@
+integer means: @intrinsic("type", "int")
+flex function [emit mark]:
+    replacement:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))
+function [alpha] {value}:
+    execute:
+        @intrinsic("discard", value)
+        emit mark
+function [beta]:
+    execute:
+        emit mark
+function [gamma]:
+    execute:
+        emit mark
+alpha 1
+alpha 2.0
+beta
+gamma

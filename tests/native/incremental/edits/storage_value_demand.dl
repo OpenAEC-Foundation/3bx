@@ -1,0 +1,6 @@
+function set {target} to {value}:
+    replacement:
+        @intrinsic("store", target, value)
+function consume {value}:
+    replacement:
+        @intrinsic("discard", value)

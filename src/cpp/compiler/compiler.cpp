@@ -233,7 +233,9 @@ void destroyTypeConstraintExpression(Expression *root) {
 	destroy(root);
 }
 
-bool compileBeforeTypeInference(const std::string &path, ParseContext &context, const std::function<bool()> &validation) {
+bool compileBeforeTypeInference(
+	const std::string &path, ParseContext &context, const std::function<bool()> &validation, const std::string &resolutionRoot
+) {
 	auto stageStart = std::chrono::steady_clock::now();
 	size_t stageIndex = 0;
 	auto finishStage = [&]() {
@@ -247,7 +249,7 @@ bool compileBeforeTypeInference(const std::string &path, ParseContext &context, 
 				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stageStart).count();
 	});
 	context.compilationStage = ParseContext::CompilationStage::NotStarted;
-	if (!loadSourceFiles(path, context))
+	if (!loadSourceFiles(path, context, SourceLoadPurpose::Compilation, resolutionRoot))
 		return false;
 	if (!preprocessSourceLines(context))
 		return false;
@@ -276,10 +278,10 @@ bool compileBeforeTypeInference(const std::string &path, ParseContext &context, 
 	return true;
 }
 
-bool compileBeforeTypeInference(const std::string &path, ParseContext &context) {
+bool compileBeforeTypeInference(const std::string &path, ParseContext &context, const std::string &resolutionRoot) {
 	return compileBeforeTypeInference(path, context, [&]() {
 		return validate(context);
-	});
+	}, resolutionRoot);
 }
 
 bool finishTypeInference(ParseContext &context) {
@@ -293,8 +295,8 @@ bool finishTypeInference(ParseContext &context) {
 	return true;
 }
 
-bool compile(const std::string &path, ParseContext &context) {
-	return compileBeforeTypeInference(path, context) && finishTypeInference(context);
+bool compile(const std::string &path, ParseContext &context, const std::string &resolutionRoot) {
+	return compileBeforeTypeInference(path, context, resolutionRoot) && finishTypeInference(context);
 }
 
 // step 2: analyze sections

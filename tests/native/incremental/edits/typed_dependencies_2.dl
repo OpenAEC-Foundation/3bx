@@ -1,0 +1,6 @@
+integer means: @intrinsic("type", "int")
+to helper {integer:value}:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "first"))
+to caller:
+    helper 1
+caller

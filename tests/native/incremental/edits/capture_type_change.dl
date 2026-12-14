@@ -1,0 +1,22 @@
+function set variable to value:
+    replacement:
+        @intrinsic("store", variable, value)
+        @intrinsic("set subject", variable)
+left * right means: @intrinsic("multiply", left, right)
+left + right means: @intrinsic("add", left, right)
+flex section loop while condition:
+    replacement: @intrinsic("loop while", condition)
+flex section if condition:
+    replacement: @intrinsic("if", condition)
+left < right means: @intrinsic("less than", left, right)
+to work {value}:
+    @intrinsic("store", row, 0)
+    loop while row < value:
+        @intrinsic("store", column, 0)
+        loop while column < 8:
+            if column < 4:
+                set cell to row * 64 + column
+                @intrinsic("discard", cell)
+            @intrinsic("store", column, @intrinsic("add", column, 1))
+        @intrinsic("store", row, @intrinsic("add", row, 1))
+work @intrinsic("command line argument count")

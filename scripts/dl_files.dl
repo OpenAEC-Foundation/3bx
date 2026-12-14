@@ -1,0 +1,29 @@
+import ./tool_test.dl
+import ./tool_paths.dl
+import lib/sort.dl
+
+to get [exclude repository name] {string:name}:
+    if name starts with "build": return true
+    for each excluded in [".cache", ".git", ".idea", ".vscode", ".worktrees", "node_modules"]:
+        if name = excluded: return true
+    return false
+
+to [collect DynLex files under] {string:directory} [into] {a pointer to a list:files}:
+    open the directory at directory and set listing to it
+    check tool result (listing succeeded) reporting (listing's error message)
+    loop while true:
+        read the next directory entry from listing and set entry to it
+        check tool result (entry lookup succeeded) reporting (entry's error message)
+        if entry was absent: return nothing
+        if not (exclude repository name entry's name):
+            set path to directory + "/" + (entry's name)
+            if entry is a directory:
+                if not (entry is a symbolic link): collect DynLex files under path into files
+            else if path ends with ".dl":
+                append path to files
+
+to get [the DynLex files under] {string:root}:
+    set files to an empty list of string
+    collect DynLex files under root into files
+    sort files stably in bytewise order
+    return files

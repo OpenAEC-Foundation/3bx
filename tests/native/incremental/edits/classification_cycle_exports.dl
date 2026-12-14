@@ -1,0 +1,10 @@
+flex function [alpha] value:
+    replacement:
+        @intrinsic("discard", value)
+        beta value
+flex function [beta] value:
+    replacement:
+        alpha value
+to observer value: alpha value
+[keep] item means: item
+@intrinsic("discard", 0)

@@ -1,0 +1,4 @@
+import warn_inactive_helper.dl
+integer means: @intrinsic("type", "int")
+to show value as the value: @intrinsic("discard", value)
+show 1 as the value

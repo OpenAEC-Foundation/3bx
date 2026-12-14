@@ -1,0 +1,34 @@
+import ./incremental_schedule.dl
+import lib/time.dl
+
+set args to the command line arguments
+if args' length > 0:
+    require condition (args' length = 4) reporting "Expected root, failure mode, sequence and working directory"
+    set root to the argument at 0 in args
+    set failing to the argument at 1 in args
+    set role to the argument at 2 in args
+    set directory to the argument at 3 in args
+    set managed to role = "--managed"
+    check tool result (managed or (role = "--lifecycle")) reporting role
+    check tool result (directory = ((root + "/managed-global") if managed, else root)) reporting "Wrong project directory"
+    write test file (the string form of "ready") containing role
+    set ready to false
+    loop attempt from 0 to 300:
+        if not ready:
+            set ready to ((root + "/ready") is a regular file) and ((root + "/managed-global/ready") is a regular file)
+            if not ready: sleep for 10 milliseconds
+    check tool result ready reporting "The required projects did not overlap"
+    write test file (directory + "/done") containing role
+    if role = failing: exit the program with status 17
+    exit the program with status 0
+
+set self to the running executable path
+check tool result (self succeeded) reporting (self's error message)
+for each mode in ["none", "--managed", "--lifecycle"]:
+    set root to the test directory
+    set failed to the string form of mode
+    set passed to required projects passed using (self's value) in root for root with failed
+    check tool result (passed = (failed = "none")) reporting "The required schedule lost a worker's exit status"
+    check tool result ((the test file contents at (root + "/done")) = "--lifecycle") reporting "Lifecycle did not complete"
+    check tool result ((the test file contents at (root + "/managed-global/done")) = "--managed") reporting "Managed test did not complete"
+    remove test tree root

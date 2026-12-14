@@ -1,0 +1,4 @@
+integer means: @intrinsic("type", "int")
+value means: 1
+to show {integer:value}: @intrinsic("discard", value)
+show 2

@@ -1,0 +1,42 @@
+import lib/windows_command_line.dl
+import lib/check.dl
+
+run ../../runtime/windows_command_line_limits.dl
+
+to [check UTF-16 output] {a pointer to a 16 bit unsigned integer:output} [matches] {a value:expected}:
+    loop index from 0 to (the length of expected):
+        require condition ((the item at index in output) = (the item at index in expected)) reporting "Unexpected UTF-16 command line"
+
+to [check Windows quoting of] {C string:original} [against] {a value:expected}:
+    set encoded to the UTF-16 encoding of (the string form of original)
+    require condition (encoded's success) reporting "Encoding failed"
+    set input to (the data of encoded's storage) as a pointer to a 16 bit unsigned integer
+    set size to the Windows argument end for input of length encoded's length written to (0 as a pointer to a 16 bit unsigned integer) from 0
+    require condition (size = ((the length of expected) - 1)) reporting "Incorrect quoted length"
+    set output to @intrinsic("call", "libc", "calloc", a pointer to a 16 bit unsigned integer, (size + 1) as a word sized integer, 2 as a word sized integer)
+    set end to the Windows argument end for input of length encoded's length written to output from 0
+    require condition (end = size) reporting "Quoting length differs between passes"
+    check UTF-16 output output matches expected
+    deallocate output
+
+check Windows quoting of "plain" against [112, 108, 97, 105, 110, 0]
+check Windows quoting of "" against [34, 34, 0]
+check Windows quoting of "two words" against [34, 116, 119, 111, 32, 119, 111, 114, 100, 115, 34, 0]
+check Windows quoting of "a\tb" against [34, 97, 9, 98, 34, 0]
+check Windows quoting of "a\"b" against [34, 97, 92, 34, 98, 34, 0]
+check Windows quoting of "a\\" against [97, 92, 0]
+check Windows quoting of "a \\" against [34, 97, 32, 92, 92, 34, 0]
+check Windows quoting of "a \\\\\"b" against [34, 97, 32, 92, 92, 92, 92, 92, 34, 98, 34, 0]
+check Windows quoting of "日本 🌍" against [34, 26085, 26412, 32, 55356, 57101, 34, 0]
+
+set executable to the UTF-16 encoding of (the string form of "C:\\Program Files\\risk.exe")
+set first to the string form of "日本 🌍"
+set second to the string form of ""
+set arguments to [
+    @intrinsic("construct", a native process string, the data of first, first's length as a word sized integer),
+    @intrinsic("construct", a native process string, the data of second, second's length as a word sized integer)
+]
+set output to @intrinsic("call pointer", (the function named "build the Windows command line for $ with $ counting $"), a pointer to a 16 bit unsigned integer, (the data of executable's storage) as a pointer to a 16 bit unsigned integer, (the address of arguments) as a pointer to a native process string, 2 as a word sized integer)
+require condition (output != (0 as a pointer to a 16 bit unsigned integer)) reporting "Command-line builder failed"
+check UTF-16 output output matches [34, 67, 58, 92, 80, 114, 111, 103, 114, 97, 109, 32, 70, 105, 108, 101, 115, 92, 114, 105, 115, 107, 46, 101, 120, 101, 34, 32, 34, 26085, 26412, 32, 55356, 57101, 34, 32, 34, 34, 0]
+deallocate output

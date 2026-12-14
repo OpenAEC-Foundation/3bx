@@ -1,0 +1,30 @@
+import ./tool_test.dl
+
+to [check callback source] {a value:contents} [named] {C string:name} [for diagnostic] {C string:message} [with] {string:compiler} [in] {string:project} [under] {string:root}:
+    set source to formatted "{root}/{name}.dl"
+    write test file source containing contents
+    set output to root + "/case.out"
+    set command to the test command for compiler in project with source, "-o" and output
+    set result to the test result from command
+    check result exited with 1
+    set diagnostics to (result's standard output) + (result's standard error)
+    check tool result ((diagnostics contains message) and (diagnostics contains "Error:")) reporting (formatted "{name}: expected {message}\n{diagnostics}")
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set prelude to (
+        (the string form of "import lib/callbacks.dl\n") +
+        "this argument means: @intrinsic(\"receiver\")\n" +
+        "section responder {name}:\n    declares: name\n    receiver: integer\n" +
+        "    returns: integer\n    value: @intrinsic(\"deferred body\")\n"
+    )
+set identity to prelude + "responder identity:\n    return this argument\n"
+check callback source (prelude + "responder bad:\n    return 1.5\nignore bad\n") named "return_mismatch" for diagnostic "Callback return type" with compiler in project under root
+check callback source (identity + "ignore @intrinsic(\"invoke\", identity, \"wrong\")\n") named "argument_mismatch" for diagnostic "Callback argument" with compiler in project under root
+check callback source (identity + "ignore @intrinsic(\"invoke\", identity)\n") named "argument_count" for diagnostic "Callback expects" with compiler in project under root
+check callback source "import lib/callbacks.dl\nignore @intrinsic(\"invoke\", 0 as a pointer)\n" named "raw_pointer" for diagnostic "typed callback" with compiler in project under root
+check callback source (identity + "ignore @intrinsic(\"call pointer\", identity, a floating-point number, 1)\n") named "declared_abi_mismatch" for diagnostic "Callback return type" with compiler in project under root
+remove test tree root

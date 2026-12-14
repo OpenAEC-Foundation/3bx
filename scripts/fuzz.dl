@@ -1,0 +1,170 @@
+# Mutate copies of the test corpus. Preserve binary output and the exact
+# failing input so a failure can be replayed independently of the generator.
+import ./tool_options.dl
+import ./compiler_trial.dl
+import lib/random.dl
+
+to get [a mutation choice among] {integer:count}:
+    return (a random number) mod count
+
+to get [a mutation token from] {an array:items}:
+    return the string form of (the item at (a mutation choice among (the length of items)) in items)
+
+to get [a mutation token from] {an array:items} [or code points] {an array:points}:
+    set count to the length of items
+    set choice to a mutation choice among (count + (the length of points))
+    if choice < count: return the string form of (the item at choice in items)
+    return UTF8 text for code point (the item at (choice - count) in points)
+
+to get [a noise token]:
+    set choice to a mutation choice among 32
+    if choice < 15:
+        set ascii to ["#", ":", "\"", "'", "\\", "\t", "    ", "  ", "(", ")", "[", "]", "{", "}", ","]
+        return the string form of (the item at choice in ascii)
+    set points to [0, 7, 8, 11, 12, 160, 8192, 8199, 8203, 8205, 8232, 8233, 8238, 65279, 65533, 955, 9731]
+    return UTF8 text for code point (the item at (choice - 15) in points)
+
+to get [the mutation characters of] {string:text}:
+    set chars to an empty list of string
+    set cursor to 0
+    loop while cursor < text's length:
+        set code to the UTF8 character at cursor in text
+        set next to code's next if code's valid, else (cursor + 1)
+        append (the substring of text from cursor spanning (next - cursor) bytes) to chars
+        set cursor to next
+    return chars
+
+to [mutate lines] {a pointer to a list:lines}:
+    set kind to a mutation choice among 9
+    set size to the length of lines
+    if (kind = 6) and (size < 2): return nothing
+    set index to a mutation choice among ((size - 1) if kind = 6, else size)
+    set text to the item at index in lines
+    if kind = 2:
+        insert text into lines at index index
+    else if kind = 3:
+        remove item index from lines
+        if lines is empty: append (the string form of "") to lines
+    else if kind = 5:
+        set start to 0
+        loop while (start < text's length) and ((the character at start in text) is one of 9 and 32):
+            increment start
+        if start = text's length:
+            replace item at index index in lines with (a mutation token from ["", "\t", "   ", " \t "])
+        else:
+            set indent to a mutation token from ["", " ", "  ", "   ", "\t", "\t ", " \t"] or code points [160, 8203]
+            replace item at index index in lines with (indent + (the substring of text from start spanning (text's length - start) bytes))
+    else if kind = 6:
+        set glue to a mutation token from [" ", "", "  ", "\t"] or code points [8203]
+        set following to the item at (index + 1) in lines
+        replace item at index index in lines with (text + glue + following)
+        remove item (index + 1) from lines
+    else:
+        set chars to the mutation characters of text
+        set length to the length of chars
+        if kind = 0:
+            insert (a noise token) into chars at index (a mutation choice among (length + 1))
+        else if (kind = 1) or (kind = 8):
+            set start to 0
+            if length > 0: set start to a mutation choice among length
+            set available to length - start
+            set count to 0
+            if (kind = 1) and (available > 0): set count to 1 + (a mutation choice among (8 if available > 8, else available))
+            if kind = 8: set count to a mutation choice among (1 + (10 if available > 10, else available))
+            loop count times: remove item start from chars
+            if kind = 8:
+                set token to a mutation token from ["import", "function", "flex", "@intrinsic", "loop", "if", "return", "globals:", "patterns:", "members:", "😀"] or code points [8238]
+                insert token into chars at index start
+        else if kind = 4:
+            loop remaining from length down through 2:
+                set target to a mutation choice among remaining
+                set previous to the item at target in chars
+                replace item at index target in chars with (the item at (remaining - 1) in chars)
+                replace item at index (remaining - 1) in chars with previous
+        else if (kind = 7) and (length >= 2):
+            set cut to 1 + (a mutation choice among (length - 1))
+            set tail to an empty list of string
+            loop offset from cut to length: append (the item at offset in chars) to tail
+            loop while (the length of chars) > cut: remove item ((the length of chars) - 1) from chars
+            insert (tail joined with "") into lines at index (index + 1)
+            free tail
+        replace item at index index in lines with (chars joined with "")
+        free chars
+
+to get [the mutated source for] {string:original} [after] {integer:count} [mutations]:
+    set text to ((original with "\r\n" replaced by "\n") with "\r" replaced by "\n")
+    set trailing to text ends with "\n"
+    if trailing: set text to the substring of text from 0 spanning (text's length - 1) bytes
+    set lines to text split at "\n"
+    loop count times: mutate lines lines
+    set result to lines joined with "\n"
+    free lines
+    if trailing and ((a mutation choice among 10) < 7): add "\n" to result
+    if (a mutation choice among 10) = 0: set result to (UTF8 text for code point 65279) + result
+    return result
+
+to get [the fuzz signal name for] {integer:signal}:
+    set command to a process command for "bash"
+    add "-c" as an argument to command
+    add "kill -l \"$1\"" as an argument to command
+    add "signal" as an argument to command
+    add (the string form of signal) as an argument to command
+    set result to the test result from command
+    if result's exit code = 0: return "SIG" + (result's standard output trimmed)
+    return formatted "SIG{signal}"
+
+set options to the tool options taking "--iterations --seed --mutations --timeout --compiler" and flags ""
+set root to the repository root
+set compiler to the option "--compiler" in options defaulting to (root + ("/build/dynlex.exe" if the build target is Windows, else "/build/dynlex"))
+if not (compiler is a regular file):
+    write (formatted "Compiler not found: {compiler}\n") to standard error
+    exit the program with status 2
+set compiler to the absolute test executable for compiler
+set sources to an empty list of string
+for each folder in ["games", "required", "integration"]:
+    set path to root + "/tests/" + folder
+    set entry to the file system entry at path
+    if entry is a directory: collect DynLex files under path into sources
+sort sources stably in bytewise order
+if sources is empty:
+    write "No seed .dl sources found under tests/\n" to standard error
+    exit the program with status 2
+set directory to root + "/build/fuzz"
+set entry to the file system entry at directory
+if entry was absent: make test directory directory
+set iterations to the integer option "--iterations" in options defaulting to 1000
+set seed to the 64 bit integer option "--seed" in options defaulting to ((the current time) as an integer)
+set mutations to the integer option "--mutations" in options defaulting to 8
+set timeout to the timeout milliseconds in options defaulting to 10
+free options
+seed the random number generator with (seed as a 32 bit unsigned integer)
+print line (formatted "seed={seed}\nsources={the length of sources}\niterations={iterations}\nworking_dir={directory}")
+set input to directory + "/current_input.dl"
+loop iteration from 1 through iterations:
+    set source to the item at (a mutation choice among (the length of sources)) in sources
+    set offset to root's length + 1
+    set relative to the substring of source from offset spanning (source's length - offset) bytes
+    set count to mutations + (a mutation choice among 5)
+    if count < 1: set count to 1
+    set mutated to the mutated source for (the test file contents at source) after count mutations
+    write test file input containing mutated
+    set command to the test command for compiler in root with input, "-o" and (directory + "/current_output")
+    set result to the compiler trial for command within timeout milliseconds
+    check tool result (result's launch) reporting (result's error message)
+    write test file (directory + "/last_stdout.txt") containing (result's standard output)
+    write test file (directory + "/last_stderr.txt") containing (result's standard error)
+    if (result failed) or (result's termination):
+        set crash to directory + "/crash_input.dl"
+        write test file crash containing mutated
+        set status to the string form of "status=timeout"
+        set reason to the string form of "timeout on"
+        if result's termination:
+            set signal to the fuzz signal name for (result's termination signal)
+            set status to formatted "status=signal\nsignal={signal}"
+            set reason to formatted "compiler crashed with {signal} while mutating"
+        write test file (directory + "/crash_meta.txt") containing (formatted "{status}\niteration={iteration}\nseed={seed}\nbase_source={relative}\nmutations={count}\ninput={crash}\n")
+        print line (formatted "[{iteration}/{iterations}] {reason} {relative}\nsaved crash input to {crash}")
+        exit the program with status 1
+    if (iteration = 1) or ((iteration mod 50) = 0): print line (formatted "[{iteration}/{iterations}] last source={relative} exit={result's exit code}")
+free sources
+print line "No compiler crash found."

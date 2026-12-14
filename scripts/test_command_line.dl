@@ -1,0 +1,277 @@
+import ./tool_test.dl
+
+to [check diagnostic from] {process result:result} [contains] {C string:fragment}:
+    check tool result (result's standard error contains fragment) reporting (formatted "Expected {fragment} in diagnostics: {result's standard error}")
+
+to [check clean output from] {process result:result}:
+    check tool result (result's standard error is empty) reporting (result's standard error)
+
+to [check source execution with] {string:compiler}:
+    set root to the test directory
+    set result to the test result from (the test command for compiler in root with "print", "line" and "3")
+    check result exited with 0
+    check result printed "3\n"
+    set result to the test result from (the test command for compiler in root with "print line 4")
+    check result exited with 0
+    check result printed "4\n"
+    set result to the test result from (the test command for compiler in root with "print line @intrinsic(\"source relative path\", \"data/../marker.txt\")")
+    check result exited with 0
+    set normalized to result's standard output with "\\" replaced by "/"
+    set directory to root with "\\" replaced by "/"
+    check tool result (normalized = (formatted "{directory}/marker.txt\n")) reporting normalized
+    set result to the test result from (the test command for compiler in root with "--", "print", "line" and "5")
+    check result exited with 0
+    check result printed "5\n"
+    set result to the test result from (the test command for compiler in root with "to get value doubled:\n    return value + value\nprint line 4 doubled\n")
+    check result exited with 0
+    check result printed "8\n"
+    set result to the test result from (the test command for compiler in root with "this pattern cannot resolve")
+    check result exited with 1
+    check diagnostic from result contains "<command-line>:1:"
+    require condition (not (result's standard error contains "<command-wrapper>")) reporting "Command diagnostic used the wrapper location"
+    set result to the test result from (the test command for compiler in root with "missing program.dl")
+    require condition (result's exit code != (0 as a 64 bit integer)) reporting "Missing source file succeeded"
+    check diagnostic from result contains "couldn't import main file: missing program.dl"
+    write test file (root + "/config.dl") containing "dynlex options:\n    import: \"importeer\"\n"
+    set result to the test result from (the test command for compiler in root with "print", "line" and "6")
+    check result exited with 0
+    check result printed "6\n"
+    remove test tree root
+
+to [check optimization of] {process command:command} [expecting] {integer:level}:
+    add "print line the build optimization level" as an argument to command
+    set result to the test result from command
+    check result exited with 0
+    check result printed (formatted "{level}\n")
+
+to [check optimization flags with] {string:compiler}:
+    set root to the test directory
+    check optimization of (the test command for compiler in root) expecting 2
+    check optimization of (the test command for compiler in root with "-g") expecting 2
+    check optimization of (the test command for compiler in root with "-O0") expecting 0
+    check optimization of (the test command for compiler in root with "-O1") expecting 1
+    check optimization of (the test command for compiler in root with "-O2") expecting 2
+    check optimization of (the test command for compiler in root with "-O3") expecting 3
+    check optimization of (the test command for compiler in root with "-Os") expecting 2
+    check optimization of (the test command for compiler in root with "-Oz") expecting 2
+    check optimization of (the test command for compiler in root with "-O3" and "-O0") expecting 0
+    check optimization of (the test command for compiler in root with "-O0" and "-O2") expecting 2
+    remove test tree root
+
+to [check direct program execution with] {string:compiler}:
+    set root to the test directory
+    write test file (root + "/program.dl") containing "import lib/host.dl\nprint line \"ran\"\nexit the program with status 7\n"
+    set result to the test result from (the test command for compiler in root with "run program.dl")
+    check result exited with 7
+    check result printed "ran\n"
+    open the directory at root and set listing to it
+    check tool result (listing succeeded) reporting (listing's error message)
+    read the next directory entry from listing and set entry to it
+    check tool result (entry lookup succeeded) reporting (entry's error message)
+    require condition (entry's name = "program.dl") reporting "Unexpected output file from run"
+    read the next directory entry from listing and set entry to it
+    check tool result (entry lookup succeeded) reporting (entry's error message)
+    require condition (entry was absent) reporting "Run left a file in the source directory"
+    write test file (root + "/program.dl") containing "import lib/std.dl\nset args to the command line arguments\nprint lines args' length and (the argument at 0 in args)\n"
+    set result to the test result from (the test command for compiler in root with "run program.dl", "--" and "--root dir")
+    check result exited with 0
+    check result printed "1\n--root dir\n"
+    remove test tree root
+
+to [check embedded executable with] {string:compiler}:
+    set root to the test directory
+    set sources to root + "/sources"
+    make test directory sources
+    write test file (sources + "/parent.dl") containing "run \"child with spaces.dl\"\n"
+    write test file (sources + "/child with spaces.dl") containing "import lib/std.dl\nset args to the command line arguments\nprint line the argument at 0 in args\n"
+    set output to root + ("/parent.exe" if the build target is Windows, else "/parent")
+    set command to the test command for compiler in root with "sources/parent.dl", "-o" and output
+    check (the test result from command) exited with 0
+    remove test tree sources
+    set result to the test result from (the test command for output in root with "two words")
+    check result exited with 0
+    check result printed "two words\n"
+    remove test tree root
+
+to [check embedded dependency changes with] {string:compiler}:
+    set root to the test directory
+    write test file (root + "/main.dl") containing "run child.dl\n"
+    write test file (root + "/child.dl") containing "import ./leaf.dl\n"
+    set output to root + ("/parent.exe" if the build target is Windows, else "/parent")
+    loop index from 0 to 2:
+        set number to 3 + 2 * index
+        write test file (root + "/leaf.dl") containing (formatted "import lib/std.dl\nprint line {number}\n")
+        set command to the test command for compiler in root with "main.dl", "--cache-dir", "cache", "-o" and output
+        check (the test result from command) exited with 0
+        set result to the test result from (the test command for output in root)
+        check result exited with 0
+        check result printed (formatted "{number}\n")
+    loop index from 0 to 2:
+        set child to "\n" if index = 0, else "import lib/std.dl\nprint line \"debug\"\n"
+        write test file (root + "/child.dl") containing child
+        set command to the test command for compiler in root with "main.dl", "-g", "-O0", "--emit-llvm", "--cache-dir", "cache", "-o" and "main.ll"
+        check (the test result from command) exited with 0
+        set ir to the test file contents at (root + "/main.ll")
+        require condition (ir contains "filename: \"child.dl\"") reporting "Missing embedded debug file"
+    write test file (root + "/child.dl") containing "a missing pattern\n"
+    set result to the test result from (the test command for compiler in root with "main.dl")
+    require condition (result's exit code != (0 as a 64 bit integer)) reporting "Invalid child compiled"
+    check diagnostic from result contains "child.dl:1:"
+    check diagnostic from result contains "couldn't be resolved"
+    remove test tree root
+
+to [check run source roots with] {string:compiler}:
+    set root to the test directory
+    set nested to root + "/nested"
+    set working to root + "/unrelated"
+    make test directory nested
+    make test directory working
+    set main to root + "/main.dl"
+    set binary to root + ("/parent.exe" if the build target is Windows, else "/parent.out")
+    write test file main containing "run nested/child.dl\n"
+    write test file (nested + "/child.dl") containing "import values.dl\n@intrinsic(\"return\", answer)\n"
+    write test file (root + "/values.dl") containing "answer means: 13\n"
+    write test file (working + "/values.dl") containing "answer means: 42\n"
+    set command to the test command for compiler in working with main, "--no-incremental", "-o" and binary
+    require successful command (the test result from command)
+    check (the test result from (the test command for binary in working)) exited with 13
+    set command to the test command for compiler in working with main and "--dump-dependencies"
+    set dependencies to the test result from command
+    require successful command dependencies
+    require condition (not (dependencies' standard output contains "unrelated")) reporting "Dependency inspection selected the working directory over the project"
+    remove test tree root
+
+to [check cached accessor visibility with] {string:compiler}:
+    set root to the test directory
+    write test file (root + "/public.dl") containing "class:\n    patterns: box\n    members: item\n"
+    write test file (root + "/private.dl") containing "local class:\n    patterns: hidden\n    members: item\n"
+    write test file (root + "/main.dl") containing "import order.dl\n@intrinsic(\"store\", value, @intrinsic(\"construct\", box, 5))\n@intrinsic(\"return\", the item of value)\n"
+    set binary to root + ("/result.exe" if the build target is Windows, else "/result.out")
+    loop index from 0 to 2:
+        set order to "import private.dl\nimport public.dl\n" if index = 0, else "import public.dl\nimport private.dl\n"
+        write test file (root + "/order.dl") containing order
+        set command to the test command for compiler in root with "main.dl", "--cache-dir", "cache", "-o" and binary
+        require successful command (the test result from command)
+        check (the test result from (the test command for binary in root)) exited with 5
+    remove test tree root
+
+to [check file moves with] {string:compiler}:
+    set root to the test directory
+    write test file (root + "/source.txt") containing "moved by DynLex\n"
+    set command to the test command for compiler in root with "move", "\"source.txt\"", "to" and "\"destination.txt\""
+    check (the test result from command) exited with 0
+    set entry to the file system entry at (root + "/source.txt")
+    check tool result (entry lookup succeeded) reporting (entry's error message)
+    require condition (entry was absent) reporting "Move left its source file"
+    require condition ((the test file contents at (root + "/destination.txt")) = "moved by DynLex\n") reporting "Move lost its contents"
+    set command to the test command for compiler in root with "move", "\"missing.txt\"", "to" and "\"destination.txt\""
+    set result to the test result from command
+    require condition (result's exit code != (0 as a 64 bit integer)) reporting "Moving a missing file succeeded"
+    check diagnostic from result contains "missing.txt"
+    remove test tree root
+
+to [check search errors with] {string:compiler}:
+    set root to the test directory
+    set result to the test result from (the test command for compiler in root with "find files containing \"missing\" under \".\"")
+    check result exited with 1
+    check result printed ""
+    check clean output from result
+    set result to the test result from (the test command for compiler in root with "find files containing \"x\" under \"missing\"")
+    check result exited with 2
+    check result printed ""
+    check diagnostic from result contains "missing"
+    write test file (root + "/plain.txt") containing "needle"
+    set result to the test result from (the test command for compiler in root with "find files containing \"needle\" under \"plain.txt\"")
+    check result exited with 2
+    check result printed ""
+    check diagnostic from result contains "plain.txt"
+    remove test tree root
+
+to [check matching files with] {string:compiler}:
+    set root to the test directory
+    make test directory (root + "/nested")
+    set literal to the string form of "literal@_("
+    write test file (root + "/plain.txt") containing ("before " + literal + literal)
+    set zero to a new string buffer containing 1 byte
+    store (0 as a byte) into the data of zero at 0
+    write test file (root + "/nested/binary.bin") containing (zero + literal + zero)
+    write test file (root + "/.boundary.bin") containing (("x" repeated (1048576 - 5) times) + literal)
+    write test file (root + "/absent.txt") containing "literal@_?"
+    write test file (root + "/empty.txt") containing ""
+    set result to the test result from (the test command for compiler in root with "find files containing \"literal@_(\" under \".\"")
+    check result exited with 0
+    check clean output from result
+    set paths to "\n" + result's standard output
+    require condition (paths contains "\n./plain.txt\n") reporting "Missing plain text match"
+    require condition (paths contains "\n./nested/binary.bin\n") reporting "Missing binary match"
+    require condition (paths contains "\n./.boundary.bin\n") reporting "Missing match across chunk boundary"
+    set lines to result's standard output split at "\n"
+    require condition ((the length of lines) = 4) reporting "Unexpected extra search match"
+    free lines
+    remove test tree root
+
+    set root to the test directory
+    write test file (root + "/empty.txt") containing ""
+    write test file (root + "/.hidden") containing "contents"
+    set result to the test result from (the test command for compiler in root with "find files containing \"\" under \".\"")
+    check result exited with 0
+    check clean output from result
+    set paths to result's standard output
+    require condition ((paths = "./.hidden\n./empty.txt\n") or (paths = "./empty.txt\n./.hidden\n")) reporting "Empty search omitted an empty or hidden file"
+    remove test tree root
+
+to [check POSIX search with] {string:compiler}:
+    if the build target is Windows:
+        return nothing
+    set root to the test directory
+    set file to root + "/plain"
+    write test file file containing "needle"
+    set link to root + "/link"
+    set cycle to root + "/cycle"
+    set fifo to root + "/fifo"
+    require condition (@intrinsic("call", "libc", "symlink", an integer, the data of root, the data of cycle) = 0) reporting "Could not create directory symlink"
+    require condition (@intrinsic("call", "libc", "symlink", an integer, the data of file, the data of link) = 0) reporting "Could not create file symlink"
+    require condition (@intrinsic("call", "libc", "mkfifo", an integer, the data of fifo, 384) = 0) reporting "Could not create FIFO"
+    set result to the test result from (the test command for compiler in root with "find files containing \"needle\" under \".\"")
+    check result exited with 0
+    check result printed "./plain\n"
+    check clean output from result
+    remove test tree root
+
+    set admin to whether the process has administrator privileges
+    check tool result (admin succeeded) reporting (admin's error message)
+    if admin's value:
+        return nothing
+    set root to the test directory
+    set blocked to root + "/blocked"
+    set denied to root + "/denied"
+    make test directory blocked
+    write test file denied containing "needle"
+    write test file (root + "/plain") containing "needle"
+    require condition (@intrinsic("call", "libc", "chmod", an integer, the data of blocked, 0) = 0) reporting "Could not restrict directory"
+    require condition (@intrinsic("call", "libc", "chmod", an integer, the data of denied, 0) = 0) reporting "Could not restrict file"
+    set result to the test result from (the test command for compiler in root with "find files containing \"needle\" under \".\"")
+    require condition (@intrinsic("call", "libc", "chmod", an integer, the data of blocked, 448) = 0) reporting "Could not restore directory permissions"
+    require condition (@intrinsic("call", "libc", "chmod", an integer, the data of denied, 384) = 0) reporting "Could not restore file permissions"
+    check result exited with 2
+    check result printed "./plain\n"
+    check diagnostic from result contains "./blocked"
+    check diagnostic from result contains "./denied"
+    remove test tree root
+
+set arguments to the command line arguments
+if arguments' length != 1:
+    write "Usage: test_command_line.dl COMPILER\n" to standard error
+    exit the program with status 2
+set compiler to the absolute test executable for (the argument at 0 in arguments)
+check source execution with compiler
+check optimization flags with compiler
+check direct program execution with compiler
+check embedded executable with compiler
+check embedded dependency changes with compiler
+check run source roots with compiler
+check cached accessor visibility with compiler
+check file moves with compiler
+check search errors with compiler
+check matching files with compiler
+check POSIX search with compiler

@@ -1,0 +1,95 @@
+import ./entrypoint_checks.dl
+import ./import_test.dl
+import ../tests/support/process_peer_io.dl
+
+to get [the inspected test program] {string:program} [in] {string:root} [using] {string:compiler} [under] {string:project}:
+    set main to root + "/main.dl"
+    write test file main containing program
+    return the inspected entry point main in project writing root using compiler validating with (the string form of "spirv-val") within 15000 milliseconds
+
+set args to the command line arguments
+if args' length > 1:
+    write "invalid shader interface" to standard error
+    exit the program with status 1
+set compiler to the absolute test executable for (the argument at 0 in args)
+set project to the repository root
+set root to the test directory
+set main to root + "/main.dl"
+set config to root + "/config.dl"
+set helper to root + "/helper.dl"
+require condition (existing test source (the string form of "tests/native/native_atomics/non-pointer.dl")) reporting "Missing native ABI fixture coverage"
+require condition (not (existing test source (the string form of "scripts/test_native_atomics.dl"))) reporting "Misclassified test tool"
+write test file config containing "dynlex options:\n    import: \"bring\"\n"
+write test file helper containing ""
+write test file main containing "unsupported ☃\nbring helper.dl\n"
+set data to the entry dependencies for main in project using compiler within 15000 milliseconds
+check dependency report data includes main in "sources"
+check dependency report data includes helper in "sources"
+check dependency report data includes config in "configurations"
+check dependency report data includes (project + "/lib/config.dl") in "configurations"
+check tool result ((the JSON member named "sources" in data)'s length = 2) reporting (the compact JSON form of data)
+free data
+write test file main containing "bring missing.dl\n"
+set missing to the entry dependencies for main in project using compiler within 15000 milliseconds
+check tool result ((not (the JSON boolean named "complete" in missing)) and ((the JSON text named "diagnostics" in missing) contains "import")) reporting (the compact JSON form of missing)
+free missing
+write test file config containing "dynlex options:\n    unknown option: \"value\"\n"
+write test file main containing ""
+set invalid to the entry dependencies for main in project using compiler within 15000 milliseconds
+check dependency report invalid includes config in "configurations"
+check tool result (not (the JSON boolean named "complete" in invalid)) reporting "Invalid config accepted"
+free invalid
+delete the filesystem entry at config and set deletion to it
+check tool result (deletion succeeded) reporting (deletion's error message)
+set relative to the string form of "tests/required/invalid_config/main.dl"
+set fixture to root + "/tests/required/invalid_config"
+create import directory fixture
+write test file (fixture + "/expected_diagnostics.txt") containing "expected error\n"
+require condition (expected dependency error (the string form of "expected error\n") for relative in root) reporting "Lost exact diagnostic"
+require condition (not (expected dependency error (the string form of "different error\n") for relative in root)) reporting "Accepted different diagnostic"
+require condition (not (expected dependency error (the string form of "expected error\n") for (the string form of "other.dl") in root)) reporting "Unexpected test coverage"
+
+set native to the inspected test program "import lib/shader.dl\n@intrinsic(\"return\", 0)\n" in root using compiler under project
+check tool result ((entry attempts native succeeded) and ((the accepted modes of native) contains "llvm")) reporting (the compact JSON form of native)
+free native
+set fragment to the inspected test program "function send pixel:\n    replacement:\n        @intrinsic(\"shader output\", @intrinsic(\"shader input\", \"FragCoord\"))\nsend pixel\n" in root using compiler under project
+check tool result ((entry attempts fragment succeeded) and ((the accepted modes of fragment) = "spirv-fragment")) reporting (the compact JSON form of fragment)
+free fragment
+set shader to the string form of "# DynLex entrypoint flags: --emit-spirv --shader-stage=compute\nflex section when condition:\n    replacement:\n        @intrinsic(\"if\", condition)\n"
+add "when @intrinsic(\"shader stage is\", \"vertex\"):\n    @intrinsic(\"shader output\", @intrinsic(\"shader input\", \"Position\"))\n" to shader
+add "when @intrinsic(\"shader stage is\", \"fragment\"):\n    @intrinsic(\"shader output\", @intrinsic(\"shader input\", \"FragCoord\"))\n" to shader
+set dual to the inspected test program shader in root using compiler under project
+set accepted to the accepted modes of dual
+check tool result ((entry attempts dual succeeded) and (dual's length = 4) and (accepted contains "spirv-vertex") and (accepted contains "spirv-fragment")) reporting (the compact JSON form of dual)
+free dual
+set bad to the inspected test program "@intrinsic(\"unknown operation\")\n" in root using compiler under project
+check tool result ((not (entry attempts bad succeeded)) and (bad's length = 4)) reporting "Invalid program accepted"
+loop index from 0 to 4:
+    set diagnostics to the JSON text named "diagnostics" in (the JSON value at index index in bad)
+    check tool result (diagnostics contains "unknown intrinsic") reporting diagnostics
+free bad
+set header to the fixture bytes from hex "0302230700000100000000000200000000000000"
+set bytes to header + (the fixture bytes from hex "0f00050004000000010000006d61696e00000000")
+set points to a new JSON value of kind the JSON array kind
+set detail to the shader error for bytes expecting 4 recording points
+check tool result ((detail is empty) and ((the compact JSON form of points) = "[[4,\"main\"]]")) reporting detail
+free points
+set broken to a new JSON value of kind the JSON array kind
+set error to the shader error for (header + (the fixture bytes from hex "0f000000")) expecting 4 recording broken
+check tool result (error contains "instruction") reporting error
+free broken
+write test file main containing "@intrinsic(\"return\", 0)\n"
+set location to the running executable path
+set attempts to the inspected entry point main in project writing root using compiler validating with (location's value) within 15000 milliseconds
+check tool result (((the accepted modes of attempts) = "llvm") and (not (entry attempts attempts succeeded))) reporting (the compact JSON form of attempts)
+loop index from 1 to 4:
+    set attempt to the JSON value at index index in attempts
+    check tool result ((the JSON boolean named "fatal" in attempt) and ((the JSON text named "diagnostics" in attempt) contains "invalid shader interface")) reporting (the compact JSON form of attempt)
+free attempts
+set wrong to a new JSON value of kind the JSON array kind
+set mismatch to the shader error for bytes expecting 0 recording wrong
+check tool result (mismatch contains "unexpected compiled shader") reporting mismatch
+free wrong
+set result to the test result from (the test command for compiler in project with main, "--dump-dependencies" and "--emit-llvm") within 15 seconds
+check tool result ((result's exit code != 0) and (result's standard error contains "--dump-dependencies") and (not ((main + ".ll") is a regular file))) reporting "Dependency inspection allowed codegen"
+remove test tree root

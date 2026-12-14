@@ -1,16 +1,27 @@
-import lib/process.dl
+import ../../support/process_peer_io.dl
 
-to get the binary process test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+set arguments to the command line arguments
+if arguments' length > 0:
+    require condition ((the argument at 0 in arguments) = "peer") reporting "Unknown child mode"
+    set finished to false
+    loop while not finished:
+        read a chunk from the standard input and set chunk to it
+        require condition (chunk succeeded) reporting "Could not read fixture input"
+        write fixture bytes chunk's contents to descriptor 1
+        set finished to chunk reached the end of file
+    set error to a new string buffer containing 3 bytes
+    store 69 as a byte into the data of error at 0
+    store 0 as a byte into the data of error at 1
+    store 70 as a byte into the data of error at 2
+    write fixture bytes error to descriptor 2
+    exit the program with status 0
 
 set input to a new string buffer containing 3 bytes
 store 65 as a byte into the data of input at 0
 store 0 as a byte into the data of input at 1
 store 66 as a byte into the data of input at 2
 
-set command to a process command for the binary process test interpreter
-add "-c" as an argument to command
-add "import sys; data=sys.stdin.buffer.read(); sys.stdout.buffer.write(data); sys.stderr.buffer.write(bytes([69,0,70]))" as an argument to command
+set command to the fixture child command for "peer"
 run command using input and set result to it
 
 print lines (result was launched), (result succeeded) and (result's exit code = (0 as a 64 bit integer))

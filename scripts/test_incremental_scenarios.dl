@@ -1,0 +1,547 @@
+import ./incremental_lifecycle.dl
+import ./cache_eviction_test.dl
+
+to [check rematching] in {an incremental test project:original} [with] {string:fixtures}:
+    set project to original
+    set root to project's directory
+    set rematchMain to root + "/rematch_main.dl"
+    set project's product to root + "/rematch_program"
+    set rematchSource to the test file contents at (fixtures + "/rematching.dl")
+    write test file rematchMain containing rematchSource
+    set rematchCold to the checked build of rematchMain in project expecting success true
+    check tool result ((the build counter "body_resolution_reference_visits" for rematchCold) > 0) reporting (rematchCold's statistics)
+    write test file rematchMain containing (rematchSource with "\"add\", item, user" replaced by "\"subtract\", item, user")
+    set rematchEdit to the checked build of rematchMain in project expecting success true
+    set chainMain to root + "/chain_main.dl"
+    set project's product to root + "/chain_program"
+    set chainSource to the string form of ""
+    loop index from 0 to 8:
+        add (formatted "to chain{index} item:\n    ") to chainSource
+        if index < 7:
+            add (formatted "chain{index + 1} item\n") to chainSource
+        else:
+            add "@intrinsic(\"discard\", item)\n" to chainSource
+    add "chain0 1\n" to chainSource
+    write test file chainMain containing chainSource
+    set chainCold to the checked build of chainMain in project expecting success true
+    check tool result ((the build counter "body_resolution_reference_visits" for chainCold) <= 16) reporting "failed references were rescanned every pass"
+    write test file chainMain containing (chainSource with "@intrinsic(\"discard\", item)" replaced by "@intrinsic(\"discard\", 2)")
+    set chainEdit to the cached build of chainMain in project expecting success false
+
+to [check matcher invalidation] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to project's entry
+    set source to the test file contents at (fixtures + "/../two_functions.dl")
+    set repeatedCalls to "alpha\nbeta\n" repeated 20 times
+    write test file main containing (source with "alpha\nbeta\n" replaced by repeatedCalls)
+    set initial to the cached build of main in project expecting success true
+    set unrelatedDefinition to (the string form of "to gamma: @intrinsic(\"discard\", 1)\n")
+    write test file main containing (source with "alpha\nbeta\n" replaced by (unrelatedDefinition + repeatedCalls))
+    set unrelated to the checked build of main in project expecting success true
+    check tool result ((the build counter "matcher_cache_hits" for unrelated) >= 20) reporting "unrelated new pattern invalidated unchanged calls"
+    write test file main containing (source with "alpha\nbeta\n" replaced by repeatedCalls)
+    set initial to the cached build of main in project expecting success true
+    set sameInitialDefinition to (the string form of "to apricot: @intrinsic(\"discard\", 2)\n")
+    write test file main containing (source with "alpha\nbeta\n" replaced by (sameInitialDefinition + repeatedCalls))
+    set sameInitial to the checked build of main in project expecting success true
+    check tool result ((the build counter "matcher_cache_hits" for sameInitial) >= 40) reporting "unrelated same-initial pattern invalidated cached calls"
+    write test file main containing (source with "alpha\nbeta\n" replaced by repeatedCalls)
+    set initial to the cached build of main in project expecting success true
+    write test file main containing ("@intrinsic(\"discard\", 1)\n" + (source with "alpha\nbeta\n" replaced by repeatedCalls))
+    set shifted to the checked build of main in project expecting success true
+    check tool result ((the build counter "matcher_cache_hits" for shifted) >= 20) reporting "line insertion invalidated unchanged definitions and calls"
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing ("# A new source comment must not invalidate executable code.\n" + source)
+    set commented to the checked build of main in project expecting success true
+    check tool result (the build flag "frontend_reused" for commented) reporting "comment-only edit rebuilt the frontend"
+    check tool result ((the build counter "link_ms" for commented) = 0) reporting "comment-only edit relinked an unchanged executable"
+    write test file main containing source
+    check tool result (the build flag "frontend_reused" for (the cached build of main in project expecting success true)) reporting "removing a source comment rebuilt the frontend"
+    set matcherEntries to the cache files under (root + "/cache/native-v1") starting with "matcher-"
+    for each entry in matcherEntries:
+        toggle corruption of cache entry entry
+    write test file main containing ("# Unchanged executable code should not need matcher data.\n" + source)
+    check tool result (the build flag "frontend_reused" for (the cached build of main in project expecting success true)) reporting "comment-only build read the matcher cache"
+    write test file main containing (source with "alpha\nbeta\n" replaced by "beta\nalpha\n")
+    check tool result (((the cached build of main in project expecting success false)'s diagnostics) contains "corrupt cache entry") reporting "edited build ignored matcher cache corruption"
+    for each entry in matcherEntries:
+        toggle corruption of cache entry entry
+    write test file main containing source
+    check tool result (the build flag "frontend_reused" for (the cached build of main in project expecting success true)) reporting "Matcher invalidation failed"
+    for each entry in matcherEntries:
+        remove test file entry
+    free matcherEntries
+    write test file main containing (source with "alpha\nbeta\n" replaced by "beta\nalpha\n")
+    set evicted to the checked build of main in project expecting success true
+    check tool result ((the build counter "matcher_cache_hits" for evicted) = 0) reporting "evicted matcher results were reused"
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set critical to root + "/critical.dl"
+    write test file critical containing (the test file contents at (fixtures + "/matcher_invalidation.dl"))
+    write test file main containing "import critical.dl\nalpha\n"
+    set initial to the cached build of main in project expecting success true
+    write test file critical containing ("# Comment in a used imported file.\n" + (the test file contents at critical))
+    set criticalComment to the cached build of main in project expecting success true
+    check tool result (the build flag "frontend_reused" for criticalComment) reporting "comment in a used import rebuilt the frontend"
+
+to [check diagnostic wording] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set warningHelper to root + "/warning_helper.dl"
+    set warningMain to root + "/warning_main.dl"
+    set helperSource to (the string form of "to greet: @intrinsic(\"discard\", 1)\n")
+    set warningSource to the test file contents at (fixtures + "/diagnostic_wording.dl.in")
+    write test file warningHelper containing helperSource
+    write test file warningMain containing warningSource
+    set warningCold to the cached build of warningMain in project expecting success true
+    check tool result ((warningCold's diagnostics) contains "Warning:") reporting "diagnostic dependency test produced no warning"
+    write test file warningHelper containing ("# Comment in a used file with no diagnostic ranges.\n" + helperSource)
+    set warningComment to the cached build of warningMain in project expecting success true
+    check tool result (the build flag "frontend_reused" for warningComment) reporting (warningComment's statistics)
+    check tool result ((the build counter "link_ms" for warningComment) = 0) reporting (warningComment's statistics)
+    check equivalent test builds warningComment and warningCold
+    write test file warningMain containing ("# Comment before the warning.\n" + warningSource)
+    set movedWarning to the checked build of warningMain in project expecting success true
+    check tool result (the build flag "frontend_reused" for movedWarning) reporting "shifted warning rebuilt the frontend"
+    set configWarning to (root + "/config_warning")
+    make test directory configWarning
+    set configWarningMain to configWarning + "/main.dl"
+    write test file configWarningMain containing "integer means: @intrinsic(\"type\", \"int\")\nvalue means: 1\nto show {integer:value}: @intrinsic(\"discard\", value)\nshow 2\n"
+    set configWarningFile to configWarning + "/config.dl"
+    write test file configWarningFile containing (the test file contents at (fixtures + "/diagnostic_wording_2.dl"))
+    set firstConfigWarning to the cached build of configWarningMain in project expecting success true
+    check tool result ((firstConfigWarning's diagnostics) contains "First warning for value") reporting "Diagnostic wording failed"
+    check tool result ((firstConfigWarning's diagnostics) contains "First related note") reporting "Diagnostic wording failed"
+    check tool result ((firstConfigWarning's diagnostics) contains "First suggestion.") reporting "Diagnostic wording failed"
+    set linkedOutputTime to the product timestamp at (project's product)
+    write test file configWarningFile containing (the test file contents at (fixtures + "/diagnostic_wording_3.dl"))
+    set secondConfigWarning to the checked build of configWarningMain in project expecting success true
+    check tool result (the build flag "frontend_reused" for secondConfigWarning) reporting "warning wording recompiled the frontend"
+    check tool result ((the build counter "objects_built" for secondConfigWarning) = 0) reporting "warning wording rebuilt an object"
+    check tool result ((the build counter "link_ms" for secondConfigWarning) = 0) reporting "warning wording relinked the executable"
+    check tool result ((the product timestamp at (project's product)) = linkedOutputTime) reporting "Warning wording rewrote the executable"
+    check tool result ((secondConfigWarning's diagnostics) contains "Second warning for value") reporting "Diagnostic wording failed"
+    check tool result ((secondConfigWarning's diagnostics) contains "Second related note") reporting "Diagnostic wording failed"
+    check tool result ((secondConfigWarning's diagnostics) contains "Second suggestion.") reporting "Diagnostic wording failed"
+    set originalProduct to project's product
+    set project's product to root + "/alternate"
+    if the build target is Windows: add ".exe" to project's product
+    set initial to the cached build of configWarningMain in project expecting success true
+    set alternateLinkTime to the product timestamp at (project's product)
+    write test file configWarningFile containing ((the test file contents at configWarningFile) with "Second warning" replaced by "Third warning")
+    set thirdConfigWarning to the checked build of configWarningMain in project expecting success true
+    check tool result (the build flag "frontend_reused" for thirdConfigWarning) reporting (thirdConfigWarning's statistics)
+    check tool result ((the build counter "link_ms" for thirdConfigWarning) = 0) reporting "warning wording relinked after output path changed"
+    check tool result ((the product timestamp at (project's product)) = alternateLinkTime) reporting "Changed link time"
+    check tool result ((thirdConfigWarning's diagnostics) contains "Third warning for value") reporting "Diagnostic wording failed"
+    set project's product to originalProduct
+    write test file configWarningMain containing ((the test file contents at configWarningMain) with "show 2\n" replaced by "show 3\n")
+    set codeAfterMessageEdit to the checked build of configWarningMain in project expecting success true
+    check tool result ((the build counter "matcher_cache_hits" for codeAfterMessageEdit) > 0) reporting "message edit invalidated unrelated pattern matches"
+    set errorConfigDir to (root + "/config_error")
+    make test directory errorConfigDir
+    set errorMain to errorConfigDir + "/main.dl"
+    set errorConfig to errorConfigDir + "/config.dl"
+    write test file errorMain containing "missing function\n"
+    write test file errorConfig containing "dynlex options:\n    messages:\n        unresolved pattern: \"First missing\"\n"
+    set firstError to the cached build of errorMain in project expecting success false
+    check tool result ((firstError's diagnostics) contains "First missing") reporting "Diagnostic wording failed"
+    write test file errorConfig containing "dynlex options:\n    messages:\n        unresolved pattern: \"Second missing\"\n"
+    set updatedError to the cached build of errorMain in project expecting success false
+    check tool result (the build flag "frontend_reused" for updatedError) reporting "error wording recompiled failed source"
+    check tool result ((the build counter "link_ms" for updatedError) = 0) reporting (updatedError's statistics)
+    check tool result ((updatedError's diagnostics) contains "Second missing") reporting "Diagnostic wording failed"
+    check tool result ((updatedError's diagnostics) = ((the clean build of errorMain in project expecting success false)'s diagnostics)) reporting "Diagnostic wording failed"
+    write test file errorMain containing "missing function\n@intrinsic(\"discard\", 1)\n"
+    set stillMissing to the cached build of errorMain in project expecting success false
+    check tool result ((the build counter "matcher_cache_hits" for stillMissing) >= 1) reporting "failed lookup was not reused after an unrelated edit"
+    check tool result ((stillMissing's diagnostics) = ((the clean build of errorMain in project expecting success false)'s diagnostics)) reporting "Diagnostic wording failed"
+    write test file errorMain containing "to missing function: @intrinsic(\"discard\", 1)\nmissing function\n"
+    set resolvedError to the cached build of errorMain in project expecting success true
+
+to [check imported edits] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to project's entry
+    set critical to root + "/critical.dl"
+    set repository to fixtures + "/../../../.."
+    write test file critical containing ((the test file contents at critical) + "alpha\n")
+    write test file main containing "import critical.dl\nalpha\n"
+    set initial to the cached build of main in project expecting success true
+    write test file main containing "import critical.dl\nalpha\nalpha\n"
+    set bodyEdit to the checked build of main in project expecting success true
+    check tool result ((the build counter "matcher_cache_hits" for bodyEdit) > 0) reporting "code edit did not reuse matches in an unchanged file"
+    write test file main containing "import critical.dl\nalpha\n"
+    set removedCall to the checked build of main in project expecting success true
+    check tool result ((the build counter "matcher_cache_hits" for removedCall) > 0) reporting "removed call discarded unrelated cached matches"
+    write test file main containing "import critical.dl\nto alpha: @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"other\"))\nalpha\n"
+    set addedOverload to the cached build of main in project expecting success false
+    check tool result ((addedOverload's diagnostics) = ((the clean build of main in project expecting success false)'s diagnostics)) reporting "new overload reused a stale match"
+    set dataHelper to root + "/data_helper.dl"
+    write test file dataHelper containing (the test file contents at (repository + "/tests/required/deferred_data_sections_nested/main.dl"))
+    write test file main containing "import data_helper.dl\n"
+    set initial to the cached build of main in project expecting success true
+    write test file main containing "import data_helper.dl\n@intrinsic(\"discard\", 1)\n"
+    set dataEdit to the cached build of main in project expecting success true
+    check tool result ((the build counter "matcher_cache_hits" for dataEdit) > 0) reporting "data sections disabled all matcher reuse"
+
+to [check unused bodies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to project's entry
+    set source to the test file contents at (fixtures + "/../two_functions.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"alpha\"))" replaced by "\"alpha # inside a string\"))")
+    set changedString to the checked build of main in project expecting success true
+    check tool result (not (the build flag "frontend_reused" for changedString)) reporting "comment marker inside a string was ignored"
+    check tool result ((the build counter "matcher_cache_hits" for changedString) > 0) reporting "one-line body edit invalidated unrelated matches"
+    set unusedSource to (source + "to unused:\n    @intrinsic(\"discard\", 1)\n")
+    write test file main containing unusedSource
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (unusedSource with "\"discard\", 1" replaced by "\"discard\", 2")
+    set unusedEdit to the checked build of main in project expecting success true
+    check tool result (not (the build flag "frontend_reused" for unusedEdit)) reporting "unused body edit skipped source validation"
+    check tool result (the build flag "type_inference_reused" for unusedEdit) reporting "unused body edit repeated whole-program type inference"
+    check tool result ((the build counter "link_ms" for unusedEdit) = 0) reporting "unused body edit relinked identical generated code"
+    check tool result ((the build counter "objects_built" for unusedEdit) = 0) reporting (unusedEdit's statistics)
+    set activeNoop to root + "/active_noop.dl"
+    write test file activeNoop containing "to no effect: @intrinsic(\"discard\", 1)\nno effect\n"
+    set initial to the cached build of activeNoop in project expecting success true
+    write test file activeNoop containing "to no effect: @intrinsic(\"discard\", 2)\nno effect\n"
+    set activeNoopEdit to the checked build of activeNoop in project expecting success true
+    check tool result (not (the build flag "frontend_reused" for activeNoopEdit)) reporting (activeNoopEdit's statistics)
+    check tool result ((the build counter "expression_parse_hits" for activeNoopEdit) >= 1) reporting "unchanged expression syntax was parsed again"
+    check tool result ((the build counter "objects_built" for activeNoopEdit) = 0) reporting (activeNoopEdit's statistics)
+    check tool result ((the build counter "link_ms" for activeNoopEdit) = 0) reporting "equivalent active code edit relinked the executable"
+    set captureMain to root + "/capture_reuse.dl"
+    set captureSource to (the string form of "to store value:\n    @intrinsic(\"store\", {local}, value)\n    @intrinsic(\"discard\", local)\nstore 1\n")
+    write test file captureMain containing captureSource
+    set initial to the cached build of captureMain in project expecting success true
+    write test file captureMain containing (captureSource with "store 1\n" replaced by "store 2\n")
+    set captureEdit to the checked build of captureMain in project expecting success true
+    check tool result ((the build counter "expression_parse_hits" for captureEdit) >= 2) reporting "unchanged capture syntax was parsed again"
+    write test file main containing (unusedSource with "\"discard\", 1)" replaced by "\"discard\", 2)\n    @intrinsic(\"discard\", 3)")
+    set insertedUnused to the checked build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for insertedUnused) reporting "unused body insertion repeated type inference"
+    write test file main containing unusedSource
+    set removedUnused to the checked build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for removedUnused) reporting "unused body deletion repeated type inference"
+    set inlineUnusedSource to (source + "to unused: @intrinsic(\"discard\", 1)\n")
+    write test file main containing inlineUnusedSource
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (inlineUnusedSource with "\"discard\", 1" replaced by "\"discard\", 2")
+    set inlineUnusedEdit to the checked build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for inlineUnusedEdit) reporting "inline unused body edit repeated type inference"
+    write test file main containing unusedSource
+    set full to project
+    set full's flags to "-O0 --check=all"
+    set baseline to the test build of full cached true expecting success true
+    write test file main containing (unusedSource with "@intrinsic(\"discard\", 1)" replaced by "unresolved function call")
+    set verified to the checked build of main in project expecting success true
+    set invalidUnused to the checked test build of full expecting success false
+
+to [check precedence changes] in {an incremental test project:project} [with] {string:fixtures} [expecting] {string:cleanOutput}:
+    set root to project's directory
+    set main to project's entry
+    set repository to fixtures + "/../../../.."
+    set source to the test file contents at (fixtures + "/../two_functions.dl")
+    set precedenceSource to (the string form of "function left plus right:\n    RULE: $ times $\n    replacement:\n        @intrinsic(\"add\", left, right)\nfunction left times right:\n    replacement:\n        @intrinsic(\"multiply\", left, right)\n@intrinsic(\"return\", @intrinsic(\"subtract\", 1 plus 2 times 3, EXPECTED))\n")
+    write test file main containing ((precedenceSource with "RULE" replaced by "before") with "EXPECTED" replaced by "9")
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (((precedenceSource with "RULE" replaced by "before") with "EXPECTED" replaced by "9") + "@intrinsic(\"discard\", 1)\n")
+    set unchangedPrecedence to the checked build of main in project expecting success true
+    check tool result ((the build counter "precedence_matcher_cache_hits" for unchangedPrecedence) > 0) reporting "unchanged precedence calls were not reused"
+    write test file main containing ((precedenceSource with "RULE" replaced by "after") with "EXPECTED" replaced by "7")
+    set precedenceEdit to the checked build of main in project expecting success true
+    check tool result ((the build counter "precedence_matcher_cache_hits" for precedenceEdit) = 0) reporting "changed precedence reused stale matches"
+    set packSource to (the test file contents at (repository + "/tests/required/argument_pack_capture/main.dl"))
+    set packMain to root + "/pack.dl"
+    write test file packMain containing packSource
+    set initial to the cached build of packMain in project expecting success true
+    write test file packMain containing (packSource with "count 1, 2 and 3" replaced by "count 4, 5 and 6")
+    set editedPack to the checked build of packMain in project expecting success true
+    check tool result ((the build counter "matcher_cache_hits" for editedPack) > 0) reporting "argument pack edit discarded unrelated matches"
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    remove test file (project's product)
+    check cached build (the cached build of main in project expecting success true) printed cleanOutput
+    write test file main containing (source with "\"alpha\"))" replaced by "\"gamma\"))")
+    set edited to the cached build of main in project expecting success true
+    check tool result (not (the build flag "frontend_reused" for edited)) reporting (edited's statistics)
+    check tool result (not (the build flag "type_inference_reused" for edited)) reporting "called function edit kept stale inference"
+    check tool result ((the build counter "objects_built" for edited) > 0) reporting (edited's statistics)
+
+to [check interface edits] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set outerMain to root + "/outer_edit.dl"
+    set outerLeaf to root + "/outer_leaf.dl"
+    write test file outerLeaf containing "to independent: @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"function\"))\n"
+    set outerSource to the test file contents at (fixtures + "/interface_edits.dl.in")
+    write test file outerMain containing outerSource
+    set initial to the cached build of outerMain in project expecting success true
+    write test file outerMain containing (outerSource with "\"before\"" replaced by "\"after\"")
+    set outerEdit to the checked build of outerMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for outerEdit) >= 1) reporting "top-level execution edit re-inferred independent function"
+    check tool result ((the build counter "functions_ir_reused" for outerEdit) >= 1) reporting "top-level execution edit regenerated independent function IR"
+
+    set pureMain to root + "/pure_void_edit.dl"
+    set pureSource to (the string form of "to quiet: @intrinsic(\"discard\", 1)\nto unrelated: @intrinsic(\"discard\", 2)\nquiet\nunrelated\n")
+    write test file pureMain containing pureSource
+    set initial to the cached build of pureMain in project expecting success true
+    set pureOutputTime to the product timestamp at (project's product)
+    write test file pureMain containing (pureSource with "\"discard\", 2" replaced by "\"discard\", 3")
+    set pureEdit to the checked build of pureMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for pureEdit) >= 1) reporting "unchanged pure void function was re-inferred"
+    check tool result ((the build counter "partition_ms" for pureEdit) = 0) reporting "identical IR was repartitioned"
+    check tool result ((the build counter "link_ms" for pureEdit) = 0) reporting "identical IR was repartitioned"
+    check tool result ((the product timestamp at (project's product)) = pureOutputTime) reporting "Identical code rewrote the executable"
+
+    set implicitMain to root + "/implicit_parameter_edit.dl"
+    set implicitSource to (the string form of "to accept value: @intrinsic(\"discard\", value)\naccept 1\n")
+    write test file implicitMain containing implicitSource
+    set initial to the cached build of implicitMain in project expecting success true
+    write test file implicitMain containing (implicitSource with "\"discard\", value" replaced by "\"discard\", 2")
+    set implicitRemoved to the cached build of implicitMain in project expecting success false
+    check tool result ((implicitRemoved's diagnostics) = ((the clean build of implicitMain in project expecting success false)'s diagnostics)) reporting "removing the last parameter use kept the old callable pattern"
+    write test file implicitMain containing implicitSource
+    set implicitRestored to the checked build of implicitMain in project expecting success true
+
+    set scopeMain to root + "/scope_rule_edit.dl"
+    set scopeSource to the test file contents at (fixtures + "/interface_edits_2.dl")
+    write test file scopeMain containing scopeSource
+    set initial to the cached build of scopeMain in project expecting success true
+    write test file scopeMain containing (scopeSource with "numbers are floating-point" replaced by "numbers are integer")
+    set scopeEdit to the checked build of scopeMain in project expecting success true
+    check tool result ((the build counter "functions_ir_reused" for scopeEdit) = 0) reporting "file number-rule edit retained stale function IR"
+
+to [check call dependencies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set specificMain to root + "/specific_addition.dl"
+    set specificBase to the test file contents at (fixtures + "/call_dependencies.dl")
+    set specificDefinition to (the string form of "to helper 1: @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"specific\"))\n")
+    write test file specificMain containing specificBase
+    set initial to the cached build of specificMain in project expecting success true
+    set specificBase to (specificBase with "\"general\"" replaced by "\"general edited\"")
+    write test file specificMain containing specificBase
+    check cached build (the cached build of specificMain in project expecting success true) printed "general edited\n"
+    write test file specificMain containing (specificBase + specificDefinition)
+    set specificAdded to the cached build of specificMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for specificAdded) <= 1) reporting "new specific pattern reused stale caller inference"
+    check cached build specificAdded printed "specific\n"
+    check equivalent test builds specificAdded and (the clean build of specificMain in project expecting success true)
+    write test file specificMain containing specificBase
+    set specificRemoved to the cached build of specificMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for specificRemoved) = 0) reporting "removed specific pattern reused stale caller inference"
+    check cached build specificRemoved printed "general edited\n"
+    check equivalent test builds specificRemoved and (the clean build of specificMain in project expecting success true)
+
+    set pointerMain to root + "/pointer_summary.dl"
+    set pointerSource to the test file contents at (fixtures + "/call_dependencies_2.dl")
+    write test file pointerMain containing pointerSource
+    set initial to the cached build of pointerMain in project expecting success true
+    write test file pointerMain containing (pointerSource with "\"before\"" replaced by "\"after\"")
+    set pointerEdit to the checked build of pointerMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for pointerEdit) >= 1) reporting "class-pointer signature re-inferred after unrelated edit"
+    check cached build pointerEdit printed "touch\n7\nafter\n"
+
+    set generatedClosureMain to root + "/generated_closure.dl"
+    set generatedClosureSource to the test file contents at (fixtures + "/call_dependencies_3.dl")
+    write test file generatedClosureMain containing generatedClosureSource
+    set initial to the cached build of generatedClosureMain in project expecting success true
+    write test file generatedClosureMain containing (generatedClosureSource with "\"before\"" replaced by "\"after\"")
+    set generatedClosureEdit to the checked build of generatedClosureMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for generatedClosureEdit) >= 2) reporting (generatedClosureEdit's statistics)
+    check tool result ((the build counter "functions_ir_reused" for generatedClosureEdit) >= 4) reporting (generatedClosureEdit's statistics)
+    check tool result ((the build counter "objects_reused" for generatedClosureEdit) >= 1) reporting (generatedClosureEdit's statistics)
+    check tool result ((generatedClosureEdit's output) contains "8\n") reporting "reused callable wrapper returned the wrong value"
+    write test file generatedClosureMain containing ((the test file contents at generatedClosureMain) with "\"released\"" replaced by "\"released again\"")
+    set lifecycleEdit to the checked build of generatedClosureMain in project expecting success true
+    check tool result ((lifecycleEdit's output) contains "released again\n") reporting "changed lifecycle body was not executed"
+    write test file generatedClosureMain containing ((the test file contents at generatedClosureMain) with "\"add\", value, 1" replaced by "\"add\", value, 2")
+    set callableEdit to the checked build of generatedClosureMain in project expecting success true
+    check tool result ((the build counter "preinferred_instantiations" for callableEdit) >= 1) reporting (callableEdit's statistics)
+    check tool result ((callableEdit's output) contains "9\n") reporting "changed callable returned a stale value"
+
+    set recursiveMain to root + "/recursive_dependency.dl"
+    set recursiveSource to the test file contents at (fixtures + "/call_dependencies_4.dl")
+    write test file recursiveMain containing recursiveSource
+    set initial to the cached build of recursiveMain in project expecting success true
+    write test file recursiveMain containing (recursiveSource with "\"before\"" replaced by "\"after\"")
+    set recursiveEdit to the checked build of recursiveMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for recursiveEdit) >= 1) reporting (recursiveEdit's statistics)
+    check tool result ((the build counter "functions_ir_reused" for recursiveEdit) >= 2) reporting "unchanged recursive IR closure was invalidated"
+
+    set typeNameMain to root + "/type_argument_names.dl"
+    set typeNameSource to the test file contents at (fixtures + "/call_dependencies_5.dl")
+    write test file typeNameMain containing typeNameSource
+    set initial to the cached build of typeNameMain in project expecting success true
+    write test file typeNameMain containing (typeNameSource with "\"before\"" replaced by "\"after\"")
+    set typeNameEdit to the checked build of typeNameMain in project expecting success true
+    set llvmOutput to (root + "/type_argument_names.ll")
+    set command to the test command for (project's compiler) in root with typeNameMain, "--emit-llvm", "-O0", "-o" and llvmOutput
+    require successful command (the test result from command within 120 seconds)
+    set llvmText to (the test file contents at llvmOutput)
+    check tool result (llvmText contains "_ct_destination_bool") reporting "distinct compile-time type arguments received colliding LLVM names"
+    check tool result (llvmText contains "_ct_destination_i32") reporting "distinct compile-time type arguments received colliding LLVM names"
+
+to [check typed dependencies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set firstHelper to root + "/first_helper.dl"
+    set secondHelper to root + "/second_helper.dl"
+    set twoCaller to root + "/two_caller.dl"
+    write test file firstHelper containing (the test file contents at (fixtures + "/typed_dependencies.dl"))
+    write test file secondHelper containing "to second helper: @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"second\"))\n"
+    write test file twoCaller containing "import first_helper.dl\nimport second_helper.dl\nto caller:\n    first helper\n    second helper\ncaller\n"
+    set initial to the cached build of twoCaller in project expecting success true
+    write test file firstHelper containing ((the test file contents at firstHelper) with "\"first\"" replaced by "\"updated first\"")
+    write test file secondHelper containing ((the test file contents at secondHelper) with "\"second\"" replaced by "\"updated second\"")
+    set twoFileEdit to the checked build of twoCaller in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for twoFileEdit) >= 1) reporting (twoFileEdit's statistics)
+    check tool result ((the build counter "functions_ir_reused" for twoFileEdit) >= 1) reporting "two callee edits regenerated the caller IR"
+
+    set typedDependency to root + "/typed_dependency.dl"
+    set typedDependencySource to the test file contents at (fixtures + "/typed_dependencies_2.dl")
+    write test file typedDependency containing typedDependencySource
+    set initial to the cached build of typedDependency in project expecting success true
+    write test file typedDependency containing (typedDependencySource with "\"first\"" replaced by "\"updated\"")
+    set typedDependencyEdit to the checked build of typedDependency in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for typedDependencyEdit) >= 1) reporting "typed callee edit re-inferred caller"
+    check tool result ((the build counter "functions_ir_reused" for typedDependencyEdit) >= 1) reporting "typed callee edit regenerated caller IR"
+
+    set multiDependency to root + "/multi_dependency.dl"
+    set multiDependencySource to the test file contents at (fixtures + "/typed_dependencies_3.dl")
+    write test file multiDependency containing multiDependencySource
+    set initial to the cached build of multiDependency in project expecting success true
+    write test file multiDependency containing (multiDependencySource with "\"before\"" replaced by "\"after\"")
+    set multiDependencyEdit to the checked build of multiDependency in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for multiDependencyEdit) >= 1) reporting "multi-instantiation callee edit re-inferred caller"
+    check tool result ((the build counter "functions_ir_reused" for multiDependencyEdit) >= 1) reporting "multi-instantiation callee edit regenerated caller IR"
+
+    set invalidDependency to root + "/invalid_dependency.dl"
+    set invalidDependencySource to the test file contents at (fixtures + "/typed_dependencies_4.dl")
+    write test file invalidDependency containing invalidDependencySource
+    set initial to the cached build of invalidDependency in project expecting success true
+    write test file invalidDependency containing (invalidDependencySource with "to caller:" replaced by "    @intrinsic(\"add\", 1, \"x\")\nto caller:")
+    check tool result (((the cached build of invalidDependency in project expecting success false)'s diagnostics) = ((the clean build of invalidDependency in project expecting success false)'s diagnostics)) reporting "failed early inference duplicated or changed the diagnostic"
+
+    set libraryMain to root + "/library_main.dl"
+    set librarySource to the test file contents at (fixtures + "/typed_dependencies_5.dl")
+    write test file libraryMain containing librarySource
+    set initial to the cached build of libraryMain in project expecting success true
+    write test file libraryMain containing (librarySource with "\"discard\", 1)" replaced by "\"discard\", 2)")
+    set libraryEdit to the checked build of libraryMain in project expecting success true
+    check tool result ((the build counter "functions_ir_reused" for libraryEdit) > 0) reporting "external-call function IR was regenerated"
+
+to [check layout and globals] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set classMain to root + "/class_main.dl"
+    set classSource to the test file contents at (fixtures + "/layout_and_globals.dl")
+    write test file classMain containing classSource
+    set initial to the cached build of classMain in project expecting success true
+    write test file classMain containing (classSource with "\"alpha\"))" replaced by "\"changed\"))")
+    set classEdit to the checked build of classMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for classEdit) >= 1) reporting "class program re-inferred unchanged function"
+    check tool result ((the build counter "functions_ir_reused" for classEdit) >= 1) reporting "class program regenerated unchanged function IR"
+
+    set argumentMain to root + "/argument_main.dl"
+    set argumentSource to the test file contents at (fixtures + "/layout_and_globals_2.dl")
+    write test file argumentMain containing argumentSource
+    set initial to the cached build of argumentMain in project expecting success true
+    write test file argumentMain containing (argumentSource with "\"alpha\"))" replaced by "\"changed\"))")
+    set argumentEdit to the checked build of argumentMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for argumentEdit) >= 1) reporting "typed argument function was re-inferred"
+    check tool result ((the build counter "functions_ir_reused" for argumentEdit) >= 1) reporting "typed argument function IR was regenerated"
+
+    set resultMain to root + "/result_main.dl"
+    set resultSource to the test file contents at (fixtures + "/layout_and_globals_3.dl")
+    write test file resultMain containing resultSource
+    set initial to the cached build of resultMain in project expecting success true
+    write test file resultMain containing (resultSource with "\"alpha\"))" replaced by "\"changed\"))")
+    set resultEdit to the checked build of resultMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for resultEdit) >= 1) reporting "runtime result function was re-inferred"
+    check tool result ((the build counter "functions_ir_reused" for resultEdit) >= 1) reporting "runtime result function IR was regenerated"
+
+    set warningCodeMain to root + "/warning_code_main.dl"
+    set warningCodeSource to the test file contents at (fixtures + "/layout_and_globals_4.dl")
+    write test file warningCodeMain containing warningCodeSource
+    set warningCold to the cached build of warningCodeMain in project expecting success true
+    check tool result ((warningCold's diagnostics) contains "Warning:") reporting "Layout and globals failed"
+    write test file warningCodeMain containing ("# inserted before a warning\n" + warningCodeSource)
+    set warningComment to the checked build of warningCodeMain in project expecting success true
+    check tool result (the build flag "frontend_reused" for warningComment) reporting "comment shifted a warning but rebuilt the frontend"
+    write test file warningCodeMain containing ("# first comment\n# second comment\n" + warningCodeSource)
+    set warningCommentAgain to the checked build of warningCodeMain in project expecting success true
+    check tool result (the build flag "frontend_reused" for warningCommentAgain) reporting "a second comment edit rebuilt the frontend"
+    write test file warningCodeMain containing (warningCodeSource with "\"alpha\"))" replaced by "\"changed\"))")
+    set warningEdit to the checked build of warningCodeMain in project expecting success true
+    check tool result ((the build counter "functions_ir_reused" for warningEdit) >= 1) reporting "warning disabled safe function IR reuse"
+
+    set globalMain to root + "/global_main.dl"
+    set globalSource to the test file contents at (fixtures + "/layout_and_globals_5.dl")
+    write test file globalMain containing globalSource
+    set initial to the cached build of globalMain in project expecting success true
+    write test file globalMain containing (globalSource with "\"other\"))" replaced by "\"changed\"))")
+    set globalEdit to the checked build of globalMain in project expecting success true
+    check tool result ((the build counter "functions_ir_reused" for globalEdit) >= 1) reporting "unchanged global reader IR was regenerated"
+    write test file globalMain containing (((the test file contents at globalMain) with "counter, 1)" replaced by "counter, 2)") with "read state, 1)" replaced by "read state, 2)")
+    set globalInitializerEdit to the checked build of globalMain in project expecting success true
+    check tool result ((the build counter "functions_ir_reused" for globalInitializerEdit) >= 2) reporting "runtime global value edit regenerated a reader whose global type stayed unchanged"
+
+    set indirectGlobalMain to root + "/indirect_global_main.dl"
+    set indirectGlobalSource to the test file contents at (fixtures + "/layout_and_globals_6.dl")
+    write test file indirectGlobalMain containing indirectGlobalSource
+    set initial to the cached build of indirectGlobalMain in project expecting success true
+    write test file indirectGlobalMain containing (indirectGlobalSource with "\"old\"" replaced by "\"new\"")
+    set verified to the checked build of indirectGlobalMain in project expecting success true
+
+    set writerMain to root + "/writer_main.dl"
+    set writerSource to the test file contents at (fixtures + "/layout_and_globals_7.dl")
+    write test file writerMain containing writerSource
+    set initial to the cached build of writerMain in project expecting success true
+    write test file writerMain containing (writerSource with "\"alpha\"))" replaced by "\"changed\"))")
+    set writerEdit to the checked build of writerMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for writerEdit) >= 1) reporting "global writer was re-inferred"
+    check tool result ((the build counter "functions_ir_reused" for writerEdit) >= 1) reporting "global writer IR was regenerated"
+
+    set classWriterMain to root + "/class_writer_main.dl"
+    set classWriterSource to the test file contents at (fixtures + "/layout_and_globals_8.dl")
+    write test file classWriterMain containing classWriterSource
+    set initial to the cached build of classWriterMain in project expecting success true
+    write test file classWriterMain containing (classWriterSource with "\"alpha\"))" replaced by "\"changed\"))")
+    set classWriterEdit to the checked build of classWriterMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for classWriterEdit) >= 1) reporting "class global writer was re-inferred"
+
+to [check option changes] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set repository to fixtures + "/../../../.."
+    for each flag in ["-O2", "-g", "-ffast-math", "--trace-execution"]:
+        set project's flags to formatted "-O0 {flag}"
+        set changed to the checked test build of project expecting success true
+        check frontend reuse for changed is false
+        set reused to the test build of project cached true expecting success true
+        check frontend reuse for reused is true
+        check tool result ((the build counter "objects_built" for reused) = 0) reporting (reused's statistics)
+        check equivalent test builds reused and changed
+        if ((the string form of flag) = "-g") and (the build target is Linux):
+            set compiler to project's compiler
+            set command to the test command for compiler in repository with "-O0", "run", "scripts/test_debug_info.dl", "--", repository, compiler and (project's product)
+            require successful command (the test result from command within 120 seconds)
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+set original to the original build before lifecycle edits in project from (the test file contents at (fixtures + "/../two_functions.dl"))
+check rematching in project with fixtures
+check matcher invalidation in project with fixtures
+check diagnostic wording in project with fixtures
+check imported edits in project with fixtures
+check unused bodies in project with fixtures
+check precedence changes in project with fixtures expecting (original's output)
+check interface edits in project with fixtures
+check call dependencies in project with fixtures
+check typed dependencies in project with fixtures
+check layout and globals in project with fixtures
+check option changes in project with fixtures
+remove test tree root

@@ -1,0 +1,6 @@
+number means: @intrinsic("type", "int", 32)
+function {left} - {right}:
+    replacement: @intrinsic("subtract", left, right)
+function {value} adjusted:
+    execute: @intrinsic("return", @intrinsic("add", value, 1))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "int", 32), 1, "%d\n", @intrinsic("cast", @intrinsic("cast", @intrinsic("command line argument count"), number) - @intrinsic("cast", 1, number) adjusted, @intrinsic("type", "int", 32))))

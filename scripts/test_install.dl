@@ -1,0 +1,162 @@
+import ../tests/release/release_test.dl
+import ./bounded_test.dl
+import lib/json.dl
+
+to [check installer file] {string:path} [equals] {a value:expected}:
+    set actual to the test file contents at path
+    check tool result (actual = expected) reporting (formatted "Unexpected contents of {path}: {actual}")
+
+to [link installer fixture] {string:target} [at] {string:path} [in] {string:root}:
+    require successful command (the test result from (the test command for "cmake" in root with "-E", "create_symlink", target and path))
+
+to get [the isolated installer command in] {string:root} [for] {string:project}:
+    set bin to root + "/bin"
+    make test directory bin
+    link installer fixture (the absolute test executable for (the string form of "sed")) at (bin + "/sed") in root
+    write release test executable (bin + "/dirname") containing "#!/bin/bash\nvalue=$1\nprintf '%s\\n' \"${value%/*}\"\n"
+    set command to the test command for (the absolute test executable for (the string form of "bash")) in root with (project + "/scripts/install.sh")
+    set environment variable "PATH" of command to bin
+    set environment variable "RUSTUP_LOG" of command to (root + "/rustup.log")
+    return command
+
+to [write installer logger] {string:path} [using] {C string:variable}:
+    write release test executable path containing ("#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"$" + (the string form of variable) + "\"\n")
+
+to [check Rust installation in] {string:root}:
+    check installer file (root + "/rustup.log") equals "toolchain install 1.87.0 --profile minimal --target wasm32-unknown-unknown\n"
+
+to [check Linux installer for] {C string:manager} [requiring] {C string:packages} [in project] {string:project}:
+    set root to the test directory
+    set bin to root + "/bin"
+    set command to the isolated installer command in root for project
+    write release test executable (bin + "/uname") containing "#!/bin/bash\nprintf 'Linux\\n'\n"
+    write release test executable (bin + "/" + (the string form of manager)) containing "#!/bin/bash\nexit 0\n"
+    write installer logger (bin + "/sudo") using "SUDO_LOG"
+    set cargo to root + "/cargo"
+    if manager = "dnf":
+        make test directory cargo
+        make test directory (cargo + "/bin")
+        write installer logger (bin + "/rustup-init") using "RUSTUP_INIT_LOG"
+        write installer logger (cargo + "/bin/rustup") using "RUSTUP_LOG"
+    else:
+        write installer logger (bin + "/rustup") using "RUSTUP_LOG"
+    set environment variable "CARGO_HOME" of command to cargo
+    set environment variable "SUDO_LOG" of command to (root + "/sudo.log")
+    set environment variable "RUSTUP_INIT_LOG" of command to (root + "/rustup-init.log")
+    unset environment variable "GITHUB_PATH" of command
+    require successful command (the test result from command within 10 seconds)
+    set log to the test file contents at (root + "/sudo.log")
+    set lines to log split at "\n"
+    set count to 0
+    for each line in lines:
+        set words to " " + line + " "
+        if (words contains " install ") or (line starts with "pacman "):
+            increment count
+            set required to ((the string form of packages) + " binutils rustup spirv-tools") split at " "
+            for each package in required:
+                check tool result (words contains (" " + package + " ")) reporting (formatted "Missing {package} in {line}")
+            free required
+            for each removed in ["libgl-dev", "libglvnd", "mesa-libGL-devel", "Mesa-libGL-devel"]:
+                check tool result (not (words contains (" " + (the string form of removed) + " "))) reporting line
+    free lines
+    check tool result (count = 1) reporting log
+    check Rust installation in root
+    if manager = "dnf":
+        check installer file (root + "/rustup-init.log") equals "-y --no-modify-path --profile minimal --default-toolchain none\n"
+    remove test tree root
+
+to [check macOS installer in project] {string:project} [with cache] {boolean:cached} [rustup] {boolean:rust} [compiler] {C string:active} [and bootstrap] {boolean:bootstrap}:
+    set root to the test directory
+    set bin to root + "/bin"
+    set command to the isolated installer command in root for project
+    set llvm to root + "/opt/llvm@20/bin"
+    set rustbin to root + "/opt/rustup/bin"
+    make test directory (root + "/opt")
+    make test directory (root + "/opt/llvm@20")
+    make test directory llvm
+    make test directory (root + "/opt/rustup")
+    make test directory rustbin
+    write release test executable (llvm + "/llvm-config") containing "#!/bin/bash\nprintf '20.1.8\\n'\n"
+    set version to "21.1.8" if active = "generic", else "20.1.8"
+    set suffix to "-20" if active = "versioned", else ""
+    for each tool in ["clang", "clang++"]:
+        set binary to llvm + "/" + (the string form of tool)
+        write release test executable binary containing (formatted "#!/bin/bash\nprintf 'clang version {version}\\n'\n")
+        if active != "none": link installer fixture binary at (bin + "/" + (the string form of tool) + (the string form of suffix)) in root
+    write installer logger (rustbin + "/rustup") using "RUSTUP_LOG"
+    if rust: write installer logger (bin + "/rustup") using "RUSTUP_LOG"
+    write release test executable (bin + "/uname") containing "#!/bin/bash\nif [[ \"${1-}\" == -m ]]; then echo arm64; else echo Darwin; fi\n"
+    write release test executable (bin + "/brew") containing (the test file contents at (project + "/tests/release/fixtures/brew.sh"))
+    for each tool in ["cmake", "go"]:
+        write release test executable (bin + "/" + (the string form of tool)) containing "#!/bin/bash\nexit 0\n"
+    if cached: write release test executable (bin + "/ccache") containing "#!/bin/bash\nexit 0\n"
+    write release test executable (bin + "/node") containing "#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"$BOOTSTRAP_LOG\"\nprintf '%s\\n' \"$MOCK_ROOT/opt/llvm@20\"\n"
+    write release test executable (bin + "/git") containing "#!/bin/bash\nexit 1\n"
+    write release test executable (bin + "/cut") containing "#!/bin/bash\nIFS=. read -r first remainder\nprintf '%s\\n' \"$first\"\n"
+    set environment variable "BREW_LOG" of command to (root + "/brew.log")
+    set environment variable "BOOTSTRAP_LOG" of command to (root + "/bootstrap.log")
+    set environment variable "MOCK_BOOTSTRAP_INSTALLED" of command to ("yes" if bootstrap, else "no")
+    set environment variable "GITHUB_ENV" of command to (root + "/github-env")
+    set environment variable "GITHUB_PATH" of command to (root + "/github-path")
+    set environment variable "LIBRARY_PATH" of command to "/existing/lib"
+    set environment variable "MOCK_ROOT" of command to root
+    for each variable in ["DYNLEX_LLVM_BOOTSTRAP_CC", "DYNLEX_LLVM_BOOTSTRAP_CXX", "HOMEBREW_NO_INSTALL_UPGRADE"]:
+        unset environment variable variable of command
+    require successful command (the test result from command within 10 seconds)
+    set log to the test file contents at (root + "/brew.log")
+    set packages to "install nlohmann-json freetype glfw vulkan-loader molten-vk " + (the string form of ("" if rust, else "rustup ")) + "spirv-tools ninja"
+    set lines to log split at "\n"
+    set installs to 0
+    for each line in lines:
+        if line starts with "install ":
+            check tool result (line = packages) reporting log
+            increment installs
+    free lines
+    check tool result ((installs = 1) and (log contains "\ninstall-upgrade=\n")) reporting log
+    set compilerDir to bin if active != "none", else llvm
+    set rustDir to bin if rust, else rustbin
+    check installer file (root + "/github-path") equals (formatted "{compilerDir}\n{rustDir}\n")
+    set libraryPaths to (formatted "{root}/opt/glfw/lib:{root}/opt/freetype/lib:{root}/opt/vulkan-loader/lib:{root}/homebrew/lib:/existing/lib")
+    check installer file (root + "/github-env") equals (formatted "LIBRARY_PATH={libraryPaths}\nDYNLEX_LLVM_BOOTSTRAP_CC={compilerDir}/clang{suffix}\nDYNLEX_LLVM_BOOTSTRAP_CXX={compilerDir}/clang++{suffix}\n")
+    check Rust installation in root
+    set scriptLog to root + "/bootstrap.log"
+    if bootstrap:
+        set logFile to the file system entry at scriptLog
+        check tool result (logFile lookup succeeded) reporting (logFile's error message)
+        check tool result (logFile was absent) reporting scriptLog
+    else:
+        check tool result ((the test file contents at scriptLog) contains "install-macos-bootstrap.mjs arm64 ") reporting scriptLog
+    remove test tree root
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+parse (the test file contents at (project + "/vcpkg.json")) as JSON and set manifest to it
+check tool result (manifest succeeded) reporting "Invalid vcpkg manifest"
+set dependencies to the JSON member named "dependencies" in (the value of manifest)
+set found to false
+loop index from 0 to (the number of JSON items in dependencies):
+    set item to the JSON value at index index in dependencies
+    if item's kind = the JSON object kind:
+        if (the JSON text named "name" in item) = "spirv-tools":
+            set features to the JSON member named "features" in item
+            check tool result ((the number of JSON items in features) = 1) reporting "Unexpected spirv-tools feature count"
+            check tool result ((the JSON text at index 0 in features) = "tools") reporting "Expected pinned validator tools"
+            set found to true
+free manifest
+check tool result found reporting "Missing spirv-tools dependency"
+set installer to the test file contents at (project + "/scripts/install.ps1")
+check tool result (installer contains "$spirvToolsDir = Join-Path $windowsRoot \"tools\\spirv-tools\"") reporting "Missing Windows validator directory"
+check tool result (installer contains "Add-GitHubPathIfPresent -PathValue $spirvToolsDir") reporting "Missing Windows validator PATH"
+if the build target is Windows: exit the program with status 0
+check Linux installer for "apt-get" requiring "libvulkan-dev mesa-vulkan-drivers xvfb" in project project
+check Linux installer for "dnf" requiring "mesa-vulkan-drivers vulkan-loader-devel xorg-x11-server-Xvfb" in project project
+check Linux installer for "pacman" requiring "vulkan-headers vulkan-icd-loader vulkan-swrast xorg-server-xvfb" in project project
+check Linux installer for "zypper" requiring "libvulkan_lvp vulkan-devel xorg-x11-server-Xvfb" in project project
+for each cached in [false, true]:
+    for each rust in [false, true]:
+        check macOS installer in project project with cache cached rustup rust compiler "none" and bootstrap true
+for each active in ["versioned", "generic"]:
+    check macOS installer in project project with cache false rustup true compiler active and bootstrap true
+check macOS installer in project project with cache false rustup true compiler "none" and bootstrap false
+require successful command (the test result from (the test command for "node" in project with "--test" and (project + "/tests/release/macos_bootstrap.mjs")) within 10 seconds)

@@ -1,0 +1,27 @@
+integer means: @intrinsic("type", "int")
+a pointer to pointee means: @intrinsic("add pointer depth", pointee)
+class:
+    patterns:
+        record
+    members:
+        next as a pointer to other record
+        value as integer
+class:
+    patterns:
+        other record
+    members:
+        next as a pointer to record
+pointer means: @intrinsic("add pointer depth", record)
+function [offset]:
+    execute: @intrinsic("return", 1)
+function [change] {integer:value} [in] {pointer:target}:
+    execute:
+        @intrinsic("store at", target, @intrinsic("construct", record, @intrinsic("cast", 0, @intrinsic("add pointer depth", other record)), @intrinsic("add", value, offset)))
+function [wrapper] {pointer:target}:
+    execute: change @intrinsic("command line argument count") in target
+exposed function [kept] {pointer:target}:
+    execute: wrapper target
+@intrinsic("store", box, @intrinsic("construct", record, @intrinsic("cast", 0, @intrinsic("add pointer depth", other record)), 0))
+wrapper @intrinsic("address of", box)
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", box's value))
+@intrinsic("discard", 10)

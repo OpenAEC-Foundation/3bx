@@ -1,0 +1,2 @@
+@intrinsic("store", {item}, @intrinsic("construct", sample, 7))
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", item's value)

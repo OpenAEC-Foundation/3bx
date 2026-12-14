@@ -1,0 +1,3 @@
+import unused.dl
+import value.dl
+@intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), value))

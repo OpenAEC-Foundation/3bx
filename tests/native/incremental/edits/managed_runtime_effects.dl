@@ -1,0 +1,4 @@
+    retain:
+        @intrinsic("discard", @intrinsic("lifecycle value"))
+    release:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), "released"))

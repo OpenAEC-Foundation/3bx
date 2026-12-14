@@ -15,7 +15,7 @@ case "$installation_root" in
     ;;
 esac
 
-for command in brew otool install_name_tool shasum python3; do
+for command in brew otool install_name_tool shasum; do
     if ! command -v "$command" >/dev/null 2>&1; then
         echo "Error: required macOS dependency staging command is missing: $command" >&2
         exit 1
@@ -77,7 +77,7 @@ add_root "$vulkan_source" "libvulkan.dylib"
 add_root "$moltenvk_source" "libMoltenVK.dylib"
 
 script_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-python3 "$script_directory/macos_dependency_closure.py" "$mapping_file" "$changes_file"
+"$script_directory/../build/dynlex" -O0 run "$script_directory/macos_dependency_closure.dl" -- "$mapping_file" "$changes_file"
 
 while IFS=$'\t' read -r source_path destination_name; do
     cp "$source_path" "$destination/$destination_name"

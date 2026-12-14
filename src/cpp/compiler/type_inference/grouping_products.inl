@@ -2,6 +2,11 @@ static bool sameGroupingState(const GroupingState &left, const GroupingState &ri
 	return left == right || (left && right && *left == *right);
 }
 
+static bool groupingResultMatches(const GroupingState &state, const GroupingState &output) {
+	return sameGroupingState(state, output) || (state && output && state->ambiguityChecked && !output->ambiguityChecked &&
+												state->root == output->root && state->nodes == output->nodes);
+}
+
 static bool sameGroupingResults(const GroupingProduct &left, const GroupingProduct &right) {
 	if (left.groupings.size() != right.groupings.size())
 		return false;
@@ -195,10 +200,8 @@ static void observeGroupingResult(const Instantiation &instance, InferenceContex
 		if (!transition.output)
 			continue;
 		auto state = currentGroupingState(line, &context);
-		bool checkedLater = state && transition.output && state->ambiguityChecked && !transition.output->ambiguityChecked &&
-							state->root == transition.output->root && state->nodes == transition.output->nodes;
 		requireCompilerInvariant(
-			sameGroupingState(state, transition.output) || checkedLater, "inferred grouping result changed within a trial"
+			groupingResultMatches(state, transition.output), "inferred grouping result changed within a trial"
 		);
 		recordGroupingTransition(context, line, {state, state});
 	}
@@ -220,6 +223,18 @@ bool supportsGroupingQuery(const Instantiation &instance, const InferenceContext
 	requireCompilerInvariant(instance.groupingProduct != nullptr, "inferred query has no grouping product");
 	return instance.groupingAmbiguityRequested || instance.groupingProduct->groupings.empty() ||
 		   (context && context->trial && !context->detectGroupingAmbiguity);
+}
+
+bool validateGroupingResult(
+	ParseContext &parseContext, const std::shared_ptr<const GroupingProduct> &product, InferenceContext *context
+) {
+	for (const auto &scope : product->providedInstances)
+		if (!inferenceInstanceAvailable(parseContext, scope, context))
+			return false;
+	for (const auto &[line, transition] : product->groupings)
+		if (transition.output && !groupingResultMatches(currentGroupingState(line, context), transition.output))
+			return false;
+	return true;
 }
 
 bool applyGroupingProduct(

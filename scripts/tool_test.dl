@@ -1,0 +1,70 @@
+import ./tool_support.dl
+import lib/text.dl
+import lib/filesystem.dl
+import lib/platform.dl
+
+to get [the test directory]:
+    create a temporary directory and set temporary to it
+    check tool result (temporary succeeded) reporting (temporary's error message)
+    return temporary's directory path
+
+to [remove test tree] {string:path}:
+    remove the filesystem tree at path and set removal to it
+    check tool result (removal succeeded) reporting (removal's error message)
+
+to [make test directory] {string:path}:
+    create a directory at path and set creation to it
+    check tool result (creation succeeded) reporting (creation's error message)
+
+to [write test file] {string:path} [containing] {a value:contents}:
+    write (the string form of contents) to the file at path and set written to it
+    check tool result (written succeeded) reporting (written's error message)
+
+to get [the test file contents at] {string:path}:
+    read the file at path and set result to it
+    check tool result (result succeeded) reporting (result's error message)
+    return result's contents
+
+to get [the test command for] {a value:executable} [in] {a value:directory}:
+    set command to a process command for executable
+    use directory as the working directory of command
+    return command
+
+to get [the test command for] {a value:executable} [in] {a value:directory} [with] {a value:item}:
+    set command to the test command for executable in directory
+    add item as an argument to command
+    return command
+
+function [the test command for] {a value:executable} [in] {a value:directory} [with] [{arguments:items}|{an argument pack:items}]:
+    replacement:
+        set {command} to the test command for executable in directory
+        for each {item} in items:
+            add item as an argument to command
+        command
+
+to get [the test result from] {process command:command}:
+    run command and set result to it
+    check tool result (result succeeded) reporting (result's error message)
+    set result's standard output to ((result's standard output) with "\r\n" replaced by "\n")
+    set result's standard error to ((result's standard error) with "\r\n" replaced by "\n")
+    return result
+
+to [check] {process result:result} [exited with] {integer:expected}:
+    set status to result's exit code
+    check tool result (status = (expected as a 64 bit integer)) reporting (formatted "Expected exit {expected}, got {status}: {result's standard error}")
+
+to [check] {process result:result} [printed] {a value:output}:
+    check tool result (result's standard output = output) reporting (formatted "Unexpected output: {result's standard output}{result's standard error}")
+
+to get [the absolute test executable for] {string:path}:
+    set located to the executable named path
+    check tool result (located succeeded) reporting (located's error message)
+    check tool result (located was found) reporting (formatted "Executable not found: {path}")
+    if the build target is Windows:
+        return located's value
+    set resolved to @intrinsic("call", "libc", "realpath", a C string, the data of located's value, 0 as a pointer)
+    check tool result (resolved != (0 as a C string)) reporting (formatted "Could not resolve {path}")
+    set result to a new string buffer containing (the length of resolved) bytes
+    copy (the string form of resolved) into the data of result at offset 0
+    deallocate resolved
+    return result

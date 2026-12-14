@@ -1,0 +1,4 @@
+to emit {value}:
+    @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", value)
+emit @intrinsic("command line argument count")
+@intrinsic("discard", 0)

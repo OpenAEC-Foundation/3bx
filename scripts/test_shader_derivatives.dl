@@ -1,0 +1,55 @@
+import ./shader_test.dl
+
+to get [the derivative shader for] {C string:axis} [on] {integer:lanes} [lanes]:
+    set kind to the string form of "@intrinsic(\"type\", \"float\", 32)"
+    if lanes != 1:
+        set kind to formatted "@intrinsic(\"vector\", {lanes}, {kind})"
+    set input to formatted "@intrinsic(\"shader uniform\", \"value\", 0, {kind})"
+    set derivative to formatted "@intrinsic(\"shader derivative\", \"{axis}\", {input})"
+    if lanes = 4:
+        return formatted "@intrinsic(\"shader output\", {derivative})\n"
+    set components to an empty list of string
+    loop index from 0 to 4:
+        if index = 3:
+            append (the string form of "1.0") to components
+        else if index >= lanes:
+            append (the string form of "0.0") to components
+        else if lanes = 1:
+            append (the string form of "result") to components
+        else:
+            append (formatted "@intrinsic(\"extract element\", result, {index})") to components
+    set output to components joined with ", "
+    free components
+    return "@intrinsic(\"store\", {result}, " + derivative + (formatted ")\n@intrinsic(\"shader output\", @intrinsic(\"construct\", @intrinsic(\"vector\", 4), {output}))\n")
+
+to get [the discarded derivative of] {a value:operand} [along] {C string:axis}:
+    return formatted "@intrinsic(\"discard\", @intrinsic(\"shader derivative\", {axis}, {operand}))\n"
+
+set suite to the shader test using the command line arguments
+set source to suite's root + "/main.dl"
+loop direction from 0 to 2:
+    set axis to "x" if direction = 0, else "y"
+    set instruction to " OpDPdx " if direction = 0, else " OpDPdy "
+    loop lanes from 1 to 5:
+        write test file source containing (the derivative shader for axis on lanes lanes)
+        loop optimization from 0 to 2:
+            set level to "-O0" if optimization = 0, else "-O2"
+            set assembly to the validated shader assembly for source targeting "fragment" with level in suite
+            check tool result (assembly contains instruction) reporting assembly
+
+set fixture to suite's project + "/tests/runtime/graphics_shaders/derivatives.dl"
+write test file source containing (the test file contents at fixture)
+set assembly to the validated shader assembly for source targeting "fragment" with "-O0" in suite
+check tool result ((assembly contains " OpDPdx ") and (assembly contains " OpDPdy ")) reporting assembly
+set value to the string form of "@intrinsic(\"cast\", 1.0, @intrinsic(\"type\", \"float\", 32))"
+set operation to the discarded derivative of value along "\"x\""
+reject shader source operation targeting "native" with message "only available when emitting SPIR-V" in suite
+reject shader source operation targeting "wasm" with message "only available when emitting SPIR-V" in suite
+reject shader source operation targeting "vertex" with message "only available in fragment shaders" in suite
+reject shader source operation targeting "compute" with message "only available in fragment shaders" in suite
+reject shader source (the discarded derivative of value along "\"z\"") targeting "fragment" with message "axis must be" in suite
+reject shader source (the discarded derivative of value along "0") targeting "fragment" with message "axis must be" in suite
+for each invalid in ["1", "@intrinsic(\"equal\", 1, 1)", "\"text\"", "@intrinsic(\"construct\", @intrinsic(\"vector\", 2, @intrinsic(\"type\", \"int\", 32)), 1, 2)"]:
+    reject shader source (the discarded derivative of invalid along "\"x\"") targeting "fragment" with message "float32 scalar or vector" in suite
+reject shader source (the discarded derivative of value along "@intrinsic(\"shader uniform\", \"axis\", 1, @intrinsic(\"type\", \"int\", 32))") targeting "fragment" with message "compile-time known" in suite
+remove test tree suite's root

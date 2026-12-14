@@ -1,0 +1,8 @@
+to get initial:
+    @intrinsic("return", 1)
+@intrinsic("store", shared, initial)
+function show:
+    globals: shared
+    execute:
+        @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", @intrinsic("cast", shared, @intrinsic("type", "int")))
+show

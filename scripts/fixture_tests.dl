@@ -1,0 +1,201 @@
+import ./process_watchdog.dl
+import ./tool_clock.dl
+import lib/sort.dl
+
+class:
+    patterns: [a|] fixture settings
+    members:
+        timeout as an integer
+        runtime as an integer
+        stack as an integer
+
+to get [the compile timeout in] {string:root} [defaulting to] {integer:seconds}:
+    set path to root + "/compile_timeout_seconds.txt"
+    if not (path is a regular file): return seconds
+    set text to the fixture text (the test file contents at path) without trailing 10
+    if text ends with "\r": set text to the substring of text from 0 spanning (text's length - 1) bytes
+    if (text's length > 3) or (not (text matches the regular expression described by "^[1-9][0-9]*$")): return 0
+    set value to the decimal integer in text
+    return value if value <= 300, else 0
+
+to get [the fixture options for] {string:root} [required] {boolean:required} [on Windows] {boolean:windows}:
+    set base to 10 if required, else 30
+    set seconds to the compile timeout in root defaulting to (base * (2 if windows, else 1))
+    set stack to 0
+    set path to root + "/stack_limit_kb.txt"
+    if (not windows) and (path is a regular file):
+        set text to the fixture text (the normalized fixture output for (the test file contents at path)) without trailing 10
+        if text matches the regular expression described by "^[1-9][0-9]*$":
+            set stack to the decimal integer in text
+        else:
+            set stack to the negative of 1
+    return @intrinsic("construct", a fixture settings, seconds, (15 if windows, else 5), stack)
+
+class:
+    patterns: [a|] fixture outcome
+    members:
+        success as a boolean
+        reason as a string
+        details as a string
+
+to get [a passing fixture with] {string:detail}:
+    return @intrinsic("construct", a fixture outcome, true, detail, the string form of "")
+
+to get [a failing fixture with] {string:reason} [showing] {string:text}:
+    set details to the string form of ""
+    if text is not empty: set details to "  " + text
+    return @intrinsic("construct", a fixture outcome, false, reason, details)
+
+to get [a failing fixture with] {string:reason}:
+    return a failing fixture with reason showing (the string form of "")
+
+to get [the fixture excerpt from] {string:text}:
+    if text's length <= 400: return text
+    return the substring of text from 0 spanning 400 bytes
+
+to get [the output difference between] {string:expected} [and] {string:actual}:
+    set root to the test directory
+    write test file (root + "/expected") containing (expected + "\n")
+    write test file (root + "/actual") containing (actual + "\n")
+    set command to the test command for "diff" in root with "-a", "-u", "-L", "expected", "-L", "actual", "expected" and "actual"
+    set difference to the raw test result from command within 5 seconds
+    remove test tree root
+    check difference exited with 1
+    set lines to difference's standard output split at "\n"
+    set limited to an empty list of string
+    loop index from 0 to (the length of lines):
+        if index < 40: append (the item at index in lines) to limited
+    set details to the fixture text (limited joined with "\n") without trailing 10
+    free lines
+    free limited
+    return details
+
+to get [the runtime outcome for] {watched result:result} [in] {string:directory}:
+    set status to result's status
+    set actual to the fixture text (the normalized fixture output for result's output) without trailing 10
+    if status = 124: return a failing fixture with "execution timed out" showing actual
+    if status = 125: return a failing fixture with "program terminated abnormally" showing actual
+    set failure to directory + "/expected_runtime_failure.txt"
+    if failure is a regular file:
+        set reason to (the normalized fixture output for (the test file contents at failure)) with "\n" replaced by ""
+        set code to 134
+        if reason matches the regular expression described by "^exit:[0-9]+$":
+            set text to the substring of reason from 5 spanning (reason's length - 5) bytes
+            set code to the decimal integer in text
+            if (code > 255) or (code < 0): return a failing fixture with (formatted "invalid exit status: {reason}")
+        else if reason != "abort":
+            return a failing fixture with "invalid expected_runtime_failure.txt"
+        if status = code: return a passing fixture with "expected runtime failure"
+        return a failing fixture with (formatted "expected runtime failure exit {code}, got {status}") showing actual
+    if status != 0: return a failing fixture with (formatted "runtime error, exit {status}") showing actual
+    set path to directory + "/expected.txt"
+    set expected to the string form of ""
+    if path is a regular file:
+        set expected to the fixture text (the normalized fixture output for (the test file contents at path)) without trailing 10
+    if actual = expected: return a passing fixture with ""
+    return @intrinsic("construct", a fixture outcome, false, the string form of "output mismatch", the output difference between expected and actual)
+
+to get [the fixture outcome in] {string:directory} [under] {string:project} [using] {string:compiler} [writing] {string:output} [required] {boolean:required}:
+    set source to directory + "/main.dl"
+    if not (source is a regular file): return a failing fixture with "missing main.dl"
+    set expectedPath to directory + "/expected_diagnostics.txt"
+    set declared to expectedPath is a regular file
+    set expected to the string form of ""
+    if declared: set expected to the test file contents at expectedPath
+    set normalized to the normalized diagnostics for expected in project rejecting lines true
+    if normalized failed: return a failing fixture with "invalid expected diagnostics" showing (normalized's error message)
+    set options to the fixture options for directory required required on Windows (the build target is Windows)
+    if options' timeout = 0: return a failing fixture with "invalid compile_timeout_seconds.txt"
+    if options' stack < 0: return a failing fixture with "invalid stack_limit_kb.txt"
+    if output is a regular file:
+        delete the filesystem entry at output and set removed to it
+        check tool result (removed succeeded) reporting (removed's error message)
+    set command to the command for compiler with stack limit (options' stack)
+    add source as an argument to command
+    add "-o" as an argument to command
+    add output as an argument to command
+    if required: add "--no-incremental" as an argument to command
+    set build to the watched result for command in project with empty fixture metadata within (options' timeout * 1000) milliseconds isolating false streaming false
+    set status to build's status
+    set diagnostics to the fixture text (build's output) without trailing 10
+    if status = 124: return a failing fixture with "compilation timed out"
+    if status = 125: return a failing fixture with "compiler terminated abnormally" showing diagnostics
+    if status >= 128: return a failing fixture with (formatted "compiler crashed with signal {status - 128}") showing diagnostics
+    set actual to the normalized diagnostics for diagnostics in project rejecting lines false
+    if actual's value != normalized's value:
+        set label to "diagnostics mismatch" if declared, else "unexpected diagnostics"
+        set detail to formatted "Compiler exit: {status}\n"
+        if declared: add (formatted "  Expected diagnostics: {the fixture excerpt from expected}\n") to detail
+        add (formatted "  Actual diagnostics: {the fixture excerpt from diagnostics}") to detail
+        return a failing fixture with label showing detail
+    set runnable to output is a regular file
+    if not the build target is Windows:
+        set runnable to runnable and (@intrinsic("call", "libc", "access", an integer, the data of output, 1) = 0)
+    set diagnosticOnly to declared and (not ((directory + "/expected.txt") is a regular file))
+    if (status != 0) or (not runnable):
+        if diagnosticOnly: return a passing fixture with ""
+        if not runnable: return a failing fixture with (formatted "compiler exited {status} without runnable output") showing diagnostics
+        return a failing fixture with "compilation failed" showing diagnostics
+    if diagnosticOnly: return a failing fixture with "expected compile diagnostics without runnable output, but compilation succeeded"
+    set files to the fixture metadata in directory
+    set program to a process command for output
+    set result to the watched result for program in project with files within (options' runtime * 1000) milliseconds isolating false streaming false
+    return the runtime outcome for result in directory
+
+class:
+    patterns: [a|] fixture results
+    members:
+        passed as an integer
+        failed as an integer
+        output as a string
+        failures as a string
+
+to get [the fixture results transport for] {fixture results:results}:
+    set zero to the byte string for 0
+    set text to (results' output) with zero replaced by (the string form of "\\0")
+    return formatted "{results' passed}{zero}{results' failed}{zero}0{zero}{text}{zero}{results' failures}"
+
+to get [the fixture directories in] {string:directory}:
+    open the directory at directory and set listing to it
+    check tool result (listing succeeded) reporting (listing's error message)
+    set names to an empty list of string
+    loop while true:
+        read the next directory entry from listing and set entry to it
+        check tool result (entry lookup succeeded) reporting (entry's error message)
+        if entry was absent:
+            sort names stably in bytewise order
+            return names
+        if (entry is a directory) and (not (entry's name starts with ".")): append (entry's name) to names
+
+to get [the fixture partition in] {string:project} [using] {string:compiler} [from] {string:tests} [writing] {string:directory} [for] {string:suite} [shard] {integer:shard} [of] {integer:count}:
+    check tool result (0 <= shard < count) reporting (formatted "Invalid fixture partition {shard}/{count}")
+    check tool result ((suite = "required") or (suite = "integration")) reporting (formatted "Invalid fixture suite {suite}")
+    set names to the fixture directories in tests
+    check tool result (the length of names > 0) reporting (formatted "No fixture directories in {tests}")
+    set entry to the file system entry at directory
+    if entry was absent: make test directory directory
+    set output to directory + ("/main.exe" if the build target is Windows, else "/main.out")
+    set results to @intrinsic("construct", a fixture results, 0, 0, the string form of "", the string form of "")
+    set escape to the byte string for 27
+    loop index from 0 to (the length of names):
+        if (index mod count) = shard:
+            set name to the item at index in names
+            set started to the monotonic milliseconds
+            print line (formatted "Testing {name}...")
+            ignore @intrinsic("call", "libc", "fflush", an integer, 0 as a pointer)
+            set outcome to the fixture outcome in (tests + "/" + name) under project using compiler writing output required (suite = "required")
+            set elapsed to (the monotonic milliseconds) - started
+            set label to "[0;32mPASS" if outcome's success, else "[0;31mFAIL"
+            set reason to outcome's reason
+            if reason is not empty: add ", " to reason
+            set line to formatted "{escape}{label}{escape}[0m {name} ({reason}{elapsed} ms)\n"
+            add line to results' output
+            if outcome's details is not empty: add (outcome's details + "\n") to results' output
+            if outcome's success:
+                increment results' passed
+            else:
+                increment results' failed
+                add (name + (the byte string for 0)) to results' failures
+                write line to standard error
+    free names
+    return results

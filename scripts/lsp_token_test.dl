@@ -1,0 +1,59 @@
+import ./lsp_test.dl
+
+class:
+    patterns: [an|] editor test token
+    members:
+        row as an integer
+        column as an integer
+        width as an integer
+        kind as a string
+        word as a string
+        modifiers as an integer
+
+to get [the test token legend from] {a pointer to an LSP client:client}:
+    set provider to the JSON member named "semanticTokensProvider" in client's capabilities
+    return the JSON member named "legend" in provider
+
+to get [the editor modifier bit for] {C string:name} [in] {a pointer to a JSON value:legend}:
+    set modifiers to the JSON member named "tokenModifiers" in legend
+    loop index from 0 to (the number of JSON items in modifiers):
+        if (the JSON text at index index in modifiers) = name: return 1 << index
+    check tool result false reporting (formatted "Missing semantic token modifier {name}")
+    return 0
+
+to get [the editor test tokens for] {string:path} [containing] {string:source} [using] {a pointer to an LSP client:client}:
+    set legend to the test token legend from client
+    set types to the JSON member named "tokenTypes" in legend
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for path)) to params
+    set response to the test LSP result of "textDocument/semanticTokens/full" with params using client
+    set data to the JSON member named "data" in response
+    set lines to source split at "\n"
+    set tokens to an empty list of editor test token
+    set row, column and offset to 0
+    loop while offset < (the number of JSON items in data):
+        set delta to (the JSON number at index offset in data) as an integer
+        if delta != 0:
+            add delta to row
+            set column to 0
+        add ((the JSON number at index (offset + 1) in data) as an integer) to column
+        set width to (the JSON number at index (offset + 2) in data) as an integer
+        set kind to (the JSON number at index (offset + 3) in data) as an integer
+        set modifiers to (the JSON number at index (offset + 4) in data) as an integer
+        set line to the item at row in lines
+        set start to the UTF-8 byte offset of UTF-16 position column in line
+        set end to the UTF-8 byte offset of UTF-16 position (column + width) in line
+        check tool result ((the status of start) = the text position success status) reporting line
+        check tool result ((the status of end) = the text position success status) reporting line
+        set word to (the substring of line from (start's position) spanning (end's position - start's position) bytes) trimmed
+        append @intrinsic("construct", an editor test token, row, column, width, the JSON text at index kind in types, word, modifiers) to tokens
+        add 5 to offset
+    free lines
+    free response
+    return tokens
+
+to get [the editor token on line] {integer:row} [covering column] {integer:column} [in] {a pointer to a list:tokens}:
+    for each token in tokens:
+        if (token's row = row) and ((token's column <= column) and (column < (token's column + token's width))): return token
+    check tool result false reporting (formatted "Missing semantic token at {row}:{column}")
+    return the item at 0 in tokens

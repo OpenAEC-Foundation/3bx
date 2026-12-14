@@ -1,0 +1,6 @@
+function left plus right:
+    before: $ times $
+    replacement: @intrinsic("add", left, right)
+function left times right:
+    replacement: @intrinsic("multiply", left, right)
+@intrinsic("discard", 1)

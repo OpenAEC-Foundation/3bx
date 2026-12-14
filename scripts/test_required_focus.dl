@@ -1,0 +1,101 @@
+import ./suite_test.dl
+
+to [check required suite routing in] {string:project} [with] {string:runner} [using] {string:shell}:
+    set stubs to the test file contents at (project + "/tests/native/suite/routing.sh")
+    set routing to the test runner block beginning with "run_auxiliary_test() {\n" ending before "\n}\n" in runner
+    set script to stubs + routing + "\n}\nsuite=$1; shift\nfor name; do run_auxiliary_test \"$name\" 10 true; done\n"
+    set names to (the string form of "numeric_literals class_layout llvm_optimizer compiler_identity dap_restart storage_scope_index fixture_runner process_runner_contracts incremental_compilation incremental_required_schedule incremental_cache_entries pattern_precedence associative_grouping compiler_stack timeout_output benchmark_staging incremental_regression_base incremental_regression_dependencies incremental_regression_native incremental_compilation_integration") split at " "
+    for each suite in ["required", "integration", "compiler-regressions"]:
+        set command to the test command for shell in project with "-c", script, "suite-policy" and suite
+        set expected to an empty list of string
+        for each name in names:
+            add name as an argument to command
+            set selected to (the string form of suite) = "required"
+            if name starts with "incremental_regression_": set selected to (the string form of suite) != "required"
+            else if name = "incremental_compilation_integration": set selected to (the string form of suite) = "integration"
+            if selected: append (formatted "Testing {name}...\n") to expected
+        set result to the test result from command within 10 seconds
+        require successful command result
+        check result printed (expected joined with "")
+        free expected
+    free names
+
+to [check required build budget in] {string:project} [with] {string:runner} [using] {string:shell}:
+    set root to the test directory
+    write release test executable (root + "/build.sh") containing "#!/bin/sh\nprintf 'COMPILER_BUILD:%s\\n' \"$@\"\n"
+    set preparation to the test runner block beginning with "if [[ \"$run_only\" != \"true\" ]]; then\n" ending before "\nif ! (cd \"$PROJECT_DIR\"" in runner
+    set script to (the test file contents at (project + "/tests/native/suite/timed-build.sh")) + preparation
+    loop mode from 0 to 3:
+        set runOnly to "false" if mode = 0, else "true"
+        set worker to "true" if mode = 2, else "false"
+        set command to the test command for shell in project with "-c", script, "required-boundary", (root with "\\" replaced by "/"), shell, runOnly and worker
+        set result to the test result from command within 10 seconds
+        require successful command result
+        set events to an empty list of string
+        set lines to result's standard output split at "\n"
+        for each line in lines:
+            if (line starts with "COMPILER_BUILD") or (line starts with "UNEXPECTED_PREBUILD") or (line starts with "TIMED_SUITE:"):
+                append line to events
+        free lines
+        set expected to the string form of ""
+        if mode = 0: set expected to the string form of "COMPILER_BUILD:--test-tools\nTIMED_SUITE:120"
+        else if mode = 1: set expected to the string form of "TIMED_SUITE:120"
+        check tool result ((events joined with "\n") = expected) reporting (result's standard output)
+        free events
+    remove test tree root
+
+to get [the required fixture file exists at] {string:path}:
+    set file to the file system entry at path
+    check tool result (file lookup succeeded) reporting (file's error message)
+    return file is a regular file
+
+to [check required fixture sources in] {string:directory} [rooted at] {string:fixture}:
+    open the directory at directory and set files to it
+    check tool result (files succeeded) reporting (files' error message)
+    loop while true:
+        read the next directory entry from files and set file to it
+        check tool result (file lookup succeeded) reporting (file's error message)
+        if file was absent: return nothing
+        set path to directory + "/" + file's name
+        if file is a directory:
+            check required fixture sources in path rooted at fixture
+        else if file's name ends with ".dl":
+            set lines to (the test file contents at path) split at "\n"
+            set number to 0
+            for each raw in lines:
+                increment number
+                set line to raw trimmed
+                if line starts with "import ":
+                    set target to the substring of line from 7 spanning (line's length - 7) bytes
+                    set comment to the index of "#" in target
+                    if comment >= 0: set target to the substring of target from 0 spanning comment bytes
+                    set target to target trimmed
+                    set local to (the required fixture file exists at (directory + "/" + target)) or (the required fixture file exists at (fixture + "/" + target))
+                    check tool result (local and (not (target contains "/")) and (not (target contains "\\"))) reporting (formatted "{path}:{number}: required imports must use a local helper file")
+            free lines
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set runner to the test file contents at (project + "/scripts/test.sh")
+set shell to the release test shell
+check required suite routing in project with runner using shell
+check required build budget in project with runner using shell
+set root to project + "/tests/required"
+open the directory at root and set fixtures to it
+check tool result (fixtures succeeded) reporting (fixtures' error message)
+set count to 0
+loop while true:
+    read the next directory entry from fixtures and set entry to it
+    check tool result (entry lookup succeeded) reporting (entry's error message)
+    if entry was absent:
+        check tool result (count > 0) reporting (root + ": no required fixtures")
+        exit the program with status 0
+    if entry is a directory:
+        increment count
+        set fixture to root + "/" + entry's name
+        check tool result (the required fixture file exists at (fixture + "/main.dl")) reporting (fixture + ": missing main.dl")
+        set override to the file system entry at (fixture + "/compile_timeout_seconds.txt")
+        check tool result (override lookup succeeded) reporting (override's error message)
+        check tool result (override was absent) reporting (fixture + ": focused tests use the default compile budget")
+        check required fixture sources in fixture rooted at fixture

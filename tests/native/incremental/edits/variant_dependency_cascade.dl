@@ -1,0 +1,11 @@
+integer means: @intrinsic("type", "int")
+decimal means: @intrinsic("type", "float", 64)
+function [selected value for] {integer:value}:
+    execute:
+        @intrinsic("return", @intrinsic("add", value, 1))
+function [selected value for] {decimal:value}:
+    execute:
+        @intrinsic("return", @intrinsic("add", value, 10.0))
+function [forward] {value}:
+    execute:
+        @intrinsic("return", selected value for value)

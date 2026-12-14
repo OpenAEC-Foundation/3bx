@@ -1,0 +1,109 @@
+import ./cache_graph.dl
+
+to [check deferred graph] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/deferred_graph.dl"
+    set source to the test file contents at (fixtures + "/deferred_graph.dl")
+
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set second to the cached declaration starting with "second:" for initial
+    set matches to the matched input for second in initial
+    set changed to (source with "integer, \"first\"" replaced by "integer, \"changed\"")
+    write test file main containing changed
+    set edited to the graph checked build of main in project expecting success true
+    check cached build edited printed "changed\nsecond\n"
+    check tool result ((the build counter "source_owner_units_retained" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "body_resolution_units_deferred" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "matched_dependency_facts_reused" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "matched_dependency_owners_demanded" for edited) = 0) reporting (edited's statistics)
+    set retained to the matched input for second in edited
+    check tool result (cache value retained equals matches) reporting "Lost deferred matches"
+    free retained
+    free matches
+    write test file main containing (changed + "to unused: @intrinsic(\"discard\", 4)\n")
+    set verified to the graph checked build of main in project expecting success true
+    write test file main containing changed
+    set verified to the graph checked build of main in project expecting success true
+    write test file main containing (changed with "second\n" replaced by "missing\n")
+    set failed to the checked build of main in project expecting success false
+    write test file main containing changed
+    set verified to the graph checked build of main in project expecting success true
+
+to [check deferred producer version] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/deferred_producer_version.dl"
+    set source to the test file contents at (fixtures + "/deferred_producer_version.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set changed to (source with "\"discard\", 1" replaced by "\"discard\", integer")
+    write test file main containing changed
+    set unused to the cached build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for unused) reporting (unused's statistics)
+    check tool result ((the build counter "objects_built" for unused) = 0) reporting (unused's statistics)
+    check tool result ((the build counter "link_ms" for unused) = 0) reporting (unused's statistics)
+    set rebuilt to (changed with "\"discard\", 0" replaced by "\"discard\", 2")
+    write test file main containing rebuilt
+    set pending to the graph checked build of main in project expecting success true
+    set idle to the cached declaration starting with "idle:" for pending
+    set prior to the matched input for idle in pending
+    check tool result ((the JSON value at index 0 in prior) is JSON null) reporting "Matched a deferred producer"
+    free prior
+
+    write test file main containing (rebuilt + "idle\n")
+    set activated to the graph checked build of main in project expecting success true
+    set after to the matched input for idle in activated
+    check tool result ((the JSON value at index 0 in after) is not JSON null) reporting "Missing producer match"
+    check tool result (after's length > 1) reporting "The demanded body lost its new match dependency"
+    free after
+
+to [check selected dependencies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/deferred_selected_dependencies.dl"
+    set argument to (the string form of "@intrinsic(\"command line argument count\")")
+    set source to the test file contents at (fixtures + "/selected_dependencies.dl")
+    write test file main containing source
+    set first to the checked build of main in project expecting success true
+    check cached build first printed "1\n"
+    set selected to the cached declaration starting with "dispatch value:" for first
+    set right to the cached declaration starting with "choose {boolean:value}:" for first
+    set matched to the matched input for selected in first
+    write test file main containing (source with ("dispatch " + argument) replaced by ("dispatch @intrinsic(\"cast\", " + argument + ", boolean)"))
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "10\n"
+    set after to the matched input for selected in edited
+    check tool result (cache value after equals matched) reporting "Dispatch matches changed"
+    check tool result (a variant of selected in edited depends on right) reporting "Changed typed demand lost the newly selected dependency"
+    free matched
+    free after
+
+to [check constraint graph] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    # This fixture requires matches for two unused functions so it can compare
+    # their dependency facts after the declaration constraint fails.
+    set project's flags to "-O0 --check=all"
+
+    set main to root + "/deferred_constraint_graph.dl"
+    set source to the test file contents at (fixtures + "/constraint_graph.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success false
+    set changed to (source with "to first: @intrinsic(\"discard\", integer)" replaced by "to first: @intrinsic(\"discard\", 1)")
+    write test file main containing changed
+    set edited to the graph checked build of main in project expecting success false
+    check tool result ((the build counter "body_resolution_units_deferred" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "matched_dependency_facts_reused" for edited) > 0) reporting (edited's statistics)
+    write test file main containing (changed with "broken type means: 0" replaced by "broken type means: integer")
+    set repaired to the checked build of main in project expecting success true
+    check tool result ((the build counter "matched_dependency_owners_demanded" for repaired) = 0) reporting "native dependency capture discarded the valid failed-stage match product"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check deferred graph in project with fixtures
+check deferred producer version in project with fixtures
+check selected dependencies in project with fixtures
+check constraint graph in project with fixtures
+remove test tree root

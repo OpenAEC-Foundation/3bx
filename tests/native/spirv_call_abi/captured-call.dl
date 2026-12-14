@@ -1,0 +1,9 @@
+import ./resource.dl
+to get produce value:
+    @intrinsic("store", local, @intrinsic("construct", a resource, 1))
+    @intrinsic("return", 1)
+function consume {arguments:values}:
+    replacement:
+        @intrinsic("store", {captured}, @intrinsic("extract element", values, 0))
+        @intrinsic("discard", captured)
+consume produce value

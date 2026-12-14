@@ -1,0 +1,157 @@
+# The compiler uses definite-length CBOR for structured cache entries.
+# Use JSON nodes so manifest and payload assertions share the same accessors.
+import lib/json_edit.dl
+import lib/utf8.dl
+import ./cache_entries.dl
+
+local function [a CBOR error for] {a pointer to a JSON parser:reader}:
+    execute:
+        set reader's error position to reader's position
+        return 0 as a pointer to a JSON value
+
+local function [the next CBOR byte of] {a pointer to a JSON parser:reader}:
+    execute:
+        set octet to ((the character at (reader's position) in (reader's source)) as an integer) bitwise and 255
+        increment reader's position
+        return octet
+
+local function [the CBOR float with bits] {a 64 bit unsigned integer:bits} [and format] {integer:extra}:
+    execute:
+        if extra = 27: return binary64 from bits bits
+        if extra = 26:
+            set word to bits as a 32 bit unsigned integer
+            set single to the value at ((the address of word) as a pointer to a 32 bit floating-point number)
+            return single as a 64 bit floating-point number
+        # Expand a binary16 significand and exponent, including subnormal values.
+        set half to bits as an integer
+        set sign to ((half bitwise and 32768) as a 64 bit unsigned integer) shifted left by 48
+        set exponent to (half shifted right by 10) bitwise and 31
+        set fraction to half bitwise and 1023
+        if exponent = 0:
+            if fraction = 0: return binary64 from bits sign
+            set exponent to 1
+            loop while fraction < 1024:
+                multiply fraction by 2
+                decrement exponent
+            subtract 1024 from fraction
+        set power to 2047 if exponent = 31, else (exponent + 1008)
+        set magnitude to ((power as a 64 bit unsigned integer) shifted left by 52) bitwise or ((fraction as a 64 bit unsigned integer) shifted left by 42)
+        return binary64 from bits (sign bitwise or magnitude)
+
+local function [the CBOR node read by] {a pointer to a JSON parser:reader}:
+    execute:
+        if reader's position >= reader's source's length: return a CBOR error for reader
+        set token to the next CBOR byte of reader
+        set major to token shifted right by 5
+        set extra to token bitwise and 31
+        if extra >= 28: return a CBOR error for reader
+        set argument to extra as a 64 bit unsigned integer
+        if extra >= 24:
+            set width to 1 shifted left by (extra - 24)
+            if width > (reader's source's length - reader's position): return a CBOR error for reader
+            set argument to 0 as a 64 bit unsigned integer
+            loop index from 0 to width:
+                set octet to the next CBOR byte of reader
+                set argument to (argument shifted left by 8) bitwise or (octet as a 64 bit unsigned integer)
+        if major = 0: return a new JSON number from argument
+        if major = 1:
+            set negative to -1 - (argument as a 64 bit integer)
+            return a new JSON number from negative
+        if major = 7:
+            if extra = 22: return a new JSON value of kind the JSON null kind
+            if (extra = 20) or (extra = 21):
+                set flag to a new JSON value of kind the JSON boolean kind
+                set flag's boolean to (extra = 21)
+                return flag
+            if extra >= 25: return a new JSON number from (the CBOR float with bits argument and format extra)
+            return a CBOR error for reader
+        if major = 6:
+            set binary to the CBOR node read by reader
+            if reader's error position >= 0: return binary
+            if (binary is a JSON object) and (binary's length = 2):
+                if (binary has JSON member named "bytes") and (binary has JSON member named "subtype"):
+                    set JSON member (JSON number "subtype" is argument) in binary
+                    return binary
+            free binary
+            return a CBOR error for reader
+        if argument > ((reader's source's length - reader's position) as a 64 bit unsigned integer): return a CBOR error for reader
+        set count to argument as an integer
+        if major = 2:
+            set bytes to a new JSON value of kind the JSON array kind
+            loop index from 0 to count:
+                add (a new JSON number from (the next CBOR byte of reader)) to the JSON array bytes
+            return a JSON object containing [(JSON child "bytes" is bytes), (JSON child "subtype" is (a new JSON value of kind the JSON null kind))]
+        if major = 3:
+            set text to the substring of (reader's source) from (reader's position) spanning count bytes
+            set offset to 0
+            loop while offset < count:
+                set code to the UTF8 character at offset in text
+                if not (code's valid): return a CBOR error for reader
+                set offset to code's next
+            add count to reader's position
+            set value to a new JSON value of kind the JSON text kind
+            set value's text to text
+            return value
+        set container to a new JSON value of kind (the JSON array kind if major = 4, else the JSON object kind)
+        loop index from 0 to count:
+            set name to an empty JSON string
+            if major = 5:
+                set key to the CBOR node read by reader
+                if reader's error position >= 0:
+                    free container
+                    return key
+                set name to key's text
+                set valid to key's kind = the JSON text kind
+                free key
+                if (not valid) or (container has JSON member named name):
+                    free container
+                    return a CBOR error for reader
+            set child to the CBOR node read by reader
+            if reader's error position >= 0:
+                free container
+                return child
+            if major = 4: add child to the JSON array container
+            else: add a JSON member named name with value child to container
+        return container
+
+to get [the CBOR decoded from] {string:source}:
+    set reader to @intrinsic("construct", a JSON parser, source, 0, -1)
+    set value to the CBOR node read by (the address of reader)
+    if (reader's error position < 0) and (reader's position != source's length):
+        set reader's error position to reader's position
+    return @intrinsic("construct", a JSON result, value, reader's error position)
+
+# Compare objects independently of insertion order. Preserve integer precision
+# even for cache keys and identifiers beyond the binary64 integer range.
+to get [cache value] {a pointer to a JSON value:left} [equals] {a pointer to a JSON value:right}:
+    if left's kind != right's kind: return false
+    if left's length != right's length: return false
+    if left's kind = the JSON number kind:
+        if (JSON number left has an integer lexeme) and (JSON number right has an integer lexeme):
+            return left's text = right's text
+        return left's number = right's number
+    if left is a JSON object:
+        loop index from 0 to (left's length):
+            set member to the item at index in (left's members)
+            if right lacks JSON member named (member's name): return false
+            if not (cache value (member's value) equals (the JSON member named (member's name) in right)): return false
+    if left is a JSON array:
+        loop index from 0 to (left's length):
+            if not (cache value (the JSON value at index index in left) equals (the JSON value at index index in right)): return false
+    return (left's text = right's text) and (left's boolean = right's boolean)
+
+to get [the structured cache payload at] {string:path}:
+    set decoded to the CBOR decoded from (the cache entry bytes at path)
+    check tool result (decoded succeeded) reporting (formatted "Invalid CBOR in {path} at byte {decoded's error position}")
+    return the value of decoded
+
+to get [the payload named] {a value:field} [for build] {an incremental test build:build}:
+    set path to the manifest path for build build
+    set manifest to the cache document at path
+    set keys to the JSON member named "payload_keys" in manifest
+    set key to the JSON text named field in keys
+    free manifest
+    set style to the native path style
+    set parent to the parent path of path using style's value
+    check tool result (parent succeeded) reporting (parent's error message)
+    return the structured cache payload at (formatted "{parent's value}/payload-{key}.entry")

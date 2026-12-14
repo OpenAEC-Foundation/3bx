@@ -1,0 +1,92 @@
+import ./inference_cache_test.dl
+
+# Matcher segments store a fixed-size key followed by a variable-length
+# byte count, a kind byte and its payload.
+to get [the matcher index for] {an incremental test build:build} [failed] {boolean:failed}:
+    set path to the manifest path for build build
+    if failed: set path to path with "program-" replaced by "errors-"
+    set manifest to the cache document at path
+    set key to the JSON text named "matcher_key" in manifest
+    free manifest
+    return (the cache records of kind "matcher" for build build) + key + ".entry"
+
+to get [the matcher segments for] {an incremental test build:build} [failed] {boolean:failed}:
+    set index to the cache document at (the matcher index for build failed failed)
+    set prefix to the cache records of kind "matcher-segment" for build build
+    set segments to an empty list of string
+    loop position from 0 to (index's length):
+        set member to the item at position in (index's members)
+        set path to the record at prefix referenced by (member's value)
+        if segments does not contain path: append path to segments
+    free index
+    return segments
+
+to [read matcher segment] {string:path} [selecting kinds] {integer:mask} [into] {a pointer to a JSON value:records}:
+    set packed to the cache entry bytes at path
+    set header to the string form of "DynLex matcher results v9\n"
+    check tool result (packed starts with header) reporting path
+    set position to header's length
+    loop while position < packed's length:
+        check tool result ((packed's length - position) >= 64) reporting "Truncated matcher key"
+        set key to the substring of packed from position spanning 64 bytes
+        add 64 to position
+        set size to 0
+        set shift to 0
+        set reading to true
+        loop while reading:
+            check tool result ((position < packed's length) and (shift < 32)) reporting "Invalid matcher record length"
+            set octet to ((the character at position in packed) as an integer) bitwise and 255
+            increment position
+            set size to size bitwise or ((octet bitwise and 127) shifted left by shift)
+            add 7 to shift
+            set reading to octet >= 128
+        check tool result ((size > 0) and (size <= (packed's length - position))) reporting "Truncated matcher record"
+        set kind to ((the character at position in packed) as an integer) bitwise and 255
+        if (mask = 0) or ((mask bitwise and (1 shifted left by kind)) != 0):
+            set record to a new JSON value of kind the JSON text kind
+            set record's text to the substring of packed from position spanning size bytes
+            set JSON member (JSON child key is record) in records
+        add size to position
+
+to get [the matcher records in] {an incremental test build:build} [selecting kinds] {integer:mask} [failed] {boolean:failed}:
+    set records to a new JSON value of kind the JSON object kind
+    set segments to the matcher segments for build failed failed
+    for each path in segments:
+        read matcher segment path selecting kinds mask into records
+    free segments
+    return records
+
+to get [the classification record named] {string:key} [in] {a pointer to a JSON value:records}:
+    set data to the JSON text named key in records
+    check tool result ((the character at 0 in data) = 5) reporting "Expected a classification record"
+    set result to the CBOR decoded from (the substring of data from 1 spanning (data's length - 1) bytes)
+    check tool result (result succeeded) reporting (formatted "Corrupt classification record {key}")
+    return the value of result
+
+to get [the parameter promotions in] {an incremental test build:build}:
+    set records to the matcher records in build selecting kinds (1 shifted left by 5) failed false
+    set projection to the payload named "all_function_projection" for build build
+    set matcher to the JSON member named "matcher_projection" in projection
+    set key to the JSON text named "classifications" in matcher
+    set topology to the classification record named key in records
+    set units to the JSON member named "units" in topology
+    set result to a new JSON value of kind the JSON object kind
+    loop index from 0 to (units' length):
+        set unit to the JSON value at index index in units
+        set owner to the JSON text at index 0 in unit
+        set outputs to the classification record named (the JSON text at index 4 in unit) in records
+        add a JSON member named owner with value outputs to result
+    free topology
+    free projection
+    free records
+    return result
+
+to [check classification of] {a value:header} [in] {an incremental test build:build} [promotes parameter] {boolean:expected}:
+    set owner to the cached declaration starting with header for build
+    set promotions to the parameter promotions in build
+    set outputs to the JSON member named owner in promotions
+    check tool result (outputs' length = (1 if expected, else 0)) reporting (the compact JSON form of promotions)
+    if expected:
+        set item to the JSON value at index 0 in outputs
+        check tool result (((the JSON number at index 0 in item) = 0) and ((the JSON number at index 1 in item) = 2)) reporting (the compact JSON form of item)
+    free promotions

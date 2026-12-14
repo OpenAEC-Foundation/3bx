@@ -1,0 +1,57 @@
+import ./incremental_artifact_test.dl
+
+to [check managed storage of] {an incremental test build:build}:
+    set program to the manifest for build build
+    set storage to the JSON member named "global_storage" in program
+    check tool result ((storage's length = 1) and ((the JSON text named "shared" in storage) = "shared.initialized")) reporting (the compact JSON form of storage)
+    free program
+
+to [check managed global edits in] {an incremental test project:project} [from] {string:source}:
+    # A regenerated writer must share the cached entry's managed init flag.
+    write test file (project's entry) containing source
+    check managed storage of (the test build of project cached true expecting success true)
+    for each message in ["after", "again"]:
+        write test file (project's entry) containing (source with "before" replaced by message)
+        set changed to the checked test build of project expecting success true
+        check cached build changed printed (formatted "{message}\n0\n7\n")
+        set stats to the statistics for test build changed
+        check tool result (the JSON boolean named "root_execution_reused" in stats) reporting (changed's statistics)
+        free stats
+        check managed storage of changed
+
+to [check nonnegative counters] {an array:names} [in] {a pointer to a JSON value:stats}:
+    for each name in names:
+        check tool result ((the counter name in test statistics stats) >= 0) reporting (formatted "Negative statistic {name}: {the compact JSON form of stats}")
+
+to get [the original build before lifecycle edits in] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    set cold to the checked test build of project expecting success true
+    set stats to the statistics for test build cold
+    check tool result (not (the JSON boolean named "frontend_reused" in stats)) reporting (cold's statistics)
+    check tool result (not (the JSON boolean named "linked_cached_objects" in stats)) reporting (cold's statistics)
+    check nonnegative counters ["source_projection_mask_ms", "source_projection_files_ms", "projection_declarations_ms", "projection_matches_ms", "dependency_graph_ms"] in stats
+    check nonnegative counters ["resolution_setup_ms", "resolution_definition_ms", "resolution_body_ms", "resolution_precedence_ms", "resolution_rematch_ms", "resolution_candidate_collection_ms", "resolution_candidate_sort_ms", "resolution_replay_setup_ms", "resolution_candidate_match_ms", "precedence_tree_signature_ms", "precedence_signature_ms"] in stats
+    check tool result ((the counter "objects_built" in test statistics stats) > 0) reporting (cold's statistics)
+    free stats
+    set warm to the test build of project cached true expecting success true
+    check equivalent test builds warm and cold
+    check frontend reuse for warm is true
+    set stats to the statistics for test build warm
+    check idle counters ["link_ms", "objects_built", "objects_reused"] in stats
+    free stats
+    delete cached product using manifest (the manifest path for build warm) for LLVM false
+    remove test file (project's product)
+    set recovered to the test build of project cached true expecting success true
+    check equivalent test builds recovered and cold
+    check frontend reuse for recovered is true
+    set stats to the statistics for test build recovered
+    check tool result (not (the JSON boolean named "linked_cached_objects" in stats)) reporting (recovered's statistics)
+    check tool result ((the counter "objects_built" in test statistics stats) = 1) reporting (recovered's statistics)
+    free stats
+    write test file (project's entry) containing (source with "alpha\nbeta\n" replaced by "beta\nbeta\n")
+    set edited to the checked test build of project expecting success true
+    set stats to the statistics for test build edited
+    check tool result ((the counter "matcher_cache_hits" in test statistics stats) > 0) reporting (edited's statistics)
+    check tool result ((the counter "definition_parse_hits" in test statistics stats) >= 3) reporting (edited's statistics)
+    free stats
+    return cold

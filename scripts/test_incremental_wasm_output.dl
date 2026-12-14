@@ -1,0 +1,147 @@
+import ./incremental_artifact_test.dl
+
+to get [the Wasm build of] {an incremental test project:project} [writing] {string:target} [cached] {boolean:cached} [expecting success] {boolean:success}:
+    set root to project's directory
+    set command to the test command for (project's compiler) in root with (project's entry) and "--emit-wasm"
+    set flags to project's flags split at " "
+    for each option in flags: add option as an argument to command
+    free flags
+    set location to target
+    if location is empty: set location to project's entry + ".wasm"
+    if (not cached) and success and (location != "-"):
+        set style to the native path style
+        set name to the filename of location using style's value
+        check tool result (name succeeded) reporting (name's error message)
+        set location to formatted "{root}/clean/{name's value}"
+    if (not cached) or (not (target is empty)):
+        add "-o" as an argument to command
+        add location as an argument to command
+    if cached:
+        add "--cache-dir" as an argument to command
+        add (root + "/cache") as an argument to command
+        add "--incremental-stats" as an argument to command
+    else: add "--no-incremental" as an argument to command
+    set result to the raw test result from command within 30 seconds
+    check result exited with (0 if success, else 1)
+    set binary to the string form of ""
+    if success:
+        if location = "-": set binary to result's standard output
+        else: set binary to the test file contents at location
+    set errors to (result's standard error) with "\r\n" replaced by "\n"
+    return the incremental build with errors errors and product binary
+
+to get [the checked Wasm build of] {an incremental test project:project} [writing] {a value:target} [expecting success] {boolean:success}:
+    set location to the string form of target
+    set edited to the Wasm build of project writing location cached true expecting success success
+    set clean to the Wasm build of project writing location cached false expecting success success
+    check tool result (edited's diagnostics = clean's diagnostics) reporting (formatted "Cached diagnostics:\n{edited's diagnostics}\nClean diagnostics:\n{clean's diagnostics}")
+    check tool result (edited's output = clean's output) reporting "Cached and clean WebAssembly bytes differ"
+    return edited
+
+to [check cached Wasm objects in] {an incremental test project:project} [from] {string:fixtures}:
+    set root to project's directory
+    set output to project's entry + ".wasm"
+    set provider to root + "/provider.dl"
+    set source to the string form of "to get base item:\n    @intrinsic(\"return\", @intrinsic(\"add\", item, 1))\n"
+    write test file (project's entry) containing (the test file contents at (fixtures + "/wasm_objects.dl.in"))
+    write test file provider containing source
+    set initial to the checked Wasm build of project writing "" expecting success true
+    set bytes to initial's output
+    check tool result ((bytes' length >= 4) and ((the character at 0 in bytes) = 0) and ((the substring of bytes from 1 spanning 3 bytes) = "asm")) reporting "Missing WebAssembly module header"
+    set stats to the statistics for test build initial
+    set count to the counter "objects_built" in test statistics stats
+    check tool result (count > 1) reporting (initial's statistics)
+    free stats
+    set timestamp to the product timestamp at output
+    set warm to the Wasm build of project writing (the string form of "") cached true expecting success true
+    set stats to the statistics for test build warm
+    check tool result ((the JSON boolean named "frontend_reused" in stats) and ((the counter "codegen_and_link_ms" in test statistics stats) = 0)) reporting (warm's statistics)
+    free stats
+    check tool result ((the product timestamp at output) = timestamp) reporting output
+    set edited to initial
+    loop number from 2 through 3:
+        write test file provider containing (source with "item, 1)" replaced by (formatted "item, {number})"))
+        set edited to the checked Wasm build of project writing "" expecting success true
+        set stats to the statistics for test build edited
+        for each key in ["source_preparation_files_reused", "functions_ir_reused", "objects_reused", "objects_built"]:
+            check tool result ((the counter key in test statistics stats) >= 1) reporting (edited's statistics)
+        check tool result (((the counter "objects_reused" in test statistics stats) + (the counter "objects_built" in test statistics stats)) = count) reporting (edited's statistics)
+        free stats
+        check tool result (edited's output != bytes) reporting "Editing a called function produced identical WebAssembly"
+    write test file output containing "damaged"
+    set renamed to root + "/renamed.wasm"
+    for each location in [output, renamed, (the string form of "-"), (the string form of "-")]:
+        set restored to the checked Wasm build of project writing location expecting success true
+        set stats to the statistics for test build restored
+        for each key in ["frontend_reused", "linked_cached_objects"]:
+            check tool result (the JSON boolean named key in stats) reporting (restored's statistics)
+        check tool result (((the counter "objects_built" in test statistics stats) = 0) and ((the counter "objects_reused" in test statistics stats) = count)) reporting (restored's statistics)
+        free stats
+    check tool result ((the test file contents at renamed) != edited's output) reporting "Renaming a WebAssembly output lost its name section"
+    set stats to the statistics for test build edited
+    delete cached product using manifest (the JSON text named "cache_entry" in stats) for LLVM false
+    free stats
+    delete the filesystem entry at output and set deletion to it
+    check tool result (deletion succeeded) reporting (deletion's error message)
+    set rebuilt to the checked Wasm build of project writing "" expecting success true
+    set stats to the statistics for test build rebuilt
+    check tool result (the JSON boolean named "frontend_reused" in stats) reporting (rebuilt's statistics)
+    check tool result (((the counter "objects_built" in test statistics stats) = 1) and ((the counter "objects_reused" in test statistics stats) = (count - 1))) reporting (rebuilt's statistics)
+    free stats
+    check tool result (rebuilt's output = edited's output) reporting "Rebuilding a missing object changed the linked bytes"
+    set rejected to the checked Wasm build of project writing (root + "/missing-directory/main.wasm") expecting success false
+
+to [check Wasm warning edits using] {an incremental test project:project} [from] {string:fixtures}:
+    set config to project's directory + "/config.dl"
+    set wording to the string form of "dynlex options:\n    messages:\n        explicit parameter ambiguity: \"First warning for {parameter}\"\n"
+    write test file config containing wording
+    write test file (project's entry) containing (the test file contents at (fixtures + "/product_warning.dl"))
+    set warned to the checked Wasm build of project writing "" expecting success true
+    check tool result (warned's diagnostics contains "First warning for value") reporting (warned's diagnostics)
+    set path to project's entry + ".wasm"
+    set timestamp to the product timestamp at path
+    write test file config containing (wording with "First" replaced by "Second")
+    set renamed to the checked Wasm build of project writing "" expecting success true
+    check tool result (renamed's diagnostics contains "Second warning for value") reporting (renamed's diagnostics)
+    check tool result (renamed's output = warned's output) reporting path
+    check tool result ((the product timestamp at path) = timestamp) reporting path
+    set stats to the statistics for test build renamed
+    check tool result ((the JSON boolean named "frontend_reused" in stats) and ((the counter "codegen_and_link_ms" in test statistics stats) = 0)) reporting (renamed's statistics)
+    free stats
+
+to [check optimized Wasm objects using] {an incremental test project:project} [from] {string:fixtures}:
+    set source to the test file contents at (fixtures + "/wasm_optimized.dl")
+    write test file (project's entry) containing source
+    set original to the Wasm build of project writing (the string form of "") cached true expecting success true
+    set cold to the statistics for test build original
+    check tool result ((the counter "llvm_optimizer_pipelines_executed" in test statistics cold) > 0) reporting (original's statistics)
+    check tool result ((the counter "llvm_optimizer_pipelines_reused" in test statistics cold) = 0) reporting (original's statistics)
+    free cold
+    write test file (project's entry) containing (source with "\"return\", 41" replaced by "\"return\", 42")
+    set edited to the checked Wasm build of project writing "" expecting success true
+    check tool result (edited's output != original's output) reporting "Editing main produced identical WebAssembly"
+    set stats to the statistics for test build edited
+    check tool result ((the counter "functions_ir_reused" in test statistics stats) > 0) reporting (edited's statistics)
+    check tool result ((the counter "llvm_optimizer_pipelines_reused" in test statistics stats) > 0) reporting (edited's statistics)
+    for each key in ["objects_built", "objects_reused", "native_functions_lowered", "llvm_optimizer_pipelines_executed"]:
+        check tool result ((the counter key in test statistics stats) = 1) reporting (edited's statistics)
+    free stats
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental"
+set compiler to the absolute test executable for (the argument at 1 in args)
+for each flags in ["-O0", "-O2 -g"]:
+    set root to the test directory
+    make test directory (root + "/clean")
+    set project to the incremental test project in root for compiler named "main" at flags
+    check cached Wasm objects in project from fixtures
+    set warning to the incremental test project in root for compiler named "warning" at flags
+    check Wasm warning edits using warning from fixtures
+    remove test tree root
+for each flags in ["-O1", "-O2", "-O3", "-O2 -g"]:
+    set root to the test directory
+    make test directory (root + "/clean")
+    set project to the incremental test project in root for compiler named "main" at flags
+    check optimized Wasm objects using project from fixtures
+    remove test tree root

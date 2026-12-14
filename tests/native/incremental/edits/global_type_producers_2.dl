@@ -1,0 +1,6 @@
+function show:
+    globals: shared
+    execute:
+        @intrinsic("discard", 1)
+show
+@intrinsic("store", shared, @intrinsic("command line argument count"))

@@ -1,0 +1,9 @@
+class:
+    patterns:
+        box
+    members:
+        number
+to get healthy {value}:
+    @intrinsic("return", @intrinsic("construct", box, value))
+to broken {value}: @intrinsic("discard", @intrinsic("multiply", value, 2))
+broken (healthy 1)

@@ -1,0 +1,112 @@
+import ./shader_intrinsic_assembly.dl
+
+# The compiler's stdout is a binary SPIR-V module. Compare the raw captured bytes.
+to [check streamed shader] {string:source} [at] {string:level} [in] {shader test:suite}:
+    set output to suite's root + "/shader.spv"
+    set errors to the string form of ""
+    for each streamed in [false, true]:
+        set command to the test command for (suite's compiler) in (suite's root) with source, "--emit-spirv", "--shader-stage=fragment", level and "-o"
+        add ((the string form of "-") if streamed, else output) as an argument to command
+        run command and set result to it
+        require successful command result
+        if streamed:
+            check tool result (result's standard error = errors) reporting (result's standard error)
+            check tool result (result's standard output = (the test file contents at output)) reporting "Streamed SPIR-V differs from the module on disk"
+        else:
+            set errors to result's standard error
+    set disassembled to the test result from (the test command for "spirv-dis" in (suite's root) with output)
+    require successful command disassembled
+    check shader decoration "Binding 2" on "ubo_shade" in assembly (disassembled's standard output)
+
+to [check shader target case] {string:name} [on] {string:target} [at] {string:level} [expecting] {string:diagnostic} [in] {shader test:suite}:
+    set source to formatted "{suite's project}/tests/native/shader_intrinsic_targets/{name}.dl"
+    if name = "streamed":
+        check streamed shader source at level in suite
+    else:
+        set command to the test command for (suite's compiler) in (suite's project) with source
+        if target = "wasm":
+            add "--emit-wasm" as an argument to command
+        else if target != "native":
+            add "--emit-spirv" as an argument to command
+            add (formatted "--shader-stage={target}") as an argument to command
+        if level is not empty: add level as an argument to command
+        add "-o" as an argument to command
+        set path to suite's root + "/shader.spv"
+        add path as an argument to command
+        set result to the test result from command
+        if diagnostic is not empty:
+            set errors to result's standard output + result's standard error
+            check tool result ((not (result reports termination)) and (result's exit code > (0 as a 64 bit integer)) and (errors contains diagnostic)) reporting (formatted "Expected {diagnostic}\n{errors}")
+        else:
+            require successful command result
+            set disassembled to the test result from (the test command for "spirv-dis" in (suite's root) with "--raw-id" and path)
+            require successful command disassembled
+            set assembly to disassembled's standard output
+            if name starts with "uniform-":
+                set vertex to target = "vertex"
+                set uniform to "ubo_width" if vertex, else "ubo_time"
+                check shader decoration (formatted "Binding {2 if vertex, else 0}") on uniform in assembly assembly
+                check shader decoration "DescriptorSet 0" on uniform in assembly assembly
+            else if name starts with "named-": check shader interpolant locations in assembly wrapped false
+            else if name starts with "wrapped-": check shader interpolant locations in assembly wrapped true
+            else if name = "flex-branch": check shader selections in assembly with unique targets false
+            else if name ends with "-selection": check shader selections in assembly with unique targets true
+            else if name = "branched-shader-output": check shader output branches in assembly
+            else if name = "loop-with-nested-exit": check shader loop exit in assembly
+            else if name = "repeated-uniform-load": check repeated shader loads in assembly
+            else if name = "class-property": check tool result (not (assembly contains " = OpBitcast ")) reporting assembly
+            else if name = "natural-class-padding": check shader class padding in assembly
+            else if name = "class-argument": check shader class parameter in assembly
+
+to [test shader target case] {a value:name} [on] {a value:target} [at] {a value:level} [expecting] {a value:message} [using] {string:self} [in] {shader test:suite} [recording failures in] {a pointer to a list:failures}:
+    set command to the test command for self in (suite's project) with (suite's compiler), (suite's project), (suite's root), name, target, level and message
+    set result to the test result from command
+    if result's exit code != (0 as a 64 bit integer):
+        append (formatted "FAIL: {name} {target} {level}\n{result's standard output}{result's standard error}") to failures
+
+set args to the command line arguments
+if args' length = 7:
+    set suite to @intrinsic("construct", a shader test, the argument at 0 in args, the argument at 1 in args, the argument at 2 in args)
+    check shader target case (the argument at 3 in args) on (the argument at 4 in args) at (the argument at 5 in args) expecting (the argument at 6 in args) in suite
+    exit the program with status 0
+set suite to the shader test using args
+set located to the running executable path
+check tool result (located succeeded) reporting (located's error message)
+set self to located's value
+set failures to an empty list of string
+for each level in ["-O0", "-O2"]:
+    test shader target case "streamed" on "fragment" at level expecting "" using self in suite recording failures in failures
+for each name in ["shader-input", "shader-uniform", "shader-output", "shader-interpolant-input", "shader-interpolant-output"]:
+    set intrinsic to (the string form of name) with "-" replaced by " "
+    for each target in ["native", "wasm"]:
+        test shader target case name on target at "" expecting (formatted "Shader operation '{intrinsic}' is only available when emitting SPIR-V") using self in suite recording failures in failures
+    set stage to "vertex" if name = "shader-interpolant-output", else "fragment"
+    test shader target case name on stage at "" expecting "" using self in suite recording failures in failures
+for each stage in ["vertex", "fragment"]:
+    for each prefix in ["uniform", "named", "wrapped"]:
+        test shader target case (formatted "{prefix}-{stage}") on stage at "" expecting "" using self in suite recording failures in failures
+test shader target case "fixed-array-arithmetic" on "fragment" at "" expecting "" using self in suite recording failures in failures
+test shader target case "non-literal-input" on "fragment" at "" expecting "shader input requires a string literal name" using self in suite recording failures in failures
+test shader target case "unknown-input" on "fragment" at "" expecting "Unknown shader input: Noise" using self in suite recording failures in failures
+test shader target case "position-in-fragment" on "fragment" at "" expecting "Shader input 'Position' is unavailable for this shader stage" using self in suite recording failures in failures
+test shader target case "fragcoord-in-vertex" on "vertex" at "" expecting "Shader input 'FragCoord' is unavailable for this shader stage" using self in suite recording failures in failures
+test shader target case "non-literal-interpolant" on "fragment" at "" expecting "shader interpolant requires a non-empty string literal name" using self in suite recording failures in failures
+test shader target case "empty-interpolant-name" on "fragment" at "" expecting "shader interpolant requires a non-empty string literal name" using self in suite recording failures in failures
+test shader target case "interpolant-input-in-vertex" on "vertex" at "" expecting "Shader interpolant input 'surface' is only available in fragment shaders" using self in suite recording failures in failures
+test shader target case "interpolant-output-in-fragment" on "fragment" at "" expecting "Shader interpolant output 'surface' is only available in vertex shaders" using self in suite recording failures in failures
+test shader target case "duplicate-uniform-binding" on "fragment" at "" expecting "Shader uniform binding 4 is assigned to both 'time' and 'width'" using self in suite recording failures in failures
+test shader target case "inconsistent-uniform-name" on "fragment" at "" expecting "Shader uniform 'time' is assigned to both binding 4 and binding 7" using self in suite recording failures in failures
+test shader target case "empty-uniform-name" on "fragment" at "" expecting "shader uniform requires a non-empty string literal name" using self in suite recording failures in failures
+test shader target case "out-of-range-uniform-binding" on "fragment" at "" expecting "Shader uniform binding must be a non-negative 32-bit compile-time integer" using self in suite recording failures in failures
+for each name in ["flex-branch", "repeated-uniform-load", "class-property", "natural-class-padding", "class-argument"]:
+    test shader target case name on "fragment" at "-O0" expecting "" using self in suite recording failures in failures
+test shader target case "loop-with-nested-exit" on "fragment" at "-O1" expecting "" using self in suite recording failures in failures
+for each level in ["-O0", "-O1", "-O2", "-O3"]:
+    for each name in ["nested-selection", "else-if-selection", "branched-shader-output", "vector-load-shader-output"]:
+        set stage to "vertex" if name = "vector-load-shader-output", else "fragment"
+        test shader target case name on stage at level expecting "" using self in suite recording failures in failures
+remove test tree suite's root
+set failed to (the length of failures) > 0
+for each message in failures: print line message
+free failures
+if failed: exit the program with status 1

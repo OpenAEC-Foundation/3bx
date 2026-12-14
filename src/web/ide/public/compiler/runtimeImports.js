@@ -1,6 +1,7 @@
 import {createFreeRangeIndex} from './runtimeHeap.js';
 import {createFileImports, createRuntimeFilesystem, readCString, writeCString} from './runtimeFilesystem.js';
 import {createHostImports} from './runtimeHost.js';
+export {runProgramEntry} from './runtimeHost.js';
 import {inspectRuntimeWasmLayout} from './runtimeLayout.js';
 import {createWideIntegerImports, wideIntegerImportNames} from './runtimeWideIntegers.js';
 

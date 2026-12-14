@@ -1,0 +1,8 @@
+integer means: @intrinsic("type", "int")
+boolean means: @intrinsic("type", "bool")
+to get choose {integer:value}:
+    @intrinsic("return", @intrinsic("add", value, 1))
+to get choose {boolean:value}:
+    @intrinsic("return", @intrinsic("add", @intrinsic("cast", value, integer), 10))
+to dispatch value: @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", choose value))
+dispatch @intrinsic("command line argument count")

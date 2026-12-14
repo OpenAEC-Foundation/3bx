@@ -1,0 +1,137 @@
+import ./fixture_tests.dl
+import ../tests/support/process_peer_io.dl
+
+# The same executable acts as a compiler and the programs it emits. Exercise
+# the real launch, metadata, stack limit and result transports in each shard.
+to [emit fixture program for] {string:source} [at] {string:output} [from] {string:executable} [clean] {boolean:clean}:
+    set mode to the test file contents at source
+    write test file (source + ".compiled") containing ((the string form of clean) + "\n" + output)
+    if mode starts with "compiler":
+        exit the program with status (the decimal integer in (the substring of mode from 8 spanning (mode's length - 8) bytes))
+    if mode = "diagnostic":
+        print line (source + ":2:4-5: invalid")
+        exit the program with status 1
+    if mode = "missing": exit the program with status 0
+    copy the filesystem entry at executable to output and set copied to it
+    check tool result (copied succeeded) reporting (copied's error message)
+    if not the build target is Windows: require condition (@intrinsic("call", "libc", "chmod", an integer, the data of output, 448) = 0) reporting "chmod"
+    write test file (output + ".mode") containing mode
+
+to get [the fixture test in] {string:root} [using] {string:compiler} [with] {C string:mode}:
+    write test file (root + "/tests/example/main.dl") containing mode
+    return the fixture partition in root using compiler from (root + "/tests") writing (root + "/output") for (the string form of "required") shard 0 of 1
+
+to [expect fixture failure in] {string:root} [using] {string:compiler} [with] {C string:mode} [reporting] {C string:reason}:
+    set result to the fixture test in root using compiler with mode
+    check tool result ((result's failed = 1) and (result's output contains reason)) reporting (result's output)
+
+to [expect fixture success in] {string:root} [using] {string:compiler} [with] {C string:mode}:
+    set result to the fixture test in root using compiler with mode
+    check tool result ((result's passed = 1) and (result's failed = 0)) reporting (result's output)
+
+set location to the running executable path
+check tool result (location succeeded) reporting (location's error message)
+set executable to location's value
+set args to the command line arguments
+if (executable + ".mode") is a regular file:
+    set mode to the test file contents at (executable + ".mode")
+    if mode = "metadata":
+        require condition ((args' length = 2) and ((the argument at 0 in args) = "hello world") and ((the argument at 1 in args) is empty)) reporting "Wrong arguments"
+        set variable to the environment variable named "NAME"
+        require condition ((variable's value = "value") and (the size of the fixture input = 2) and ((the string form of "example/main.dl") is a regular file)) reporting "Wrong fixture environment"
+        write fixture bytes (the string form of "hello\r\n") to descriptor 1
+    if mode = "space": print line "hello "
+    if mode = "binary": write fixture bytes ("wrong" + (the byte string for 0) + "output") to descriptor 1
+    if mode = "timeout":
+        print line "last completed operation"
+        exit the program with status 124
+    if mode = "seven": exit the program with status 7
+    if mode = "abort": exit the program with status 134
+    exit the program with status 0
+if args' length > 0:
+    require condition ((the argument at 1 in args) = "-o") reporting "Wrong fixture compile command"
+    emit fixture program for (the argument at 0 in args) at (the argument at 2 in args) from executable clean ((args' length = 4) and ((the argument at 3 in args) = "--no-incremental"))
+    exit the program with status 0
+
+set root to the test directory
+set tests to root + "/tests"
+make test directory tests
+loop index from 0 to 17:
+    set folder to formatted "{tests}/case-{index padded to 2 digits}"
+    make test directory folder
+    write test file (folder + "/main.dl") containing "success"
+for each count in [1, 4, 16]:
+    set total to 0
+    loop shard from 0 to count:
+        set output to formatted "{root}/part-{shard}"
+        set result to the fixture partition in root using executable from tests writing output for (the string form of "required") shard shard of count
+        check tool result (result's failed = 0) reporting (result's output)
+        add (result's passed) to total
+    check tool result (total = 17) reporting "Wrong partition count"
+    loop index from 0 to 17:
+        set marker to formatted "{tests}/case-{index padded to 2 digits}/main.dl.compiled"
+        set contents to the test file contents at marker
+        check tool result (contents starts with (formatted "true\n{root}/part-{index mod count}/")) reporting contents
+        delete the filesystem entry at marker and set removed to it
+        check tool result (removed succeeded) reporting (removed's error message)
+remove test tree tests
+make test directory tests
+set fixture to tests + "/example"
+make test directory fixture
+write test file (fixture + "/main.dl") containing "success"
+write test file (fixture + "/stack_limit_kb.txt") containing "1024\n"
+for each required in [true, false]:
+    for each windows in [true, false]:
+        set options to the fixture options for fixture required required on Windows windows
+        set base to 10 if required, else 30
+        require condition (options' timeout = (base * (2 if windows, else 1))) reporting "Wrong compilation budget"
+        require condition (options' stack = (0 if windows, else 1024)) reporting "Wrong stack limit"
+        require condition (options' runtime = (15 if windows, else 5)) reporting "Wrong execution budget"
+    set suite to the string form of ("required" if required, else "integration")
+    set result to the fixture partition in root using executable from tests writing (root + "/output") for suite shard 0 of 1
+    check tool result (result's passed = 1) reporting (result's output)
+    set marker to the test file contents at (fixture + "/main.dl.compiled")
+    check tool result (marker starts with (the string form of required)) reporting marker
+if not the build target is Windows:
+    write test file (fixture + "/stack_limit_kb.txt") containing "invalid"
+    expect fixture failure in root using executable with "success" reporting "invalid stack_limit_kb"
+write test file (fixture + "/stack_limit_kb.txt") containing "1024\n"
+write test file (fixture + "/arguments.txt") containing "hello world\n\n"
+write test file (fixture + "/standard_input.bytes") containing "ff*2\n"
+write test file (fixture + "/working_directory.txt") containing "tests\n"
+write test file (fixture + "/environment.txt") containing "NAME=value\n"
+write test file (fixture + "/expected.txt") containing "hello\n\n"
+expect fixture success in root using executable with "metadata"
+expect fixture failure in root using executable with "space" reporting "output mismatch"
+remove test tree fixture
+make test directory fixture
+set expected to fixture + "/expected_diagnostics.txt"
+write test file expected containing "tests/example/main.dl:4-5: invalid\n"
+expect fixture success in root using executable with "diagnostic"
+write test file expected containing "main.dl:2:4-5: invalid\n"
+delete the filesystem entry at (fixture + "/main.dl.compiled") and set removed to it
+expect fixture failure in root using executable with "diagnostic" reporting "invalid expected diagnostics"
+require condition (not ((fixture + "/main.dl.compiled") is a regular file)) reporting "Compiled invalid expectation"
+write test file expected containing ""
+expect fixture failure in root using executable with "compiler124" reporting "compilation timed out"
+expect fixture failure in root using executable with "compiler125" reporting "compiler terminated abnormally"
+expect fixture failure in root using executable with "compiler134" reporting "compiler crashed"
+delete the filesystem entry at expected and set removed to it
+expect fixture failure in root using executable with "missing" reporting "without runnable output"
+expect fixture failure in root using executable with "seven" reporting "runtime error"
+set failure to fixture + "/expected_runtime_failure.txt"
+write test file failure containing "exit:7\n"
+expect fixture success in root using executable with "seven"
+write test file failure containing "abort\n"
+expect fixture success in root using executable with "abort"
+write test file failure containing "exit:256\n"
+expect fixture failure in root using executable with "seven" reporting "invalid exit status"
+delete the filesystem entry at failure and set removed to it
+set timed to the fixture test in root using executable with "timeout"
+check tool result ((timed's output contains "execution timed out") and (timed's output contains "last completed operation")) reporting (timed's output)
+write test file (fixture + "/expected.txt") containing "wanted\n"
+set failed to the fixture test in root using executable with "binary"
+set bytes to the fixture results transport for failed
+set zero to the byte string for 0
+check tool result ((bytes starts with ("0" + zero + "1" + zero + "0" + zero)) and (bytes ends with (zero + "example" + zero)) and (bytes contains "output mismatch") and (bytes contains "wrong\\0output")) reporting bytes
+remove test tree root

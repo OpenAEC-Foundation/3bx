@@ -1,0 +1,127 @@
+import ./diagnostic_normalization.dl
+import lib/utf8.dl
+import lib/regex.dl
+import lib/uri_bytes.dl
+
+class:
+    patterns: [a|] fixture metadata
+    members:
+        arguments as a string
+        input as a string
+        bytes as a string
+        directory as a string
+        environment as a string
+
+to get [empty fixture metadata]:
+    set empty to the string form of ""
+    return @intrinsic("construct", a fixture metadata, empty, empty, empty, empty, empty)
+
+to get [the fixture file at] {string:path}:
+    if path is a regular file: return path
+    return the string form of ""
+
+to get [the fixture metadata in] {string:root}:
+    set files to empty fixture metadata
+    set files' arguments to the fixture file at (root + "/arguments.txt")
+    set files' input to the fixture file at (root + "/standard_input.txt")
+    set files' bytes to the fixture file at (root + "/standard_input.bytes")
+    set files' directory to the fixture file at (root + "/working_directory.txt")
+    set files' environment to the fixture file at (root + "/environment.txt")
+    return files
+
+to get [the decimal integer in] {string:text}:
+    return @intrinsic("call", "libc", "atoi", an integer, the data of text)
+
+to get [the byte string for] {integer:value}:
+    set data to a new string buffer containing 1 byte
+    store (value as a byte) into the data of data at 0
+    return data
+
+to get [valid UTF8 metadata] {string:text}:
+    set position to 0
+    loop while position < text's length:
+        set code to the UTF8 character at position in text
+        if not (code's valid): return false
+        set position to code's next
+    return true
+
+to get [the fixture text] {string:text} [without trailing] {integer:byteCode}:
+    set finish to text's length
+    loop while (finish > 0) and (the character at (finish - 1) in text = byteCode):
+        decrement finish
+    return the substring of text from 0 spanning finish bytes
+
+to get [the error configuring] {process command:command} [from] {string:path} [as environment] {boolean:environment}:
+    set text to the test file contents at path
+    set cursor and number to 0
+    set names to the string form of "\n"
+    set kind to "environment" if environment, else "argument"
+    loop while cursor < text's length:
+        increment number
+        set end to the index of "\n" in text starting at cursor
+        if end < 0: set end to text's length
+        set size to end - cursor
+        if (size > 0) and (the character at (end - 1) in text = 13): decrement size
+        set line to the substring of text from cursor spanning size bytes
+        if line contains (the byte string for 0): return formatted "NUL byte in {kind} metadata line {number}"
+        if not (valid UTF8 metadata line): return formatted "Invalid UTF-8 in {kind} metadata line {number}"
+        if environment:
+            set equals to the index of "=" in line
+            if equals <= 0: return formatted "Invalid environment metadata line {number}"
+            set name to the substring of line from 0 spanning equals bytes
+            if not (name matches the regular expression described by "^[A-Za-z_][A-Za-z0-9_]*$"): return formatted "Invalid environment metadata line {number}"
+            if names contains ("\n" + name + "\n"): return formatted "Duplicate environment variable {name} on line {number}"
+            add (name + "\n") to names
+            set value to the substring of line from (equals + 1) spanning ((line's length - equals) - 1) bytes
+            set environment variable name of command to value
+        else:
+            add line as an argument to command
+        set cursor to end + 1
+    return the string form of ""
+
+to get [the error preparing] {process command:command} [in] {string:root} [using] {fixture metadata:files}:
+    if files' arguments is not empty:
+        set error to the error configuring command from (files' arguments) as environment false
+        if error is not empty: return error
+    if (files' input is not empty) and (files' bytes is not empty):
+        return the string form of "Only one standard-input metadata file may be used"
+    if files' directory is not empty:
+        set text to the test file contents at (files' directory)
+        if not (valid UTF8 metadata text): return the string form of "Invalid UTF-8 in working-directory metadata"
+        set path to the fixture text (the fixture text text without trailing 10) without trailing 13
+        if (path is empty) or (path contains "\n") or (path contains "\r") or (path contains (the byte string for 0)):
+            return the string form of "Working-directory metadata must contain one non-empty path"
+        set style to the native path style
+        set resolved to the path obtained by resolving path against root using style's value
+        if resolved failed: return resolved's error message
+        set entry to the file system entry at (resolved's value)
+        if not ((entry lookup succeeded) and (entry was found) and (entry is a directory)): return formatted "Test working directory does not exist: {resolved's value}"
+        use (resolved's value) as the working directory of command
+    if files' environment is not empty: return the error configuring command from (files' environment) as environment true
+    return the string form of ""
+
+to get [the decoded fixture input at] {string:path}:
+    set text to the test file contents at path
+    set data and error to the string form of ""
+    set cursor to 0
+    loop while (cursor < text's length) and (error is empty):
+        if (the character at cursor in text) is an ASCII whitespace character:
+            increment cursor
+        else:
+            set start to cursor
+            loop while (cursor < text's length) and (not ((the character at cursor in text) is an ASCII whitespace character)):
+                increment cursor
+            set token to the substring of text from start spanning (cursor - start) bytes
+            if not (token matches the regular expression described by "^[a-fA-F0-9][a-fA-F0-9](\\*[0-9]+)?$"):
+                set error to formatted "Invalid standard-input byte token: {token}"
+            else:
+                set high to the URI hexadecimal value of ((the character at 0 in token) as an integer)
+                set low to the URI hexadecimal value of ((the character at 1 in token) as an integer)
+                set count to 1
+                if token's length > 2:
+                    set count to the decimal integer in (the substring of token from 3 spanning (token's length - 3) bytes)
+                if count < 1:
+                    set error to formatted "Invalid standard-input byte count: {token}"
+                else:
+                    add ((the byte string for (high * 16 + low)) repeated count times) to data
+    return @intrinsic("construct", a path result, error is empty, data, error)

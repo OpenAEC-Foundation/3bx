@@ -1,0 +1,7 @@
+import ./resource.dl
+class:
+    patterns:
+        a container
+    members:
+        item as a resource
+@intrinsic("store", value, @intrinsic("construct", a container))

@@ -1,0 +1,20 @@
+integer means: @intrinsic("type", "int")
+flex section while condition:
+    replacement: @intrinsic("loop while", condition)
+flex section backward item in values:
+    replacement:
+        @intrinsic("store", position, @intrinsic("subtract", @intrinsic("type extent", values, 0), 1))
+        while @intrinsic("greater than or equal", position, 0):
+            @intrinsic("store", item, @intrinsic("extract element", values, position))
+            @intrinsic("execute body")
+            @intrinsic("store", position, @intrinsic("subtract", position, 1))
+function decimal backward {arguments:digits}:
+    replacement:
+        @intrinsic("store", result, 0)
+        backward digit in digits:
+            @intrinsic("store", result, @intrinsic("add", @intrinsic("multiply", result, 10), digit))
+        {result}
+function [calculate] {integer:value}:
+    execute:
+        @intrinsic("return", (decimal backward value, 2 and 3))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", calculate 1))

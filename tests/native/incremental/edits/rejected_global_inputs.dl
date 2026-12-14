@@ -1,0 +1,18 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns: box
+    members: number as integer
+@intrinsic("store", selector, "text")
+function probe:
+    globals: selector
+    execute: @intrinsic("discard", @intrinsic("multiply", selector, 2))
+convert item:
+    replacement: @intrinsic("construct", box, 1)
+convert {integer:item}:
+    replacement:
+        @intrinsic("discard", @intrinsic("function", "probe"))
+        @intrinsic("construct", box, 2)
+to report:
+    @intrinsic("store", result, @intrinsic("cast", 7, box))
+    @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", @intrinsic("property", result, "number"))
+report

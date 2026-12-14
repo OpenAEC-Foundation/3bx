@@ -1,0 +1,726 @@
+import ./cache_graph.dl
+
+to [check temporary expression parse reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/temporary_expression_parse.dl"
+    set source to the test file contents at (fixtures + "/temporary_expression_parse_reuse.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 1)" replaced by "\"discard\", 2)")
+    set bodyEdit to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_reused" for bodyEdit) >= 1) reporting "unrelated active body edit re-probed an unchanged type constraint"
+    check tool result ((the build counter "constraint_values_reused" for bodyEdit) >= 1) reporting "unrelated active body edit re-inferred an unchanged type constraint"
+    check tool result ((the build counter "constraint_expressions_reused" for bodyEdit) >= 1) reporting "unrelated active body edit rebuilt an unchanged type expression"
+    write test file main containing ((the test file contents at main) with "use 1\n" replaced by "use 2\n")
+    set edited to the checked build of main in project expecting success true
+    check tool result (((the build counter "temporary_expression_parse_hits" for edited) + (the build counter "constraint_expressions_reused" for edited)) >= 1) reporting "unchanged temporary type expression was neither restored nor skipped"
+    write test file main containing ((the test file contents at main) with "\"discard\", 9)" replaced by "\"discard\", 8)")
+    set inactive to the cached build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for inactive) reporting "unused function edit re-ran inference"
+    write test file main containing ((the test file contents at main) with "\"discard\", 2)" replaced by "\"discard\", 3)")
+    set resumed to the checked build of main in project expecting success true
+    check tool result (((the build counter "temporary_expression_parse_hits" for resumed) + (the build counter "constraint_expressions_reused" for resumed)) >= 1) reporting "skipped inference discarded unchanged temporary expression reuse"
+    check tool result ((the build counter "constraint_probes_reused" for resumed) >= 1) reporting "skipped inference discarded the unchanged constraint dependency schedule"
+    write test file main containing ((the test file contents at main) with "\"type\", \"int\"" replaced by "\"type\", \"float\"")
+    set dependencyEdit to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_probes_reused" for dependencyEdit) = 0) reporting "changed type provider reused its previous constraint probe"
+    check tool result ((the build counter "constraint_probes_run" for dependencyEdit) >= 1) reporting "changed type provider did not run the constraint probe"
+    check tool result ((the build counter "constraint_values_reused" for dependencyEdit) = 0) reporting "changed type provider retained its previous resolved constraint"
+    check tool result ((the build counter "constraint_expressions_reused" for dependencyEdit) = 0) reporting "changed type provider omitted its current type expression"
+
+to [check independent constraint probes] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/independent_constraint_probes.dl"
+    set source to the test file contents at (fixtures + "/independent_constraint_probes.dl")
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+    write test file main containing (source with "\"type\", \"int\"" replaced by "\"type\", \"float\"")
+    set changed to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_probes_reused" for changed) >= 1) reporting "changed type provider re-probed the independent constraint"
+    check tool result ((the build counter "constraint_probes_run" for changed) >= 1) reporting "changed type provider did not probe the affected constraint"
+
+to [check top level execution constraint probes] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/top_level_execution_constraint_probes.dl"
+    set source to the test file contents at (fixtures + "/top_level_execution_constraint_probes.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 1)" replaced by "\"discard\", 2)")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_reused" for edited) >= 1) reporting "top-level execution edit re-probed an independent type constraint"
+    check tool result ((the build counter "constraint_values_reused" for edited) >= 1) reporting "top-level execution edit re-inferred an independent type constraint"
+    write test file main containing ((the test file contents at main) with "{counter}, 1)" replaced by "{counter}, 2)")
+    set changedGlobal to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_reused" for changedGlobal) >= 1) reporting "unrelated global initializer re-probed the type constraint"
+
+to [check skipped constraint expression retention] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/constraint_expression_retention.dl"
+    set source to the test file contents at (fixtures + "/skipped_constraint_expression_retention.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"type\", \"int\"" replaced by "\"type\", (\"int\")")
+    set firstEdit to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_expressions_reused" for firstEdit) >= 1) reporting "independent constraint expression was rebuilt after a provider edit"
+    write test file main containing ((the test file contents at main) with "\"type\", \"float\"" replaced by "\"type\", (\"float\")")
+    set secondEdit to the checked build of main in project expecting success true
+    check tool result ((the build counter "temporary_expression_parse_hits" for secondEdit) >= 1) reporting "skipped constraint expression was lost when another expression was parsed"
+
+to [check class constraint value reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/class_constraint_value_reuse.dl"
+    set source to the test file contents at (fixtures + "/class_constraint_value_reuse.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 1)" replaced by "\"discard\", 2)")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_values_reused" for edited) >= 1) reporting "unchanged class constraint did not reuse its resolved value"
+    check tool result ((the build counter "constraint_expressions_reused" for edited) >= 1) reporting "unchanged class constraint was parsed again"
+    write test file main containing ((the test file contents at main) with "        x\n" replaced by "        y\n")
+    set changedLayout to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_values_reused" for changedLayout) = 0) reporting "class layout edit retained the previous class constraint"
+
+    set typed to root + "/instantiated_class_constraint.dl"
+    set typedSource to ("integer means: @intrinsic(\"type\", \"int\")\n" + (source with "        x\n" replaced by "        x as integer\n"))
+    write test file typed containing typedSource
+    set initial to the cached build of typed in project expecting success true
+    write test file typed containing (typedSource with "\"discard\", 1)" replaced by "\"discard\", 2)")
+    set instantiated to the checked build of typed in project expecting success true
+    check tool result ((the build counter "constraint_values_reused" for instantiated) >= 1) reporting "instantiated class constraint did not restore its class layout and resolved value"
+
+to [check unrelated added pattern constraint probes] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/unrelated_added_pattern_constraint_probes.dl"
+    set source to the test file contents at (fixtures + "/unrelated_added_pattern_constraint_probes.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source + "to unrelated marker: @intrinsic(\"discard\", 2)\n")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_reused" for edited) >= 1) reporting "an unrelated added pattern re-probed the existing type constraint"
+    check tool result ((the build counter "constraint_probes_run" for edited) = 0) reporting "an unrelated added pattern executed an existing type-constraint probe"
+    check tool result ((the build counter "constraint_values_reused" for edited) >= 1) reporting "an unrelated added pattern re-inferred an existing type constraint"
+
+    set partial to root + "/partial_added_pattern_constraint_probes.dl"
+    write test file partial containing source
+    set initial to the cached build of partial in project expecting success true
+    write test file partial containing (source + "to integer marker: @intrinsic(\"discard\", 2)\n")
+    set partialEdit to the checked build of partial in project expecting success true
+    check tool result ((the build counter "constraint_probes_reused" for partialEdit) >= 1) reporting (partialEdit's statistics)
+    check tool result ((the build counter "constraint_probes_run" for partialEdit) = 0) reporting "a missing required word still invalidated the type constraint"
+
+    set relevant to root + "/relevant_added_pattern_constraint_probes.dl"
+    write test file relevant containing source
+    set initial to the cached build of relevant in project expecting success true
+    write test file relevant containing (source + "function [integer]:\n    execute:\n        @intrinsic(\"return\", @intrinsic(\"type\", \"float\"))\n")
+    set affected to the checked build of relevant in project expecting success false
+    check tool result ((the build counter "constraint_probes_run" for affected) >= 1) reporting "a competing type provider reused its prior probe"
+
+to [check header parameter constraint owner] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/header_parameter_constraint_owner.dl"
+    set source to the test file contents at (fixtures + "/header_parameter_constraint_owner.dl")
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+    set projection to the payload named "all_function_projection" for build verified
+    set schedule to the JSON member named "constraint_probe_schedule" in projection
+    set roots to the JSON member named "roots" in schedule
+    set first to the JSON value at index 0 in roots
+    check tool result (not (the cache sequence first contains text "root")) reporting "Header constraint assigned to root"
+    free projection
+    write test file main containing (source with "\"discard\", 1)" replaced by "\"discard\", 2)")
+    set changed to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_reused" for changed) = 1) reporting (changed's statistics)
+
+to [check cross file typed overload] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set caller to root + "/typed_caller.dl"
+    set overloads to root + "/typed_overloads.dl"
+    set main to root + "/typed_main.dl"
+    write test file caller containing "integer means: @intrinsic(\"type\", \"int\")\nto emit:\n    use 1\n"
+    set generic to (the string form of "to use {value}: @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"generic\"))\n")
+    set typed to (the string form of "to use {integer:value}: @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"typed\"))\n")
+    write test file overloads containing generic
+    write test file main containing "import typed_caller.dl\nimport typed_overloads.dl\nemit\n"
+    set initial to the checked build of main in project expecting success true
+    check cached build initial printed "generic\n"
+    write test file main containing ((the test file contents at main) + "@intrinsic(\"discard\", 1)\n")
+    set executionEdit to the checked build of main in project expecting success true
+    check tool result ((the build counter "projection_top_level_sections_reused" for executionEdit) >= 1) reporting (executionEdit's statistics)
+    write test file overloads containing (generic + typed)
+    set added to the checked build of main in project expecting success true
+    check cached build added printed "typed\n"
+    write test file overloads containing generic
+    set removed to the checked build of main in project expecting success true
+    check cached build removed printed "generic\n"
+
+to [check reused ir dependency graph variants] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/reused_ir_graph.dl"
+    set source to the test file contents at (fixtures + "/reused_ir_dependency_graph_variants.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set path to the cached declaration starting with "leaf:" for initial
+    set prior to the dependency variants of path in initial
+    check tool result (prior's length > 0) reporting "Missing leaf variants"
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    set edited to the cached build of main in project expecting success true
+    check tool result ((the build counter "functions_ir_reused" for edited) >= 2) reporting (edited's statistics)
+    set current to the dependency variants of path in edited
+    check tool result (cache value current equals prior) reporting "Reused IR lost its dependency variants"
+    free prior
+    free current
+    check reverse dependencies of edited
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+    write test file main containing ((the test file contents at main) with "\"leaf\"" replaced by "\"changed\"")
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "changed\n"
+
+to [check leaf dependency cascade] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set leafA to root + "/leaf_a.dl"
+    set leafB to root + "/leaf_b.dl"
+    set leafHelper to root + "/leaf_helper.dl"
+    set leafTypes to root + "/leaf_types.dl"
+    set leafMain to root + "/leaf_main.dl"
+    write test file leafTypes containing "integer means: @intrinsic(\"type\", \"int\")\n"
+    write test file leafHelper containing "to helper:\n    @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"helper\"))\n"
+    write test file leafA containing (the test file contents at (fixtures + "/leaf_dependency_cascade.dl"))
+    write test file leafB containing "to beta:\n    @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"second\"))\n"
+    write test file leafMain containing "import leaf_types.dl\nimport leaf_helper.dl\nimport leaf_a.dl\nimport leaf_b.dl\nalpha\nsibling\nbeta\n"
+    set initial to the cached build of leafMain in project expecting success true
+    write test file leafA containing ("# comment between executable builds\n" + (the test file contents at leafA))
+    check tool result (the build flag "frontend_reused" for (the cached build of leafMain in project expecting success true)) reporting "Leaf dependency cascade failed"
+    write test file leafA containing ((the test file contents at leafA) with "\"first\"" replaced by "\"changed\"")
+    set leafEdit to the checked build of leafMain in project expecting success true
+    check tool result ((the build counter "source_projections_reused" for leafEdit) >= 3) reporting "unchanged imported files were reprojected"
+    check tool result ((the build counter "preinfer_dependency_graph_sections_checked" for leafEdit) >= 2) reporting "preinference traversed unchanged function bodies instead of saved dependencies"
+    check tool result ((the build counter "inference_summary_sections_reused" for leafEdit) >= 2) reporting "cached function inference summaries were re-encoded"
+    check tool result ((the build counter "dependency_graph_sections_reused" for leafEdit) >= 3) reporting "unchanged sections ignored saved dependencies"
+    check tool result ((the build counter "dependency_graph_entries_reused" for leafEdit) >= 2) reporting "reused inference dependencies were captured again"
+    check tool result ((the build counter "functions_ir_reused" for leafEdit) >= 3) reporting "active edit regenerated independent or same-file function IR"
+    write test file leafB containing ((the test file contents at leafB) with "\"second\"" replaced by "\"updated\"")
+    set callerEdit to the checked build of leafMain in project expecting success true
+    check tool result ((the build counter "functions_ir_reused" for callerEdit) >= 2) reporting "unchanged caller and callee were regenerated"
+    write test file leafHelper containing ((the test file contents at leafHelper) with "\"helper\"" replaced by "\"replacement\"")
+    set dependencyEdit to the checked build of leafMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for dependencyEdit) >= 3) reporting (dependencyEdit's statistics)
+    check tool result ((the build counter "functions_ir_reused" for dependencyEdit) >= 3) reporting (dependencyEdit's statistics)
+    write test file leafHelper containing "to helper:\n    @intrinsic(\"discard\", 1)\n"
+    set effectEdit to the checked build of leafMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for effectEdit) = 2) reporting "changed callee effect reused caller inference"
+    write test file leafB containing ((the test file contents at leafB) + "to unused addition:\n    @intrinsic(\"discard\", 3)\n")
+    set addedDefinition to the checked build of leafMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for addedDefinition) >= 3) reporting (addedDefinition's statistics)
+    check tool result ((the build counter "functions_ir_reused" for addedDefinition) >= 3) reporting "unrelated definition regenerated existing function IR"
+    write test file leafA containing ("to unused prefix:\n    @intrinsic(\"discard\", 4)\n" + (the test file contents at leafA))
+    set insertedDefinition to the checked build of leafMain in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for insertedDefinition) >= 3) reporting (insertedDefinition's statistics)
+    check tool result ((the build counter "functions_ir_reused" for insertedDefinition) >= 3) reporting "insertion regenerated unchanged function IR"
+
+    set reverseMain to root + "/reverse_edges.dl"
+    set reverseSource to (the string form of "to leaf: @intrinsic(\"discard\", 1)\nto caller: leaf\ncaller\n")
+    write test file reverseMain containing reverseSource
+    set initial to the cached build of reverseMain in project expecting success true
+    check reverse dependencies of initial
+    write test file reverseMain containing (reverseSource with "to caller: leaf" replaced by "to caller: @intrinsic(\"discard\", 2)")
+    set removedCall to the cached build of reverseMain in project expecting success true
+    check tool result ((the build counter "dependency_graph_reverse_nodes_updated" for removedCall) >= 1) reporting "removed call kept its reverse edge"
+    check reverse dependencies of removedCall
+    check equivalent test builds removedCall and (the clean build of reverseMain in project expecting success true)
+    write test file reverseMain containing ((the test file contents at reverseMain) with "\"discard\", 1" replaced by "\"discard\", 3")
+    set changedLeaf to the cached build of reverseMain in project expecting success true
+    check tool result ((the build counter "dependency_graph_reverse_nodes_updated" for changedLeaf) = 0) reporting "unchanged edges were rebuilt"
+    check reverse dependencies of changedLeaf
+    check equivalent test builds changedLeaf and (the clean build of reverseMain in project expecting success true)
+    write test file reverseMain containing ((the test file contents at reverseMain) with "to caller: @intrinsic(\"discard\", 2)" replaced by "to caller: leaf")
+    set addedCall to the cached build of reverseMain in project expecting success true
+    check tool result ((the build counter "dependency_graph_reverse_nodes_updated" for addedCall) >= 1) reporting "added call lacked its reverse edge"
+    check reverse dependencies of addedCall
+    check equivalent test builds addedCall and (the clean build of reverseMain in project expecting success true)
+
+    set variantMain to root + "/variant_ir_reuse.dl"
+    set variantDefinition to (the string form of "to consume {value}: @intrinsic(\"discard\", value)\n")
+    write test file variantMain containing (variantDefinition + "consume 1\nconsume 1.0\n")
+    set initial to the cached build of variantMain in project expecting success true
+    write test file variantMain containing (variantDefinition + "consume 1\n")
+    set initial to the cached build of variantMain in project expecting success true
+    set owner to the cached declaration starting with "consume " for initial
+    set integers to the dependency variants of owner in initial
+    check tool result (integers' length > 0) reporting "Missing integer variant"
+    set summaries to the cached variants for owner in initial
+    check tool result (same cache keys in integers and summaries) reporting "Inactive variants retained summaries"
+    free summaries
+    write test file variantMain containing (variantDefinition + "consume 1.0\n")
+    set variantEdit to the cached build of variantMain in project expecting success true
+    set floats to the dependency variants of owner in variantEdit
+    check tool result (not (same cache keys in integers and floats)) reporting "Graph retained an inactive specialization"
+    free integers
+    free floats
+    check reverse dependencies of variantEdit
+    check equivalent test builds variantEdit and (the clean build of variantMain in project expecting success true)
+
+to [check resolved declaration snapshot reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/declaration_snapshot_reuse.dl"
+    set source to (the string form of "to active:\n    @intrinsic(\"discard\", 1)\nto independent:\n    @intrinsic(\"discard\", 3)\nactive\nindependent\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set prior to the payload named "all_function_projection" for build initial
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    set edited to the cached build of main in project expecting success true
+    set current to the payload named "all_function_projection" for build edited
+    check tool result ((the build counter "declaration_projection_units_reused" for edited) >= 1) reporting "an active body edit reserialized an independent resolved declaration"
+    check tool result (same cache field "declarations" in current and prior) reporting "Active edit changed declarations"
+    free prior
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+    write test file main containing ((the test file contents at main) + "to addition: @intrinsic(\"discard\", 4)\n")
+    set added to the cached build of main in project expecting success true
+    set addition to the payload named "all_function_projection" for build added
+    check tool result ((the build counter "declaration_projection_units_reused" for added) >= 1) reporting "a new declaration rebuilt independent resolved declarations"
+    check tool result (not (same cache field "declarations" in addition and current)) reporting "New declaration missing"
+    free current
+    free addition
+    check equivalent test builds added and (the clean build of main in project expecting success true)
+
+    set imported to root + "/declaration_import_helper.dl"
+    set importedMain to root + "/declaration_import_main.dl"
+    write test file imported containing "to helper: @intrinsic(\"discard\", 1)\n"
+    write test file importedMain containing "import declaration_import_helper.dl\nto independent: @intrinsic(\"discard\", 2)\n@intrinsic(\"store\", value, 3)\nindependent\n"
+    set initial to the cached build of importedMain in project expecting success true
+    set before to the payload named "all_function_projection" for build initial
+    write test file imported containing ((the test file contents at imported) + "to distant: @intrinsic(\"discard\", 4)\n")
+    set shifted to the cached build of importedMain in project expecting success true
+    set after to the payload named "all_function_projection" for build shifted
+    check tool result (same cache field "global_resolution" in before and after) reporting "Import changed global resolution"
+    free before
+    free after
+    check tool result ((the build counter "declaration_projection_units_reused" for shifted) >= 1) reporting "an imported definition rebuilt an unrelated function declaration"
+    check equivalent test builds shifted and (the clean build of importedMain in project expecting success true)
+
+to [check inactive projection refresh] in {an incremental test project:suite} [with] {string:fixtures}:
+    set root to suite's directory
+    # Compare eager matcher reuse with a cold build that resolves inactive
+    # bodies. The fast mode can omit that work from both builds.
+    set project to suite
+    set project's flags to the string form of "-O0 --check=all"
+
+    set skipped to root + "/inactive_resolution_skip.dl"
+    set skippedSource to (the string form of "to live:\n    @intrinsic(\"discard\", 1)\nto spare one:\n    live\nto spare two:\n    live\nlive\n")
+    write test file skipped containing skippedSource
+    set cold to the cached build of skipped in project expecting success true
+    write test file skipped containing (skippedSource with "\"discard\", 1" replaced by "\"discard\", 2")
+    set reused to the checked build of skipped in project expecting success true
+    check tool result ((the build counter "cached_body_resolution_references_skipped" for reused) >= 2) reporting "unchanged inactive bodies repeated pattern resolution"
+    check tool result ((the build counter "body_resolution_reference_visits" for reused) < (the build counter "body_resolution_reference_visits" for cold)) reporting (reused's statistics)
+    set stored to the test file contents at skipped
+    check tool result (stored ends with "live\n") reporting stored
+    set declarations to the substring of stored from 0 spanning (stored's length - 5) bytes
+    write test file skipped containing (declarations + "spare one\n")
+    set activated to the checked build of skipped in project expecting success true
+
+    set nested to root + "/inactive_nested_resolution_skip.dl"
+    set nestedSource to the test file contents at (fixtures + "/inactive_projection_refresh.dl")
+    write test file nested containing nestedSource
+    set initial to the cached build of nested in project expecting success true
+    write test file nested containing (nestedSource with "\"discard\", 1" replaced by "\"discard\", 2")
+    set nestedEdit to the checked build of nested in project expecting success true
+    check tool result ((the build counter "cached_body_resolution_references_skipped" for nestedEdit) >= 2) reporting "unchanged inactive control-flow body repeated pattern resolution"
+    set stored to the test file contents at nested
+    check tool result (stored ends with "live\n") reporting stored
+    set declarations to the substring of stored from 0 spanning (stored's length - 5) bytes
+    write test file nested containing (declarations + "spare\n")
+    set verified to the checked build of nested in project expecting success true
+
+    set newCall to root + "/inactive_new_call.dl"
+    set newCallSource to the test file contents at (fixtures + "/inactive_projection_refresh_2.dl")
+    write test file newCall containing newCallSource
+    check cached build (the cached build of newCall in project expecting success true) printed "live\n"
+    write test file newCall containing (newCallSource with "to live: @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"live\"))" replaced by "to live: spare")
+    set addedCall to the checked build of newCall in project expecting success true
+    check cached build addedCall printed "spare\n"
+    write test file newCall containing newCallSource
+    set removedCall to the checked build of newCall in project expecting success true
+    check cached build removedCall printed "live\n"
+
+    set unicodeSource to root + "/inactive_unicode_literal.dl"
+    write test file unicodeSource containing "to greet é: @intrinsic(\"discard\", 1)\ngreet é\n"
+    set initial to the cached build of unicodeSource in project expecting success true
+    write test file unicodeSource containing "to greet é: @intrinsic(\"discard\", 2)\ngreet é\n"
+    set verified to the checked build of unicodeSource in project expecting success true
+
+    set main to root + "/inactive_projection_refresh.dl"
+    set typeDeclaration to (the string form of "integer means: @intrinsic(\"type\", \"int\")\n")
+    set live to (the string form of "to live: @intrinsic(\"discard\", 1)\n")
+    set messages to the test file contents at (fixtures + "/inactive_projection_refresh_3.dl")
+    set old to (the string form of "to spare: old message\n")
+    set new to (the string form of "to spare: new message\n")
+    write test file main containing ((((typeDeclaration + live) + messages) + old) + "live\n")
+    set initial to the cached build of main in project expecting success true
+    set before to the payload named "all_function_projection" for build initial
+    write test file main containing ((((typeDeclaration + live) + messages) + new) + "live\n")
+    set edited to the cached build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for edited) reporting "inactive body edit reran type inference"
+    check tool result ((the build counter "inactive_projection_matches_rechecked" for edited) = 1) reporting "inactive projection rematched unchanged function bodies"
+    set after to the payload named "all_function_projection" for build edited
+    set previous to the JSON member named "bodies" in before
+    set bodies to the JSON member named "bodies" in after
+    set count to 0
+    loop index from 0 to (bodies' length):
+        set member to the item at index in (bodies' members)
+        set key to member's name
+        if not (same cache field key in bodies and previous):
+            increment count
+            set matches to the JSON member named "matches" in after
+            set earlier to the JSON member named "matches" in before
+            check tool result (not (same cache field key in matches and earlier)) reporting "Stale inactive match fingerprint"
+    check tool result (count = 1) reporting "Expected exactly one changed inactive body"
+    free before
+    free after
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+    write test file main containing ((((typeDeclaration + live) + messages) + new) + "live\nspare\n")
+    set called to the checked build of main in project expecting success true
+
+to [check inactive edit with unrelated warning] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set helper to root + "/warn_inactive_helper.dl"
+    set main to root + "/warn_inactive_main.dl"
+    write test file helper containing "to unused: @intrinsic(\"discard\", 1)\n"
+    write test file main containing (the test file contents at (fixtures + "/inactive_edit_with_unrelated_warning.dl.in"))
+    set cold to the cached build of main in project expecting success true
+    check tool result ((cold's diagnostics) contains "Warning:") reporting "fixture did not produce a warning"
+    write test file helper containing "to unused: @intrinsic(\"discard\", 2)\n"
+    set edited to the checked build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for edited) reporting "unrelated warning disabled inactive-body inference reuse"
+    check tool result ((the build counter "diagnostic_records_reused" for edited) > 0) reporting "unrelated warning was not carried forward"
+    write test file helper containing "to unused: nonexistent call\n"
+    set verified to the checked build of main in project expecting success true
+    write test file main containing ((the test file contents at main) + "unused\n")
+    set invalid to the cached build of main in project expecting success false
+    check tool result ((invalid's diagnostics) = ((the clean build of main in project expecting success false)'s diagnostics)) reporting "a new diagnostic in the edited body was hidden by cached warnings"
+
+to [check frontend warning inference reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/frontend_warning_inference_reuse.dl"
+    set source to the test file contents at (fixtures + "/frontend_warning_inference_reuse.dl")
+    write test file main containing source
+    set first to the cached build of main in project expecting success true
+    check tool result ((first's diagnostics) contains "Warning:") reporting "fixture did not produce a declaration warning"
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for edited) >= 1) reporting "a declaration warning prevented reuse of an unchanged function"
+
+to [check inference warning rechecked] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/inference_warning_rechecked.dl"
+    set source to the test file contents at (fixtures + "/inference_warning_rechecked.dl")
+    write test file main containing source
+    set first to the cached build of main in project expecting success true
+    check tool result ((first's diagnostics) contains "multiple valid operand groupings") reporting "fixture did not produce an inference warning"
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    set edited to the checked build of main in project expecting success true
+
+to [check inactive edit after warning wording] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/warn_inactive_config")
+    make test directory folder
+    set helper to folder + "/helper.dl"
+    set main to folder + "/main.dl"
+    set config to folder + "/config.dl"
+    write test file helper containing "to unused: @intrinsic(\"discard\", 1)\n"
+    write test file main containing (the test file contents at (fixtures + "/inactive_edit_after_warning_wording.dl.in"))
+    set wording to the string form of "dynlex options:\n    messages:\n        explicit parameter ambiguity: \"First warning for {parameter}\"\n"
+    write test file config containing wording
+    set first to the cached build of main in project expecting success true
+    check tool result ((first's diagnostics) contains "First warning") reporting "Inactive edit after warning wording failed"
+    write test file config containing (wording with "First" replaced by "Second")
+    set changedWording to the cached build of main in project expecting success true
+    check tool result (the build flag "frontend_reused" for changedWording) reporting (changedWording's statistics)
+    check tool result ((changedWording's diagnostics) contains "Second warning") reporting "Inactive edit after warning wording failed"
+    write test file helper containing "to unused: @intrinsic(\"discard\", 2)\n"
+    set edited to the checked build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for edited) reporting "warning wording invalidated an unrelated inactive body"
+
+to [check runtime pure value summary] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/runtime_pure_value_summary.dl"
+    set definition to (the string form of "function identity {integer:value}:\n    execute:\n        @intrinsic(\"return\", value)\n")
+    set prefix to (("integer means: @intrinsic(\"type\", \"int\")\n" + definition) + "@intrinsic(\"discard\", identity (@intrinsic(\"call\", \"libc\", \"rand\", integer)))\n")
+    write test file main containing (prefix + "@intrinsic(\"discard\", 1)\n")
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (prefix + "@intrinsic(\"discard\", 2)\n")
+    set runtimeEdit to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for runtimeEdit) >= 1) reporting "runtime call re-inferred a pure value function with an unchanged body"
+    write test file main containing (prefix + "@intrinsic(\"return\", @intrinsic(\"subtract\", identity 4, 4))\n")
+    set knownCall to the checked build of main in project expecting success true
+    set changedDefinition to (definition with "\"return\", value" replaced by "\"return\", @intrinsic(\"add\", value, 1)")
+    write test file main containing (((prefix + "@intrinsic(\"return\", @intrinsic(\"subtract\", identity 4, 4))\n") with definition replaced by changedDefinition) with "identity 4, 4" replaced by "identity 4, 5")
+    set changedBody to the checked build of main in project expecting success true
+
+to [check global match reuse after execution edit] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/global_match_reuse.dl"
+    set definition to (the string form of "function read global:\n    globals:\n        value\n    execute:\n        @intrinsic(\"return\", value)\n")
+    set prefix to (definition + "@intrinsic(\"store\", value, 1)\n")
+    write test file main containing (prefix + "@intrinsic(\"return\", @intrinsic(\"subtract\", read global, 1))\n")
+    set initial to the cached build of main in project expecting success true
+    write test file main containing ((prefix with "value, 1" replaced by "value, 2") + "@intrinsic(\"return\", @intrinsic(\"subtract\", read global, 2))\n")
+    set edited to the checked build of main in project expecting success true
+    check tool result (((the build counter "projection_global_matches_reused" for edited) + (the build counter "projection_top_level_sections_reused" for edited)) >= 1) reporting "unchanged global-reading function rebuilt its match projection after a value edit"
+    write test file main containing ((definition + "@intrinsic(\"store\", other, 2)\n") + "@intrinsic(\"return\", @intrinsic(\"subtract\", read global, 2))\n")
+    set missingGlobal to the checked build of main in project expecting success false
+
+to [check top level projection reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/top_level_projection_reuse.dl"
+    set declarations to the test file contents at (fixtures + "/top_level_projection_reuse.dl")
+    set execution to (the string form of "@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"first\"))\nreport\n")
+    write test file main containing (declarations + execution)
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (declarations + (execution with "\"first\"" replaced by "\"second\""))
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "projection_top_level_sections_reused" for edited) >= 1) reporting "top-level executable edit rebuilt unchanged function projections"
+    check cached build edited printed "second\nstable\n"
+    write test file main containing (declarations + (execution with "\"first\"" replaced by "\"third\""))
+    set editedAgain to the checked build of main in project expecting success true
+    check tool result ((the build counter "projection_top_level_sections_reused" for editedAgain) >= 1) reporting (editedAgain's statistics)
+    check cached build editedAgain printed "third\nstable\n"
+    write test file main containing ((declarations with "\"stable\"" replaced by "\"updated\"") + (execution with "\"first\"" replaced by "\"third\""))
+    set changedFunction to the checked build of main in project expecting success true
+    check tool result ((the build counter "projection_top_level_sections_reused" for changedFunction) = 0) reporting "changed function body reused its old projection"
+
+to [check known pure return summary] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/known_pure_return_summary.dl"
+    set definition to the test file contents at (fixtures + "/known_pure_return_summary.dl")
+    set runtime to (the string form of "@intrinsic(\"discard\", identity (@intrinsic(\"call\", \"libc\", \"rand\", integer)))\n")
+    write test file main containing ((definition + runtime) + "@intrinsic(\"return\", @intrinsic(\"subtract\", identity 4, 4))\n")
+    set initial to the cached build of main in project expecting success true
+    write test file main containing ((definition + runtime) + "@intrinsic(\"return\", @intrinsic(\"subtract\", identity 4, @intrinsic(\"add\", 2, 2)))\n")
+    set reused to the checked build of main in project expecting success true
+    check tool result ((the build counter "pure_value_summary_hits" for reused) >= 1) reporting "known pure result re-inferred despite an identical argument"
+    write test file main containing ((definition + runtime) + "@intrinsic(\"return\", @intrinsic(\"subtract\", identity 5, 5))\n")
+    set newArgument to the checked build of main in project expecting success true
+    set changedDefinition to (definition with "\"return\", value" replaced by "\"return\", @intrinsic(\"add\", value, 1)")
+    write test file main containing ((changedDefinition + runtime) + "@intrinsic(\"return\", @intrinsic(\"subtract\", identity 4, 5))\n")
+    set changedBody to the checked build of main in project expecting success true
+
+to [check folded value remains active] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/folded_value_remains_active.dl"
+    set declarations to the test file contents at (fixtures + "/folded_value_remains_active.dl")
+    set execution to (the string form of "print greeting\n@intrinsic(\"discard\", 1)\n")
+    write test file main containing (declarations + execution)
+    set initial to the cached build of main in project expecting success true
+    set before to the manifest for build initial
+    write test file main containing (declarations + (execution with "\"discard\", 1" replaced by "\"discard\", 2"))
+    set edited to the cached build of main in project expecting success true
+    set after to the manifest for build edited
+    set prior to the JSON member named "inactive_projection" in before
+    set current to the JSON member named "inactive_projection" in after
+    check tool result (same cache field "inactive" in prior and current) reporting "Folded function became inactive"
+    free before
+    free after
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+    write test file main containing ((declarations + (execution with "\"discard\", 1" replaced by "\"discard\", 2")) with "\"first\"" replaced by "\"second\"")
+    set changed to the checked build of main in project expecting success true
+
+to [check local match projection reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/local_match_projection.dl"
+    set prefix to (the string form of "to leaf: @intrinsic(\"discard\", 1)\nto run:\n    leaf\n    leaf\n")
+    set execution to (the string form of "@intrinsic(\"discard\", 0)\n")
+    write test file main containing ((prefix + "    @intrinsic(\"discard\", 1)\nrun\n") + execution)
+    set initial to the cached build of main in project expecting success true
+    write test file main containing ((the test file contents at main) with "\"discard\", 0)" replaced by "\"discard\", 9)")
+    set entryEdit to the checked build of main in project expecting success true
+    check tool result ((the build counter "projection_top_level_sections_reused" for entryEdit) >= 2) reporting (entryEdit's statistics)
+    write test file main containing ((prefix + "    @intrinsic(\"discard\", 2)\nrun\n") + (execution with "0)" replaced by "9)"))
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "projection_match_entries_reused" for edited) >= 2) reporting "a one-line body edit re-fingerprinted unchanged pattern calls"
+    write test file main containing ((prefix with "to run:\n" replaced by "to run:\n    @intrinsic(\"discard\", 9)\n") + "    @intrinsic(\"discard\", 2)\nrun\n")
+    set inserted to the checked build of main in project expecting success true
+    check tool result ((the build counter "projection_match_entries_reused" for inserted) >= 2) reporting "inserting a body line re-fingerprinted later unchanged calls"
+    write test file main containing ((the test file contents at main) + "to unrelated: @intrinsic(\"discard\", 3)\n")
+    set unrelated to the checked build of main in project expecting success true
+
+to [check pointer preinfer] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/pointer_preinfer.dl"
+    set source to the test file contents at (fixtures + "/pointer_preinfer.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"alpha\"))" replaced by "\"changed\"))")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "preinferred_instantiations" for edited) >= 1) reporting "pointer argument function was not pre-inferred"
+    check tool result ((the build counter "inference_instantiations_reused" for edited) >= 1) reporting "independent pointer function was re-inferred"
+
+to [check independent body resolution order] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/independent_body_resolution.dl"
+    set source to the test file contents at (fixtures + "/independent_body_resolution_order.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_reference_visits" for cold) = 2) reporting "an independent body was matched before its callees were indexed"
+    write test file main containing (source with "alpha 1\n" replaced by "alpha 2\n")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_reference_visits" for edited) < (the build counter "body_resolution_reference_visits" for cold)) reporting (edited's statistics)
+    check tool result ((the build counter "body_resolution_units_reused" for edited) >= 1) reporting (edited's statistics)
+
+    set alternative to root + "/single_word_alternative_promotion.dl"
+    write test file alternative containing (the test file contents at (fixtures + "/independent_body_resolution_order_2.dl"))
+    set promoted to the checked build of alternative in project expecting success true
+
+to [check independent reference delay] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/independent_reference_delay.dl"
+    set source to (the string form of "to use value:\n    helper\n    @intrinsic(\"discard\", value)\nto helper:\n    @intrinsic(\"discard\", 1)\nuse 2\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    set edited to the checked build of main in project expecting success true
+    check tool result (((the build counter "deferred_match_keys_replayed" for edited) + (the build counter "body_resolution_units_deferred" for edited)) >= 1) reporting "independent body reference waited for unrelated parameter classification"
+    write test file main containing ((the test file contents at main) with "use 2\n" replaced by "use 3\n")
+    set topLevel to the checked build of main in project expecting success true
+    check tool result (((the build counter "deferred_match_keys_replayed" for topLevel) + (the build counter "body_resolution_units_deferred" for topLevel)) >= 1) reporting "top-level execution invalidated a function without global access"
+
+    set overlap to root + "/candidate_substring_delay.dl"
+    set overlapSource to the test file contents at (fixtures + "/independent_reference_delay.dl")
+    write test file overlap containing overlapSource
+    set initial to the cached build of overlap in project expecting success true
+    write test file overlap containing (overlapSource with "\"discard\", 1" replaced by "\"discard\", 2")
+    set overlapEdit to the checked build of overlap in project expecting success true
+    check tool result (((the build counter "deferred_match_keys_replayed" for overlapEdit) + (the build counter "body_resolution_units_deferred" for overlapEdit)) >= 1) reporting "a substring-only candidate delayed an unrelated body match"
+
+to [check generated accessor graph edges] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/generated_accessor_graph.dl"
+    write test file main containing (the test file contents at (fixtures + "/generated_accessor_graph_edges.dl"))
+    set compiled to the checked build of main in project expecting success true
+    check tool result ((the build counter "precedence_graph_edges" for compiled) <= 8) reporting "generated accessors created an edge for every accessor and precedence target"
+    set noAccessors to root + "/precedence_graph_without_accessors.dl"
+    write test file noAccessors containing ((the test file contents at main) with "class box:\n    members:\n        x as integer\n" replaced by "")
+    set bare to the cached build of noAccessors in project expecting success true
+    check tool result ((the build counter "precedence_graph_edges" for bare) = 2) reporting "the accessor sentinel added edges when the program has no generated accessors"
+
+to [check global reader after top level edit] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/global_reader_top_level_edit.dl"
+    set source to the test file contents at (fixtures + "/global_reader_after_top_level_edit.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing ((source with "counter, 1)" replaced by "counter, 2)") with "read state, 1)" replaced by "read state, 2)")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for edited) >= 1) reporting "top-level value edit re-inferred a function with unchanged global types"
+    check tool result ((the build counter "functions_ir_reused" for edited) >= 1) reporting "top-level value edit regenerated an unchanged global reader"
+
+    set typed to root + "/global_reader_type_edit.dl"
+    set typedSource to (((source with "function read state:" replaced by "function inspect state:") with "@intrinsic(\"return\", counter)" replaced by "@intrinsic(\"discard\", counter)") with "@intrinsic(\"return\", @intrinsic(\"subtract\", read state, 1))" replaced by "inspect state")
+    write test file typed containing typedSource
+    set initial to the cached build of typed in project expecting success true
+    write test file typed containing (typedSource with "counter, 1)" replaced by "counter, 1.0)")
+    set changedType to the checked build of typed in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for changedType) = 0) reporting "global type change reused an old inference summary"
+
+to [check deferred match key replay] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/deferred_match_key_replay.dl"
+    set source to the test file contents at (fixtures + "/deferred_match_key_replay.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check tool result ((the build counter "body_resolution_match_cache_hits" for cold) = 0) reporting (cold's statistics)
+    set projection to the payload named "all_function_projection" for build cold
+    check tool result ((the JSON text named "initial_matcher_tree" in projection) is not empty) reporting "Missing initial matcher tree"
+    check tool result (projection lacks JSON member named "initial_matcher_roots") reporting "Unexpected initial matcher roots"
+    check tool result (projection lacks JSON member named "final_matcher_roots") reporting "Unexpected final matcher roots"
+    free projection
+    check tool result ((the build counter "matcher_path_snapshots_built" for cold) > 0) reporting (cold's statistics)
+    write test file main containing (source with "\"discard\", 3" replaced by "\"discard\", 4")
+    set edited to the checked build of main in project expecting success true
+    check tool result (((the build counter "matcher_path_snapshots_loaded" for edited) = (the build counter "matcher_path_snapshots_built" for edited)) and ((the build counter "matcher_path_snapshots_built" for edited) = 0)) reporting "an unchanged pattern tree loaded or rebuilt path snapshots"
+    check tool result (((the build counter "deferred_match_keys_replayed" for edited) + (the build counter "body_resolution_units_deferred" for edited)) >= 1) reporting "unchanged body matched instead of reusing its saved resolution"
+    check tool result (((the build counter "body_resolution_match_cache_hits" for edited) + (the build counter "body_resolution_units_reused" for edited)) >= 1) reporting "unchanged body reference ran the matcher instead of reusing its result"
+    check tool result (((the build counter "body_resolution_match_cache_hits" for edited) + (the build counter "body_resolution_match_computations" for edited)) <= (the build counter "body_resolution_reference_visits" for edited)) reporting (edited's statistics)
+    write test file main containing ((the test file contents at main) with "to independent:" replaced by "to renamed independent:")
+    set renamed to the checked build of main in project expecting success true
+    check tool result ((the build counter "matcher_path_snapshots_loaded" for renamed) > 0) reporting "a changed tree did not check the saved paths"
+    check tool result (((the build counter "deferred_match_keys_replayed" for renamed) + (the build counter "body_resolution_units_deferred" for renamed)) >= 1) reporting "an unrelated declaration edit recomputed unchanged references"
+    check tool result ((the build counter "precedence_match_keys_replayed" for renamed) = 0) reporting "declaration edit replayed precedence matches against a different pattern tree"
+    write test file main containing ((the test file contents at main) with "to renamed independent:" replaced by "to first: @intrinsic(\"discard\", 5)\nto renamed independent:")
+    set changedTree to the cached build of main in project expecting success false
+    check tool result ((changedTree's diagnostics) = ((the clean build of main in project expecting success false)'s diagnostics)) reporting "Deferred match key replay failed"
+
+    set overlap to root + "/shared_start_match_key.dl"
+    set overlapSource to (the string form of "to the active: @intrinsic(\"discard\", 1)\nto caller: the active\ncaller\n")
+    write test file overlap containing overlapSource
+    set initial to the cached build of overlap in project expecting success true
+    write test file overlap containing ("to the unused: @intrinsic(\"discard\", 2)\n" + overlapSource)
+    set edited to the checked build of overlap in project expecting success true
+    check tool result ((the build counter "body_resolution_match_computations" for edited) = 0) reporting "a new pattern requiring a missing word rematched an unchanged body call"
+
+to [check precedence match key replay] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/precedence_key_replay.dl"
+    set source to the test file contents at (fixtures + "/precedence_match_key_replay.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set projection to the payload named "all_function_projection" for build initial
+    check tool result ((the JSON text named "final_matcher_tree" in projection) is not empty) reporting "Missing final matcher tree"
+    check tool result ((the JSON text named "precedence_signature" in projection) is not empty) reporting "Missing precedence signature"
+    free projection
+    write test file main containing (source with "\"discard\", 4" replaced by "\"discard\", 5")
+    set edited to the checked build of main in project expecting success true
+    check tool result (((the build counter "precedence_match_keys_replayed" for edited) + (the build counter "body_resolution_units_deferred" for edited)) >= 1) reporting "unchanged precedence-sensitive function computed matcher keys again"
+    check tool result ((the build counter "precedence_signature_reused" for edited) >= 1) reporting "unchanged precedence rules rebuilt their full signature"
+    check tool result ((the build counter "precedence_signature_ms" for edited) = 0) reporting (edited's statistics)
+    write test file main containing ((the test file contents at main) with "to unrelated:" replaced by "to distant: @intrinsic(\"discard\", 9)\nto unrelated:")
+    set distant to the checked build of main in project expecting success true
+    check tool result (((the build counter "precedence_match_keys_replayed" for distant) + (the build counter "body_resolution_units_deferred" for distant)) >= 1) reporting "unrelated pattern-tree addition recomputed precedence-sensitive matches"
+    check tool result ((the build counter "declaration_projection_units_reused" for distant) >= 1) reporting "unrelated pattern-tree addition rebuilt an unchanged function declaration"
+    check tool result ((the build counter "precedence_signature_reused" for distant) >= 1) reporting "unrelated pattern-tree addition recomputed unchanged precedence matches"
+    check tool result ((the build counter "precedence_signature_ms" for distant) = 0) reporting "unrelated pattern-tree addition recomputed unchanged precedence matches"
+    write test file main containing ((the test file contents at main) with "before: $ times $" replaced by "after: $ times $")
+    set changedRule to the checked build of main in project expecting success true
+    check tool result ((the build counter "precedence_match_keys_replayed" for changedRule) = 0) reporting "changed precedence rule replayed a stale matcher key"
+    check tool result ((the build counter "precedence_signature_reused" for changedRule) = 0) reporting "changed precedence rule reused its prior signature"
+
+set args to the command line arguments
+require condition (args' length = 3) reporting "Expected the project directory, compiler and group"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+set mode to the argument at 2 in args
+if mode = "dependencies":
+    check independent constraint probes in project with fixtures
+else if mode = "native":
+    check leaf dependency cascade in project with fixtures
+else:
+    check tool result (mode = "base") reporting mode
+    check temporary expression parse reuse in project with fixtures
+    check top level execution constraint probes in project with fixtures
+    check skipped constraint expression retention in project with fixtures
+    check class constraint value reuse in project with fixtures
+    check unrelated added pattern constraint probes in project with fixtures
+    check header parameter constraint owner in project with fixtures
+    check cross file typed overload in project with fixtures
+    check reused ir dependency graph variants in project with fixtures
+    check resolved declaration snapshot reuse in project with fixtures
+    check inactive projection refresh in project with fixtures
+    check inactive edit with unrelated warning in project with fixtures
+    check frontend warning inference reuse in project with fixtures
+    check inference warning rechecked in project with fixtures
+    check inactive edit after warning wording in project with fixtures
+    check runtime pure value summary in project with fixtures
+    check global match reuse after execution edit in project with fixtures
+    check top level projection reuse in project with fixtures
+    check known pure return summary in project with fixtures
+    check folded value remains active in project with fixtures
+    check local match projection reuse in project with fixtures
+    check pointer preinfer in project with fixtures
+    check independent body resolution order in project with fixtures
+    check independent reference delay in project with fixtures
+    check generated accessor graph edges in project with fixtures
+    check global reader after top level edit in project with fixtures
+    check deferred match key replay in project with fixtures
+    check precedence match key replay in project with fixtures
+remove test tree root

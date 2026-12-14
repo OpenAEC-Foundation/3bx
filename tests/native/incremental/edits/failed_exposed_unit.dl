@@ -1,0 +1,5 @@
+exposed function broken:
+    execute:
+        @intrinsic("discard", missing)
+to healthy: @intrinsic("discard", 1)
+healthy

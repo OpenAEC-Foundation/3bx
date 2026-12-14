@@ -1,0 +1,6 @@
+floating means: @intrinsic("type", "float", 64)
+integer means: @intrinsic("type", "int", 32)
+to stable {floating:value}: @intrinsic("discard", value)
+to changed {integer:value}: @intrinsic("discard", value)
+stable 1.0
+changed 1

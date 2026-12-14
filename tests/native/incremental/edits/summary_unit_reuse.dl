@@ -1,0 +1,4 @@
+integer means: @intrinsic("type", "int")
+function [leaf] {value}:
+    execute:
+        @intrinsic("return", @intrinsic("add", value, 1))

@@ -1,0 +1,14 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        a record
+    members:
+        value
+to alpha:
+    @intrinsic("discard", @intrinsic("construct", a record, 1))
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "alpha"))
+to beta:
+    @intrinsic("discard", @intrinsic("construct", a record, 2))
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "beta"))
+alpha
+beta

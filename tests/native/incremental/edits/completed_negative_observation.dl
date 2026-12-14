@@ -1,0 +1,22 @@
+integer means: @intrinsic("type", "int", 32)
+real means: @intrinsic("type", "float", 64)
+to get doubled {integer:value}:
+    @intrinsic("return", @intrinsic("add", value, value))
+to get {integer:value} doubled:
+    @intrinsic("return", @intrinsic("add", value, value))
+to get generic {value}:
+    @intrinsic("return", doubled value doubled)
+to get query {real:value}:
+    @intrinsic("discard", value)
+    @intrinsic("return", generic "bad")
+to get query {integer:value}:
+    @intrinsic("return", value)
+to get {real:value} converted:
+    @intrinsic("return", @intrinsic("cast", value, integer))
+to get {integer:value} converted:
+    @intrinsic("return", @intrinsic("less than", value, 0))
+to get chosen {value}:
+    @intrinsic("return", query value converted)
+@intrinsic("discard", chosen 1.0)
+@intrinsic("discard", generic 1)
+@intrinsic("discard", chosen 1.0)

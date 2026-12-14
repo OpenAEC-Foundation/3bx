@@ -1,0 +1,5 @@
+import definitions.dl
+integer means: @intrinsic("type", "int")
+exposed function [stable] {integer:item}:
+    execute:
+        @intrinsic("return", @intrinsic("add", item, 10))

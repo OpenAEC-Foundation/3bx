@@ -1,0 +1,46 @@
+import ./lsp_incremental_test.dl
+
+to [test editor incremental matching] {string:server} [in] {string:project}:
+    set directory to the test directory
+    set helper to directory + "/helper.dl"
+    set helperSource to the string form of "to imported {value}: @intrinsic(\"discard\", value)\n"
+    write test file helper containing helperSource
+    set source to the string form of "to stable {value}: @intrinsic(\"discard\", value)\nto edited {value}: @intrinsic(\"discard\", value)\nstable 1\nedited 2\n"
+    set fixture to the editor revision fixture for server in directory opening source
+    set state to the address of fixture
+    set cold to the incremental editor observation for fixture's path using fixture's client
+    check tool result ((the editor counter "matcher_hits" from cold) = 0) reporting (cold's trace)
+    check tool result ((the editor counter "matcher_bytes" from cold) > 0) reporting (cold's trace)
+    set original to the string form of "to edited {value}: @intrinsic(\"discard\", value)"
+    set edited to source with original replaced by "to edited {value}: @intrinsic(\"discard\", @intrinsic(\"add\", value, 1))"
+    set reused to the checked editor revision with edited expecting an error false using state
+    check tool result ((the editor counter "matcher_hits" from reused) > 0) reporting (reused's trace)
+    check tool result ((the editor counter "matcher_computations" from reused) < (the editor counter "matcher_computations" from cold)) reporting (reused's trace)
+    set specific to the string form of "to stable 1: @intrinsic(\"discard\", 9)\n"
+    ignore the checked editor revision with (edited + specific) expecting an error false using state
+    ignore the checked editor revision with edited expecting an error false using state
+    set implicit to the string form of "to implicit item: @intrinsic(\"discard\", item)\nimplicit 2\n"
+    ignore the checked editor revision with (edited + implicit) expecting an error false using state
+    set unresolved to implicit with "\"discard\", item" replaced by "\"discard\", 0"
+    ignore the checked editor revision with (edited + unresolved) expecting an error true using state
+    ignore the checked editor revision with (edited + implicit) expecting an error false using state
+    ignore the checked editor revision with (edited + "mystery 3\n") expecting an error true using state
+    ignore the checked editor revision with (edited + "mystery 3\nto mystery {value}: @intrinsic(\"discard\", value)\n") expecting an error false using state
+    set imported to ("import helper.dl\n" + edited) + "imported 1\n"
+    ignore the checked editor revision with imported expecting an error false using state
+    write test file helper containing "to imported item: @intrinsic(\"discard\", 0)\n"
+    ignore the checked editor revision with (imported + "# provider changed\n") expecting an error true using state
+    write test file helper containing helperSource
+    ignore the checked editor revision with imported expecting an error false using state
+    set grown to the checked editor revision with ((edited + specific) + implicit) expecting an error false using state
+    set pruned to the checked editor revision with source expecting an error false using state
+    set size to the editor counter "matcher_bytes" from pruned
+    check tool result (size < (the editor counter "matcher_bytes" from grown)) reporting (pruned's trace)
+    loop index from 0 to 61:
+        set broken to source + (formatted "unknown_{index padded to 4 digits} 3\n")
+        set failed to the checked editor revision with broken expecting an error true using state
+        check tool result ((the editor counter "matcher_bytes" from failed) <= (3 * size)) reporting (failed's trace)
+    set restored to the checked editor revision with source expecting an error false using state
+    check tool result ((the editor counter "matcher_bytes" from restored) = size) reporting (restored's trace)
+    finish LSP test using fixture's client
+    remove test tree directory

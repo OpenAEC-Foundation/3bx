@@ -1,0 +1,63 @@
+import ./executable_fixture.dl
+import ../../scripts/pe_imports.dl
+
+to get [the PE fixture importing] {a pointer to a list:names}:
+    set payload to 20 * ((the length of names) + 1)
+    set size to 512 + payload
+    loop index from 0 to (the length of names):
+        add ((the length of (the item at index in names)) + 1) to size
+    set bytes to a zeroed executable fixture of size bytes
+    copy (the string form of "MZ") into the data of bytes at offset 0
+    put 128 into fixture bytes at 60 using 4 bytes
+    copy (the string form of "PE") into the data of bytes at offset 128
+    put 34404 into fixture bytes at 132 using 2 bytes
+    put 1 into fixture bytes at 134 using 2 bytes
+    put 240 into fixture bytes at 148 using 2 bytes
+    put 8226 into fixture bytes at 150 using 2 bytes
+    put 523 into fixture bytes at 152 using 2 bytes
+    put 16 into fixture bytes at 260 using 4 bytes
+    put 4096 into fixture bytes at 272 using 4 bytes
+    put payload into fixture bytes at 276 using 4 bytes
+    copy (the string form of ".rdata") into the data of bytes at offset 392
+    put (size - 512) into fixture bytes at 400 using 4 bytes
+    put 4096 into fixture bytes at 404 using 4 bytes
+    put (size - 512) into fixture bytes at 408 using 4 bytes
+    put 512 into fixture bytes at 412 using 4 bytes
+    set next to 512 + payload
+    loop index from 0 to (the length of names):
+        set name to the item at index in names
+        put (4096 + (next - 512)) into fixture bytes at (524 + (20 * index)) using 4 bytes
+        copy name into the data of bytes at offset next
+        add (name's length + 1) to next
+    return bytes
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set verifier to the release tool named "verify-windows-runtime-dependencies" built by compiler under root from project
+set path to root + "/fixture.exe"
+set names to "KERNEL32.dll glfw3.dll" split at " "
+write test file path containing (the PE fixture importing names)
+set found to the imported libraries of (the executable image at path)
+check tool result ((found joined with ",") = (names joined with ",")) reporting (found joined with ",")
+free found
+free names
+set forbidden to "atl110.dll concrt140.dll mfc140u.dll mfcm140u.dll msvcp140.dll msvcp140_atomic_wait.dll msvcp140_codecvt_ids.dll msvcr120.dll vcamp140.dll vccorlib140.dll vcomp140.dll vcruntime140.dll vcruntime140_1.dll" split at " "
+loop index from 0 to (the length of forbidden):
+    set name to the item at index in forbidden
+    set names to an empty list of string
+    append name to names
+    write test file path containing (the PE fixture importing names)
+    free names
+    set result to the test result from (the test command for verifier in root with path)
+    check result exited with 1
+    check tool result (result's standard error contains name) reporting (result's standard error)
+free forbidden
+set names to "api-ms-win-crt-runtime-l1-1-0.dll" split at " "
+write test file path containing (the PE fixture importing names)
+free names
+set command to the test command for verifier in root with path
+require successful command (the test result from command)
+remove test tree root

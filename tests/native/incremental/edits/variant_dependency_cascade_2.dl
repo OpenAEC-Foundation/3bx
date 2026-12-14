@@ -1,0 +1,10 @@
+integer means: @intrinsic("type", "int")
+function adjust {integer:value}:
+    execute:
+        @intrinsic("return", @intrinsic("add", value, 1))
+function relay {integer:value}:
+    execute:
+        @intrinsic("return", adjust value)
+@intrinsic("discard", relay @intrinsic("command line argument count"))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", relay 4))
+@intrinsic("discard", 0)

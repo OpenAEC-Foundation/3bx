@@ -1,0 +1,4 @@
+to report {text}: @intrinsic("discard", text)
+to spare: report "spare"
+to idle: report "idle"
+spare

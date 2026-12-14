@@ -1,0 +1,77 @@
+import ./tool_test.dl
+
+to [write inert build tool] {a value:name} [executing] {C string:body} [in] {string:tools}:
+    set path to formatted "{tools}/{name}"
+    write test file path containing (formatted "#!/bin/sh\n{body}\n")
+    if not the build target is Windows:
+        require condition (@intrinsic("call", "libc", "chmod", an integer, the data of path, 493) = 0) reporting "Could not set tool permissions"
+
+to [check build options] {a value:optionsText} [with parallel level] {C string:level} [expecting] {C string:expected} [in] {string:root} [using] {string:shell} [and path] {string:search}:
+    set options to the string form of optionsText
+    set capture to root + "/arguments"
+    if capture is a regular file:
+        remove test tree capture
+    set command to the test command for shell in root with (root + "/scripts/build.sh") and "--lint=false"
+    if not (options is empty):
+        set words to options split at "|"
+        for each word in words:
+            add word as an argument to command
+        free words
+    set environment variable "PATH" of command to search
+    set environment variable "DYNLEX_BUILD_TEST_CAPTURE" of command to (capture with "\\" replaced by "/")
+    set environment variable "CCACHE_DIR" of command to (root + "/ccache")
+    if level = "unset":
+        unset environment variable "CMAKE_BUILD_PARALLEL_LEVEL" of command
+    else:
+        set environment variable "CMAKE_BUILD_PARALLEL_LEVEL" of command to level
+    set result to the test result from command
+    if expected = "invalid":
+        check tool result (result's exit code != (0 as a 64 bit integer)) reporting options
+        check tool result (not (capture is a regular file)) reporting "The build started after receiving an invalid option"
+    else:
+        require successful command result
+        set captured to (the test file contents at capture) with "\r\n" replaced by "\n"
+        check tool result (captured = expected) reporting (formatted "Unexpected build arguments: {captured}")
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set root to the test directory
+set scripts to root + "/scripts"
+set tools to root + "/tools"
+make test directory scripts
+make test directory tools
+write test file (scripts + "/build.sh") containing (the test file contents at (project + "/scripts/build.sh"))
+write test file (scripts + "/llvm_toolchain.sh") containing (
+        (the string form of "dynlex_resolve_bootstrap_compilers() { DYNLEX_LLVM_BOOTSTRAP_CC=clang; DYNLEX_LLVM_BOOTSTRAP_CXX=clang++; }\n") +
+        "dynlex_ensure_llvm_toolchain() { DYNLEX_LLVM_NATIVE_INSTALL_DIR=unused; }\n"
+    )
+set names to (the string form of "clang,clang++,cmake,git") split at ","
+for each name in names:
+    write inert build tool name executing ":" in tools
+free names
+write inert build tool "nproc" executing "printf '9\\n'" in tools
+write inert build tool "ninja" executing "printf '%s\\n' \"$@\" > \"$DYNLEX_BUILD_TEST_CAPTURE\"" in tools
+set configured to the environment variable named "DYNLEX_TEST_BASH"
+check tool result (configured succeeded) reporting (configured's error message)
+set shell to the string form of "bash"
+if configured was found:
+    set shell to configured's value
+set current to the environment variable named "PATH"
+check tool result (current was found) reporting "The build check requires PATH"
+set separator to ";" if the build target is Windows, else ":"
+set search to (tools + separator) + (current's value)
+check build options "-j1" with parallel level "unset" expecting "-j1\n" in root using shell and path search
+check build options "--test-tools|-j1" with parallel level "unset" expecting "-j1\nall\ndynlex_required_test_tools\n" in root using shell and path search
+check build options "-j|2" with parallel level "unset" expecting "-j2\n" in root using shell and path search
+check build options "--jobs=3" with parallel level "unset" expecting "-j3\n" in root using shell and path search
+check build options "--jobs|4" with parallel level "unset" expecting "-j4\n" in root using shell and path search
+check build options "" with parallel level "unset" expecting "-j9\n" in root using shell and path search
+check build options "" with parallel level "2" expecting "-j2\n" in root using shell and path search
+check build options "--jobs|3" with parallel level "2" expecting "-j3\n" in root using shell and path search
+check build options "" with parallel level "" expecting "-j9\n" in root using shell and path search
+set invalid to (the string form of "-j,--jobs,--jobs=,-j|,--jobs=0,--jobs=oops,--unknown") split at ","
+for each options in invalid:
+    check build options options with parallel level "" expecting "invalid" in root using shell and path search
+free invalid
+remove test tree root

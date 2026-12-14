@@ -4,34 +4,18 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
-const {execFileSync} = require('node:child_process');
 const Module = require('node:module');
 
 test('Explorer adds, updates, restores and removes a catalog library in an application folder', async () => {
-    const {packageFromFolder} = await import('../../packages/manager.mjs');
-    const {bytes} = await import('../../packages/archive.mjs');
+    const {catalogFixture} = await import('../../packages/tests/catalog-fixture.mjs');
     const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'dynlex-vscode-library-'));
     const root = path.join(temporary, 'app'); await fs.mkdir(root);
-    let archive, hash;
-    async function release(contents) {
-        const package_ = await packageFromFolder(new Map([
-            ['dynlex-package.json', bytes(JSON.stringify({schema: 1, name: 'example', files: ['ui'], exports: {'*': 'ui/*'}}))],
-            ['ui/native.dl', bytes(contents)]
-        ]), contents);
-        const folder = path.join(temporary, 'sdk'); await fs.mkdir(folder, {recursive: true});
-        for (const [name, data] of package_.files) {
-            const target = path.join(folder, name); await fs.mkdir(path.dirname(target), {recursive: true}); await fs.writeFile(target, data);
-        }
-        const output = path.join(temporary, 'library.zip');
-        execFileSync('python3', ['-c', 'import sys,zipfile,pathlib\nr=pathlib.Path(sys.argv[1])\nwith zipfile.ZipFile(sys.argv[2],"w",compression=zipfile.ZIP_DEFLATED) as z:\n for p in r.rglob("*"):\n  if p.is_file(): z.write(p,p.relative_to(r))', folder, output]);
-        archive = await fs.readFile(output); hash = package_.manifest.contentHash;
-    }
-    await release('answer means: 42');
+    let release = await catalogFixture(0);
     const server = http.createServer((request, response) => {
-        if (request.url === '/library.zip') { response.end(archive); return; }
+        if (request.url === '/library.zip') { response.end(release.archive); return; }
         response.setHeader('Content-Type', 'application/json');
         response.end(JSON.stringify({schema: 1, libraries: [{name: 'example', alias: 'ui', title: 'Example UI',
-            publisher: 'Test publisher', description: 'A test library', source: {url: 'library.zip', contentHash: hash}}]}));
+            publisher: 'Test publisher', description: 'A test library', source: {url: 'library.zip', contentHash: release.contentHash}}]}));
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const catalog = `http://127.0.0.1:${server.address().port}/index.json`;
@@ -72,10 +56,10 @@ test('Explorer adds, updates, restores and removes a catalog library in an appli
         assert.deepEqual(errors, []);
         let libraries = await provider.getChildren();
         assert.equal(libraries.length, 1); assert.equal(libraries[0].alias, 'ui');
-        const installed = path.join(root, '.dynlex/packages/example/ui/native.dl');
+        const installed = path.join(root, '.dynlex/packages/example/src/main.dl');
         assert.equal(await fs.readFile(installed, 'utf8'), 'answer means: 42');
         assert.equal(JSON.parse(await fs.readFile(path.join(root, 'dynlex.json'), 'utf8')).dependencies.ui.catalog, 'example');
-        await release('answer means: 84');
+        release = await catalogFixture(1);
         await commands.get('dynlex.updateLibrary')(libraries[0]);
         assert.equal(await fs.readFile(installed, 'utf8'), 'answer means: 84');
         await fs.rm(path.join(root, '.dynlex/packages'), {recursive: true});

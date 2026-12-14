@@ -1,0 +1,51 @@
+import ./runtime_test.dl
+
+if the build target is Windows:
+    exit the program with status 0
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set root to the test directory
+set inputs to "tests/runtime/filesystem_transaction_posix.c src/runtime/filesystemRuntime.c src/runtime/filesystemRuntimePosix.c src/runtime/filesystemTransactionPosix.c src/runtime/runtimeError.c src/runtime/runtimeText.c" split at " "
+loop mode from 0 to 2:
+    set binary to root + ("/test" if mode = 0, else "/test-sanitized")
+    set build to the Clang command for runtime tests in project
+    add "-DDYNLEX_FILESYSTEM_TESTING=1" as an argument to build
+    loop index from 0 to (the length of inputs):
+        add (the item at index in inputs) as an argument to build
+    if mode = 1:
+        add "-fsanitize=address,undefined" as an argument to build
+        add "-fno-omit-frame-pointer" as an argument to build
+    build runtime test build to binary
+    require successful command (the test result from (the test command for binary in project))
+free inputs
+set windows to the test file contents at (project + "/src/runtime/filesystemTransactionWindows.c")
+require condition (not (windows contains "SetFileAttributesW")) reporting "Windows must restore attributes through the staging handle"
+set cmake to the test file contents at (project + "/CMakeLists.txt")
+require runtime source cmake contains "set(DYNLEX_WINDOWS_TARGET_VERSION 0x0A00)"
+set start to the index of "if(WIN32)" in cmake
+set prefix to "add_compile_definitions("
+set declaration to the index of prefix in cmake starting at start
+require condition ((start >= 0) and (declaration >= 0)) reporting "Missing Windows compile definitions"
+set begin to declaration + (the length of prefix)
+set end to the index of ")" in cmake starting at begin
+require condition (end >= begin) reporting "Incomplete Windows compile definitions"
+set definitions to the substring of cmake from begin spanning (end - begin) bytes
+set definitions to definitions with "\n" replaced by " "
+set definitions to definitions with "\t" replaced by " "
+set definitions to " " + definitions + " "
+require runtime source definitions contains " NOMINMAX "
+require runtime source definitions contains " _WIN32_WINNT=${DYNLEX_WINDOWS_TARGET_VERSION} "
+require runtime source definitions contains " WINVER=${DYNLEX_WINDOWS_TARGET_VERSION} "
+require runtime source cmake contains "\"-D_WIN32_WINNT=${DYNLEX_WINDOWS_TARGET_VERSION}\""
+require runtime source cmake contains "\"-DWINVER=${DYNLEX_WINDOWS_TARGET_VERSION}\""
+set build to the Clang command for runtime tests in project
+add "-fshort-wchar" as an argument to build
+add "-D_WIN32=1" as an argument to build
+add "-D_WIN32_WINNT=0x0A00" as an argument to build
+add "-DWINVER=0x0A00" as an argument to build
+add ("-I" + project + "/tests/runtime/windows_stubs") as an argument to build
+add "-fsyntax-only" as an argument to build
+add "src/runtime/filesystemTransactionWindows.c" as an argument to build
+require successful command (the test result from build)
+remove test tree root

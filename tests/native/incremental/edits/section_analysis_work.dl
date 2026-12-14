@@ -1,0 +1,5 @@
+to saved {item}:
+    @intrinsic("store", {copy}, item)
+    @intrinsic("discard", copy)
+to runner: @intrinsic("discard", 0)
+runner

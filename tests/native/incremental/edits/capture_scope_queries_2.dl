@@ -1,0 +1,6 @@
+to outer {zulu} and {alpha}:
+    to inner:
+        @intrinsic("discard", zulu)
+        @intrinsic("discard", alpha)
+    inner
+outer 1 and 2

@@ -82,7 +82,9 @@ still apply through `compile_timeout_seconds.txt`.
 DynLex can be built as a browser-hosted compiler module (`dynlex_web.js/.wasm`).
 The website and its editor are written in DynLex and rendered by the shared UI
 library. Browser JavaScript supplies the graphics and compiler-worker adapters.
-This target requires Emscripten (`emcmake`, `emcc`). The build compiles and
+This target requires Emscripten (`emcmake`, `emcc`) and a native DynLex compiler
+to prepare the pinned shader translator. The build looks in `build/` and on `PATH`.
+Set `DYNLEX_PROJECT_COMPILER` to select another executable. The build compiles and
 caches a WebAssembly version of the same pinned LLVM fork with the WebAssembly
 and SPIR-V targets.
 The build uses SPIRV-Cross for shader reflection and a pinned Naga WebAssembly
@@ -116,6 +118,17 @@ The reusable UI framework is maintained in [dynlex-ui](https://github.com/OpenAE
 DynLex Studio and the embeddable code editor are maintained in [dynlex-ide](https://github.com/OpenAEC-Foundation/dynlex-ide).
 This repository provides their compiler service and runtime distribution.
 
+The POSIX browser test launcher serves its fixture directory on loopback. Build
+the server once and start it directly with
+
+```bash
+./build/dynlex scripts/browser_test_server.dl -o build/fixture-server
+./build/fixture-server path/to/fixtures 8765
+```
+
+Set `DYNLEX_TEST_SERVER_EXECUTABLE` to that executable to reuse it across
+browser tests.
+
 On a push to `master`, compiler CI packages the tested browser SDK. Once CI
 passes, the pipeline calls the website repository's deployment workflow with
 that SDK. A push to the website's `master` calls the same workflow and builds
@@ -124,7 +137,7 @@ the current compiler revision through browser CI.
 Export a relocatable compiler package after building the browser compiler:
 
 ```bash
-python3 scripts/package_web_compiler.py --output build/dynlex-web.zip
+./build/dynlex 'run scripts/package_web_compiler.dl' -- --output build/dynlex-web.zip
 ```
 
 The content-addressed package includes the browser compiler, standard library,
@@ -196,6 +209,42 @@ Compile a source file:
 ./build/dynlex program.dl -o program.out && ./program.out
 ```
 
+Run a source file directly, optionally passing arguments after `--`:
+
+```bash
+./build/dynlex 'run program.dl'
+./build/dynlex 'run program.dl' -- 'two words'
+```
+
+Inside a DynLex file, `run child.dl` executes the child's top-level statements
+when control reaches that line. The compiler resolves the file using import
+paths and links its compiled code into the parent executable. The child has its
+own definitions and receives the parent's command-line arguments. You can deploy
+the executable on its own with the usual runtime libraries.
+
+From a repository checkout, the semantic token inspector and scanner can run the
+same way.
+
+```bash
+./build/dynlex 'run scripts/lsp_tokens.dl' -- tests/lsp/cursor_commit/main.dl --tokens-after-open
+./build/dynlex 'run scripts/scan_tokens.dl' -- tests/lsp/cursor_commit
+```
+
+The test suites still use `./scripts/test.sh`, `./scripts/test.sh --integration`
+and `./scripts/test.sh --compiler-regressions`. The test runner builds its DynLex
+helpers in a temporary directory. The benchmarks and GDB pretty-printers use Python.
+
+Other development tools accept arguments after `--` as well.
+
+```bash
+./build/dynlex 'run scripts/check_conventions.dl' -- src/cpp/compiler/parseContext.cpp
+./build/dynlex 'run scripts/test_entrypoints.dl' -- --report build/entrypoints.json
+./build/dynlex 'run scripts/fuzz.dl' -- --seed 1347 --iterations 5
+./build/dynlex 'run scripts/profile_main_heatmap.dl' -- --max-mains 10
+```
+
+The heatmap uses Linux `perf` and requires permission to sample the compiler.
+
 Generated programs use `-O2` by default, including terminal source and WebAssembly
 output. Select `-O0` for unoptimized code or `-O3` for additional optimization;
 the last optimization flag wins. `-O2` does not enable fast math.
@@ -255,6 +304,7 @@ libraries such as file operations:
 
 ```bash
 ./build/dynlex print line 3
+./build/dynlex 'set x to 3 and add 2 to x and print it'  # prints 5
 ./build/dynlex 'move "a.txt" to "b.txt"'
 ./build/dynlex 'find files containing "L_NAME@_main(i" under "/home/jan"'
 ```

@@ -1,0 +1,24 @@
+integer means: @intrinsic("type", "int", 32)
+real means: @intrinsic("type", "float", 64)
+to get wrapped {integer:value}:
+    @intrinsic("return", @intrinsic("less than", value, 0))
+to get wrapped {real:value}:
+    @intrinsic("return", @intrinsic("cast", value, integer))
+to get {integer:value} flipped:
+    @intrinsic("return", @intrinsic("cast", value, real))
+to get {real:value} flipped:
+    @intrinsic("return", @intrinsic("cast", value, integer))
+to get generic {value}:
+    @intrinsic("return", @intrinsic("cast", (wrapped value flipped), integer))
+to get query {real:value}:
+    @intrinsic("discard", value)
+    @intrinsic("return", generic 1.0)
+to get query {integer:value}:
+    @intrinsic("return", @intrinsic("less than", value, 0))
+to get {real:value} converted:
+    @intrinsic("return", @intrinsic("cast", value, integer))
+to get chosen {value}:
+    @intrinsic("return", query value converted)
+@intrinsic("discard", chosen 1.0)
+@intrinsic("discard", generic 1)
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", generic 1.0)

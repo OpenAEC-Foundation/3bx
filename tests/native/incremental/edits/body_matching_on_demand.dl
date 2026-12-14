@@ -1,0 +1,7 @@
+function set variable to value:
+    replacement: @intrinsic("store", variable, value)
+to get [scaled] input:
+    set factor to 2
+    @intrinsic("return", @intrinsic("multiply", input, factor))
+to [unused operation]:
+    this expression has no matching pattern

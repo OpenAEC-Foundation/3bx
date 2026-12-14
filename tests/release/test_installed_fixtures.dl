@@ -1,0 +1,74 @@
+import ./release_test.dl
+import ./release_tool.dl
+import ../../scripts/vulkan_test_environment.dl
+
+if not the build target is Linux: exit the program with status 0
+set args to the command line arguments
+set probe to the test environment value "DYNLEX_SMOKE_PROBE" defaulting to ""
+if probe is not empty:
+    if (the argument at 0 in args) = "--report":
+        set fixture to the argument at 1 in args
+        set fields to an empty list of string
+        append fixture to fields
+        for each variable in ["DISPLAY", "XDG_SESSION_TYPE", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "VK_DRIVER_FILES", "VK_ICD_FILENAMES"]:
+            append (the test environment value variable defaulting to "<absent>") to fields
+        set record to (fields joined with "|") + "\n"
+        free fields
+        set log to the test environment value "DYNLEX_SMOKE_LOG" defaulting to ""
+        append record to the file at log and set written to it
+        check tool result (written succeeded) reporting (written's error message)
+        if fixture = (the test environment value "FAIL_FIXTURE" defaulting to ""): exit the program with status 19
+    else:
+        set source to the argument at 0 in args
+        set name to the filename of source using the POSIX path style
+        check tool result (name succeeded) reporting (name's error message)
+        check tool result ((the argument at (args' length - 2) in args) = "-o") reporting "Expected compiler output flag"
+        set target to the argument at (args' length - 1) in args
+        write release test executable target containing (formatted "#!/bin/sh\nexec \"$DYNLEX_SMOKE_PROBE\" --report '{name's value}'\n")
+    exit the program with status 0
+
+require condition (args' length = 2) reporting "Expected project directory and compiler"
+set project to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set self to the running executable path
+check tool result (self succeeded) reporting (self's error message)
+set root to the test directory
+set bin to root + "/private tools"
+make test directory bin
+write release test executable (bin + "/xvfb-run") containing "#!/bin/sh\nwhile [ \"${1#--}\" != \"$1\" ]; do shift; done\nDISPLAY=:private exec \"$@\"\n"
+set manifest to root + "/software.json"
+write test file manifest containing "{}"
+set driver to the Vulkan path for manifest
+set log to root + "/runs"
+set releases to project + "/tests/release"
+open the directory at releases and set listing to it
+check tool result (listing succeeded) reporting (listing's error message)
+set fixtures to an empty list of string
+set scanning to true
+loop while scanning:
+    read the next directory entry from listing and set entry to it
+    check tool result (entry lookup succeeded) reporting (entry's error message)
+    if entry was absent: set scanning to false
+    else if entry's name ends with "_smoke.dl": append entry's name to fixtures
+sort fixtures stably in bytewise order
+set runner to the release tool named "test_release_fixtures" built by compiler under root from project
+set command to the test command for runner in project with project, (self's value) and "--run"
+use release test tools in bin for command
+set environment variable "DYNLEX_TEST_VULKAN_ICD" of command to manifest
+set environment variable "DYNLEX_SMOKE_PROBE" of command to (self's value)
+set environment variable "DYNLEX_SMOKE_LOG" of command to log
+set environment variable "WAYLAND_DISPLAY" of command to "user-display"
+set environment variable "WAYLAND_SOCKET" of command to "4"
+set environment variable "XDG_SESSION_TYPE" of command to "wayland"
+unset environment variable "FAIL_FIXTURE" of command
+require successful command (the test result from command)
+set expected to an empty list of string
+for each fixture in fixtures:
+    append (formatted "{fixture}|:private|x11|<absent>|<absent>|{driver}|{driver}\n") to expected
+check tool result ((the test file contents at log) = (expected joined with "")) reporting (the test file contents at log)
+free expected
+set environment variable "FAIL_FIXTURE" of command to (the item at 0 in fixtures)
+set failed to the test result from command
+check failed exited with 19
+free fixtures
+remove test tree root

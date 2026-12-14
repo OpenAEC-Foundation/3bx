@@ -1,0 +1,5 @@
+to alpha:
+    helper
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "first"))
+to sibling:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "sibling"))

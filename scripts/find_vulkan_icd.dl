@@ -1,0 +1,3 @@
+import ./vulkan_test_environment.dl
+
+print line the test Vulkan manifest

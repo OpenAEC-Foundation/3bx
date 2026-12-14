@@ -74,10 +74,9 @@ test('package documentation cannot execute a URL scheme in the editor', () => {
 test('repository libraries reject executable Git transport helpers', async () => {
   await assert.rejects(nodeHost('/tmp').resolve({git: 'ext::command'}), /Unsupported Git library URL protocol/);
 });
-test('content hash canonicalization matches Python for Unicode and numeric filenames', () => {
+test('content hashes sort Unicode and numeric filenames by code point and escape non-ASCII names', () => {
   const values = {'1': 'one', '10': 'ten', '2': 'two', '\ue000.dl': 'private', '😀.dl': 'astral'};
-  const python = execFileSync('python3', ['-c', 'import sys,json; print(json.dumps(json.loads(sys.argv[1]),sort_keys=True,separators=(",",":")))', JSON.stringify(values)], {encoding: 'utf8'}).trim();
-  assert.equal(canonical(values), python);
+  assert.equal(canonical(values), String.raw`{"1":"one","10":"ten","2":"two","\ue000.dl":"private","\ud83d\ude00.dl":"astral"}`);
 });
 test('local package hashes preserve filenames that are JavaScript object properties', async () => {
   const package_ = await packageFromFolder(new Map([
@@ -87,15 +86,11 @@ test('local package hashes preserve filenames that are JavaScript object propert
   assert(Object.hasOwn(package_.manifest.files, '__proto__'));
   await verifyPackage(package_.files);
 });
-test('ZIP exports produced by Python load in the portable archive reader', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dynlex-zip-test-'));
-  try {
-    const archive = path.join(directory, 'library.zip');
-    execFileSync('python3', ['-c', 'import sys,zipfile\nwith zipfile.ZipFile(sys.argv[1],"w",compression=zipfile.ZIP_DEFLATED) as z: z.writestr("lib/main.dl","hello")', archive]);
-    const files = await readArchive(new Uint8Array(await fs.readFile(archive)));
-    assert.equal(new TextDecoder().decode(files.get('lib/main.dl')), 'hello');
-    await assert.rejects(readArchive(bytes('bad zip')));
-  } finally { await fs.rm(directory, {recursive: true, force: true}); }
+test('DynLex ZIP exports load in the portable archive reader', async () => {
+  const archive = await fs.readFile(new URL('./fixtures/library.zip', import.meta.url));
+  const files = await readArchive(archive);
+  assert.equal(new TextDecoder().decode(files.get('lib/main.dl')), 'hello');
+  await assert.rejects(readArchive(bytes('bad zip')));
 });
 test('local projects install, update, restore and remove real files with binary assets', async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'dynlex-package-test-'));

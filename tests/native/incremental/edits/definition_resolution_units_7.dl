@@ -1,0 +1,8 @@
+flex function [alpha] value:
+    replacement:
+        @intrinsic("discard", value)
+        beta value
+flex function [beta] value:
+    replacement:
+        alpha value
+@intrinsic("discard", 0)

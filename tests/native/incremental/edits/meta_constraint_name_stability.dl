@@ -1,0 +1,6 @@
+type means: @intrinsic("type", "type")
+integer means: @intrinsic("type", "int")
+small means: @intrinsic("type", "int", 32)
+function [forward] {value} [as] {type:destination}:
+    execute:
+        @intrinsic("return", @intrinsic("add", value, @intrinsic("cast", @intrinsic("size of", destination), integer)))

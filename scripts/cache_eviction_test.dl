@@ -1,0 +1,141 @@
+import ./incremental_edit_test.dl
+import lib/unicode.dl
+
+to get [the cache files under] {string:directory} [starting with] {a value:prefix}:
+    open the directory at directory and set files to it
+    check tool result (files succeeded) reporting (files' error message)
+    set paths to an empty list of string
+    set scanning to true
+    loop while scanning:
+        read the next directory entry from files and set entry to it
+        check tool result (entry lookup succeeded) reporting (entry's error message)
+        if entry was absent: set scanning to false
+        else:
+            set name to entry's name
+            if (name starts with prefix) and (name ends with ".entry"):
+                append (directory + "/" + name) to paths
+    check tool result ((the length of paths) > 0) reporting (formatted "No {prefix} entries in {directory}")
+    return paths
+
+to [timestamp cache file] {string:path} [at second] {integer:seconds}:
+    set times to [seconds as a 64 bit integer, seconds as a 64 bit integer]
+    set status to 0
+    if the build target is Windows:
+        set wide to the UTF-16 encoding of path
+        check tool result wide's success reporting path
+        set status to @intrinsic("call", "libc", "_wutime64", an integer, the data of wide's storage, the address of times)
+    else:
+        set status to @intrinsic("call", "libc", "utime", an integer, the data of path, the address of times)
+    check tool result (status = 0) reporting (formatted "Could not set cache timestamp for {path}")
+
+to [create sparse cache file] {string:path} [of size] {integer:size} [at second] {integer:seconds}:
+    set entry to the file system entry at path
+    check tool result (entry was absent) reporting path
+    set stream to 0 as a pointer
+    if the build target is Windows:
+        set wide to the UTF-16 encoding of path
+        set mode to the UTF-16 encoding of (the string form of "wb")
+        check tool result wide's success reporting path
+        set stream to @intrinsic("call", "libc", "_wfopen", a pointer, the data of wide's storage, the data of mode's storage)
+    else:
+        set stream to @intrinsic("call", "libc", "fopen", a pointer, the data of path, "wb")
+    check tool result (stream != (0 as a pointer)) reporting path
+    set seek to @intrinsic("call", "libc", "fseek", an integer, stream, (size - 1) as a C long integer, 0)
+    set written to @intrinsic("call", "libc", "fputc", an integer, 0, stream)
+    set closed to @intrinsic("call", "libc", "fclose", an integer, stream)
+    check tool result ((seek = 0) and (written = 0) and (closed = 0)) reporting path
+    timestamp cache file path at second seconds
+
+to [check recent entries in] {an incremental test project:project} [for case] {a value:kind} [from] {string:source} [to] {string:changed}:
+    set selected to project
+    set selected's flags to "-O0 -O2"
+    set selected's entry to formatted "{project's directory}/recent_cache_{kind}.dl"
+    write test file (selected's entry) containing source
+    set cold to the test build of selected cached true expecting success true
+    set directory to project's directory + "/cache/native-v1"
+    set paths to the cache files under directory starting with ""
+    for each path in paths:
+        timestamp cache file path at second 1
+    free paths
+    set filler to directory + "/object-" + ("f" repeated 64 times) + ".entry"
+    create sparse cache file filler of size (512 * 1024 * 1024) at second 2
+    write test file (selected's entry) containing changed
+    set edited to the test build of selected cached true expecting success true
+    if (the string form of kind) = "active":
+        check tool result ((the build counter "optimization_units_reused" for edited) > 0) reporting (edited's statistics)
+    else if (the string form of kind) = "inactive":
+        check tool result (the build flag "type_inference_reused" for edited) reporting (edited's statistics)
+        check tool result ((the build counter "cache_payloads_loaded" for edited) = 2) reporting (edited's statistics)
+    else:
+        check frontend reuse for edited is true
+        check tool result ((the build counter "cache_payloads_loaded" for edited) = 0) reporting (edited's statistics)
+    set repeated to the test build of selected cached true expecting success true
+    check frontend reuse for repeated is true
+    check equivalent test builds repeated and edited
+    set entry to the file system entry at filler
+    check tool result (entry was absent) reporting filler
+
+to [check cache metadata in] {an incremental test project:project}:
+    set selected to project
+    set selected's entry to project's directory + "/cache_metadata.dl"
+    set cache to project's directory + "/metadata-cache"
+    write test file (selected's entry) containing "@intrinsic(\"discard\", 0)\n"
+    set first to the test build of selected using cache cache expecting success true
+    check tool result ((the build counter "cache_entries_scanned" for first) > 0) reporting (first's statistics)
+    check tool result ((the build counter "cache_entries_sorted" for first) = 0) reporting (first's statistics)
+    check tool result ((the build counter "cache_entries_removed" for first) = 0) reporting (first's statistics)
+    write test file (selected's entry) containing "@intrinsic(\"discard\", 1)\n"
+    set edited to the test build of selected using cache cache expecting success true
+    check tool result ((the build counter "cache_entries_scanned" for edited) = 0) reporting (edited's statistics)
+    check equivalent test builds edited and (the test build of selected cached false expecting success true)
+    set repeated to the test build of selected using cache cache expecting success true
+    check frontend reuse for repeated is true
+    check tool result ((the build counter "cache_entries_scanned" for repeated) = 0) reporting (repeated's statistics)
+
+    set prefix to cache + "/native-v1/object-"
+    set older to prefix + ("0" repeated 63 times) + "1.entry"
+    set newer to prefix + ("0" repeated 63 times) + "2.entry"
+    set invalid to prefix + ("f" repeated 64 times) + ".entry"
+    for each path in [older, newer]:
+        create sparse cache file path of size (256 * 1024 * 1024) at second 1
+    set repeated to the test build of selected using cache cache expecting success true
+    check equivalent test builds repeated and edited
+    check tool result ((the build counter "cache_entries_sorted" for repeated) = (the build counter "cache_entries_scanned" for repeated)) reporting (repeated's statistics)
+    check tool result ((the build counter "cache_entries_removed" for repeated) > 0) reporting (repeated's statistics)
+    set removed to the file system entry at older
+    check tool result ((removed was absent) and (newer is a regular file)) reporting "Equal-age entries were not evicted in path order"
+    make test directory invalid
+    set failure to the test build of selected using cache cache expecting success false
+    check tool result (failure's diagnostics contains "cannot inspect cache") reporting (failure's diagnostics)
+    remove test file newer
+    remove test tree invalid
+    check equivalent test builds (the test build of selected using cache cache expecting success true) and edited
+
+to [check cache eviction in] {an incremental test project:project}:
+    set directory to project's directory + "/cache/native-v1"
+    set unrelated to directory + "/notes.entry"
+    write test file unrelated containing "user file"
+    set prefixes to ["object-", "parser-", "parser-index-", "optimization-input-", "optimization-", "inference-summary-", "matcher-segment-"]
+    set digits to ["f", "e", "9", "d", "c", "b", "a"]
+    set entries to an empty list of string
+    loop index from 0 to (the length of prefixes):
+        set digit to the item at index in digits
+        set path to directory + "/" + (the item at index in prefixes) + (digit repeated 64 times) + ".entry"
+        create sparse cache file path of size ((512 * 1024 * 1024) + 1) at second 1
+        append path to entries
+    check frontend reuse for (the test build of project cached true expecting success true) is true
+    for each path in entries:
+        set entry to the file system entry at path
+        check tool result (entry was absent) reporting path
+    free entries
+    check tool result ((the test file contents at unrelated) = "user file") reporting "Eviction deleted the wrong entry"
+
+    set objects to the cache files under directory starting with "object-"
+    for each path in objects:
+        toggle corruption of cache entry path
+    free objects
+    remove test file (project's product)
+    set corrupted to the test build of project cached true expecting success false
+    check tool result (corrupted's diagnostics contains "corrupt cache entry") reporting (corrupted's diagnostics)
+    if corrupted's statistics is not empty:
+        check tool result ((the build counter "objects_built" for corrupted) = 0) reporting (corrupted's statistics)

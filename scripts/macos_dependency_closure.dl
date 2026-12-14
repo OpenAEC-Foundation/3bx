@@ -1,0 +1,216 @@
+import ./tool_support.dl
+import lib/text.dl
+import lib/path.dl
+import lib/filesystem.dl
+import lib/map.dl
+import lib/set.dl
+
+class:
+    patterns: [a|] MachO load table
+    members:
+        dependencies as a string
+        runpaths as a string
+
+class:
+    patterns: [a|] MachO closure
+    members:
+        architecture as a string
+        sources
+        destinations
+        identities
+        tables
+        visits
+        edges
+        changes
+
+to get [the MachO tool output for] {process command:command}:
+    run command and set result to it
+    require successful command result
+    return result's standard output
+
+to get [the existing dylib identity of] {string:path}:
+    set resolved to @intrinsic("call", "libc", "realpath", a C string, the data of path, 0 as a pointer)
+    if resolved = (0 as a C string): return the string form of ""
+    set canonical to a new string buffer containing (the length of resolved) bytes
+    copy (the string form of resolved) into the data of canonical at offset 0
+    deallocate resolved
+    if canonical is a regular file: return canonical
+    return the string form of ""
+
+to get [the MachO loader path] {string:value} [relative to image] {string:owner}:
+    if (value = "@loader_path") or (value starts with "@loader_path/"):
+        set parent to the parent path of owner using the POSIX path style
+        check tool result (parent succeeded) reporting (parent's error message)
+        set begin to 12
+        loop while (begin < value's length) and ((the character at begin in value) = 47): increment begin
+        set tail to the substring of value from begin spanning (value's length - begin) bytes
+        set path to ((parent's value + "/") + tail) lexically normalized using the POSIX path style
+        check tool result (path succeeded) reporting (path's error message)
+        return path's value
+    check tool result (value starts with "/") reporting (formatted "No source loader anchor for macOS path {value} in {owner}")
+    set path to value lexically normalized using the POSIX path style
+    check tool result (path succeeded) reporting (path's error message)
+    return path's value
+
+to get [the MachO load table for] {string:owner} [on architecture] {string:arch}:
+    set command to a process command for "otool"
+    for each option in ["-arch", the data of arch, "-l", the data of owner]: add option as an argument to command
+    set lines to (the MachO tool output for command) split at "\n"
+    set names and paths to the string form of ""
+    set pending to the string form of ""
+    set isID and sawID to false
+    for each raw in lines:
+        set line to raw trimmed
+        if line starts with "cmd":
+            set index to 3
+            loop while (index < line's length) and ((the character at index in line) is an ASCII whitespace character): increment index
+            set kind to the substring of line from index spanning (line's length - index) bytes
+            if (index > 3) and (kind starts with "LC_"):
+                check tool result (pending is empty) reporting (formatted "Missing {pending} in Mach-O load commands for {owner}")
+                set isID to kind = "LC_ID_DYLIB"
+                if kind = "LC_RPATH": set pending to the string form of "path"
+                else if isID or (kind is one of "LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB", "LC_LOAD_UPWARD_DYLIB" and "LC_LAZY_LOAD_DYLIB"):
+                    set pending to the string form of "name"
+        else if (pending is not empty) and (line starts with (pending + " ")) and (line ends with ")"):
+            set end to line's length - 1
+            set digits to end
+            loop while (digits > 0) and ((the character at (digits - 1) in line) is between 48 and 57): decrement digits
+            set boundary to digits - 9
+            set begin to pending's length + 1
+            if (digits < end) and (boundary > begin) and (line has " (offset " at offset boundary):
+                set value to the substring of line from begin spanning (boundary - begin) bytes
+                if isID: set sawID to true
+                else if pending = "path": add (value + "\n") to paths
+                else: add (value + "\n") to names
+                set pending to the string form of ""
+    free lines
+    check tool result (pending is empty) reporting (formatted "Missing {pending} in Mach-O load commands for {owner}")
+    check tool result sawID reporting (formatted "otool did not inspect a Mach-O dylib: {owner}")
+    return @intrinsic("construct", a MachO load table, names, paths)
+
+to get [the macOS system provides] {string:path}:
+    return (path starts with "/System/Library/") or (path starts with "/usr/lib/")
+
+to get [the dylib for install name] {string:name} [in image] {string:owner} [with runpaths] {a pointer to a list:paths}:
+    if name starts with "@rpath/":
+        set tail to the substring of name from 7 spanning (name's length - 7) bytes
+        for each directory in paths:
+            set path to directory + "/" + tail
+            if (the macOS system provides path) or ((the existing dylib identity of path) is not empty): return path
+    else:
+        set path to the MachO loader path name relative to image owner
+        if (the macOS system provides path) or ((the existing dylib identity of path) is not empty): return path
+    set searched to paths joined with ", "
+    check tool result false reporting (formatted "Cannot resolve macOS dependency {name} from {owner}; searched {searched}")
+    return the string form of ""
+
+to [validate MachO manifest field] {string:field}:
+    loop index from 0 to field's length:
+        check tool result (not ((the character at index in field) is one of 0, 9 and 10)) reporting (formatted "Invalid macOS dependency manifest field: {field}")
+
+to get [the staged identity of] {string:source} [with requested name] {string:name} [in closure] {a MachO closure:closure}:
+    set identity to the existing dylib identity of source
+    check tool result (identity is not empty) reporting (formatted "macOS library dependency is missing: {source}")
+    if closure's sources contains key identity:
+        check tool result ((name is empty) or ((the value for identity in closure's destinations) = name)) reporting (formatted "Conflicting destination names for macOS library {source}")
+        return identity
+    set destination to name
+    if destination is empty:
+        set filename to the filename of source using the POSIX path style
+        check tool result (filename succeeded) reporting (filename's error message)
+        set destination to filename's value
+    validate MachO manifest field source
+    validate MachO manifest field destination
+    check tool result (not (closure's identities contains key destination)) reporting (formatted "macOS dependency basename collision: {destination}")
+    put source for identity in closure's sources
+    put destination for identity in closure's destinations
+    put identity for destination in closure's identities
+    return identity
+
+to [visit MachO library] {string:owner} [in closure] {a MachO closure:closure} [with runpaths] {a pointer to a list:inherited} [and ancestors] {a pointer to a unique set:ancestors}:
+    if ancestors contains owner: return nothing
+    if not (closure's tables contains key owner):
+        put (the MachO load table for owner on architecture closure's architecture) for owner in closure's tables
+    set table to the value for owner in closure's tables
+    set paths to an empty list of string
+    set localPaths to table's runpaths split at "\n"
+    for each raw in localPaths:
+        if raw is not empty:
+            set path to the MachO loader path raw relative to image owner
+            if paths does not contain path: append path to paths
+    free localPaths
+    for each path in inherited:
+        if paths does not contain path: append path to paths
+    set context to owner + "\n" + (paths joined with "\n")
+    if not (closure's visits contains context):
+        add context to closure's visits
+        add owner to ancestors
+        set names to table's dependencies split at "\n"
+        for each name in names:
+            if name is not empty:
+                set source to the dylib for install name name in image owner with runpaths paths
+                if not (the macOS system provides source):
+                    set edge to owner + "\n" + name
+                    set target to the existing dylib identity of source
+                    set known to closure's edges contains key edge
+                    if known:
+                        check tool result ((the value for edge in closure's edges) = target) reporting (formatted "macOS dependency {name} resolves differently through different load chains")
+                    else:
+                        put target for edge in closure's edges
+                    set target to the staged identity of source with requested name (the string form of "") in closure closure
+                    if not known:
+                        validate MachO manifest field name
+                        set fromName to the value for owner in closure's destinations
+                        set toName to the value for target in closure's destinations
+                        append (formatted "{fromName}\t{name}\t{toName}\n") to closure's changes
+                    visit MachO library target in closure closure with runpaths paths and ancestors ancestors
+        free names
+        remove owner from ancestors
+    free paths
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the source mapping file and dependency changes file"
+set mapping to the argument at 0 in args
+set changes to the argument at 1 in args
+read the file at mapping and set original to it
+check tool result (original succeeded) reporting (original's error message)
+set command to a process command for "uname"
+add "-m" as an argument to command
+set arch to (the MachO tool output for command) trimmed
+set closure to @intrinsic("construct", a MachO closure, arch, an empty map from string to string, an empty map from string to string, an empty map from string to string, an empty map from string to a MachO load table, an empty set of string, an empty map from string to string, an empty list of string)
+set roots to an empty list of string
+set rows to original's contents split at "\n"
+loop index from 0 to (the length of rows):
+    set row to the item at index in rows
+    if (row is not empty) or (index < ((the length of rows) - 1)):
+        set fields to row split at "\t"
+        check tool result ((the length of fields) = 2) reporting (formatted "Invalid macOS dependency mapping: {row}")
+        set name to the item at 1 in fields
+        check tool result (name is not empty) reporting (formatted "Missing macOS dependency destination: {row}")
+        append (the staged identity of (the item at 0 in fields) with requested name name in closure closure) to roots
+        free fields
+free rows
+set paths to an empty list of string
+set ancestors to an empty set of string
+for each identity in roots:
+    visit MachO library identity in closure closure with runpaths paths and ancestors ancestors
+free roots
+free paths
+free ancestors
+set records to an empty list of string
+for each identity in (the keys of closure's sources):
+    set source to the value for identity in closure's sources
+    set destination to the value for identity in closure's destinations
+    append (formatted "{source}\t{destination}\n") to records
+write (records joined with "") to the file at mapping and set updated to it
+check tool result (updated succeeded) reporting (updated's error message)
+write (closure's changes joined with "") to the file at changes and set saved to it
+check tool result (saved succeeded) reporting (saved's error message)
+free records
+free closure's sources
+free closure's identities
+free closure's destinations
+free closure's tables
+free closure's visits
+free closure's edges
+free closure's changes

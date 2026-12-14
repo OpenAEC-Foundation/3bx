@@ -1,0 +1,1 @@
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "int"), 1, "%s", "hello"))

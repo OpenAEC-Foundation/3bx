@@ -1,0 +1,88 @@
+import ./tool_test.dl
+
+to [check runtime header ordering in] {string:path} [requiring GNU] {boolean:gnu}:
+    set source to the test file contents at path
+    set prefix to the string form of "#include \"platformFeatureTest.h\"\n"
+    if gnu:
+        set prefix to "#define DYNLEX_REQUIRE_GNU_SOURCE\n" + prefix + "#undef DYNLEX_REQUIRE_GNU_SOURCE\n"
+    check tool result (source starts with prefix) reporting path
+    set macros to (the string form of "_POSIX_C_SOURCE,_GNU_SOURCE,_DARWIN_C_SOURCE") split at ","
+    for each name in macros:
+        check tool result (not (source contains ("#define " + name))) reporting path
+    free macros
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set runtime to project + "/src/runtime/"
+set header to the test file contents at (runtime + "platformFeatureTest.h")
+set fragments to (the string form of "defined(__linux__)|defined(DYNLEX_REQUIRE_GNU_SOURCE)|defined(__APPLE__)|!defined(_WIN32)|#define _GNU_SOURCE|#define _DARWIN_C_SOURCE|#define _POSIX_C_SOURCE 200809L") split at "|"
+for each fragment in fragments:
+    check tool result (header contains fragment) reporting fragment
+free fragments
+set posix to the index of "#define _POSIX_C_SOURCE 200809L" in header
+require condition ((the index of "#define _GNU_SOURCE" in header) < posix) reporting "GNU features must precede POSIX features"
+require condition ((the index of "#define _DARWIN_C_SOURCE" in header) < posix) reporting "Darwin features must precede POSIX features"
+set plain to (the string form of "filesystemTransactionPosix.c,hostRuntimePosix.c,processRuntimePosixWrite.c,runtimeError.c") split at ","
+for each name in plain:
+    check runtime header ordering in (runtime + name) requiring GNU false
+free plain
+check runtime header ordering in (runtime + "filesystemRuntimePosix.c") requiring GNU true
+check runtime header ordering in (runtime + "processRuntimePosix.c") requiring GNU true
+check runtime header ordering in (project + "/tests/runtime/filesystem_transaction_posix.c") requiring GNU true
+
+set cmake to the test file contents at (project + "/CMakeLists.txt")
+require condition (cmake contains "src/runtime/platformFeatureTest.h") reporting "The runtime feature header must be a build input"
+set processSource to the test file contents at (runtime + "processRuntimePosixWrite.c")
+require condition (not (processSource contains "sigtimedwait(")) reporting "The write runtime needs a signal API available on macOS"
+require condition (processSource contains "sigwait(") reporting "The write runtime must wait for pending signals"
+
+set compiler to the string form of ""
+if the build target is Windows:
+    set configured to the environment variable named "DYNLEX_LLVM_BOOTSTRAP_CC"
+    require condition (configured was found) reporting "DYNLEX_LLVM_BOOTSTRAP_CC is required"
+    set compiler to configured's value
+else:
+    set lines to (the test file contents at (project + "/metadata/LLVM_TOOLCHAIN")) split at "\n"
+    for each line in lines:
+        if line starts with "bootstrap ":
+            set fields to line split at " "
+            set compiler to "clang-" + (the item at 1 in fields)
+            free fields
+    free lines
+    require condition (not (compiler is empty)) reporting "The toolchain metadata has no bootstrap compiler"
+set root to the test directory
+set include to root + "/include"
+make test directory include
+make test directory (include + "/sys")
+write test file (include + "/stdint.h") containing (
+        (the string form of "typedef signed int int32_t;\n") +
+        "typedef signed long long int64_t;\n"
+    )
+write test file (include + "/sys/stat.h") containing (
+        (the string form of "struct dynlex_test_timestamp { long tv_sec; long tv_nsec; };\n") +
+        "struct stat {\n" +
+        "#if defined(__APPLE__)\n" +
+        "  struct dynlex_test_timestamp st_atimespec;\n" +
+        "  struct dynlex_test_timestamp st_mtimespec;\n" +
+        "#else\n" +
+        "  struct dynlex_test_timestamp st_atim;\n" +
+        "  struct dynlex_test_timestamp st_mtim;\n" +
+        "#endif\n" +
+        "};\n"
+    )
+write test file (root + "/stat_layout.c") containing (
+        (the string form of "#include \"filesystemStatPosix.h\"\n") +
+        "int main(void) {\n" +
+        "  struct stat value = {0};\n" +
+        "  return (int)(dynlex_stat_access_seconds(&value)\n" +
+        "    + dynlex_stat_access_nanoseconds(&value)\n" +
+        "    + dynlex_stat_modification_seconds(&value)\n" +
+        "    + dynlex_stat_modification_nanoseconds(&value));\n" +
+        "}\n"
+    )
+loop index from 0 to 2:
+    set macro to "-D__linux__=1" if index = 0, else "-D__APPLE__=1"
+    set command to the test command for compiler in root with "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-fsyntax-only", "-nostdinc", "-U__linux__", "-U__APPLE__", macro, "-I", include, "-I", runtime and "stat_layout.c"
+    require successful command (the test result from command)
+remove test tree root

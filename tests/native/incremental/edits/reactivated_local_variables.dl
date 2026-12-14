@@ -1,0 +1,5 @@
+to get inspect collection values:
+    @intrinsic("store", item, @intrinsic("extract element", values, 0))
+    @intrinsic("return", item)
+@intrinsic("store", first, 1)
+@intrinsic("discard", first)

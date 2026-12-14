@@ -1,0 +1,4 @@
+local function helper:
+    execute:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), "{message}"))
+to {action} action: helper

@@ -1,0 +1,92 @@
+import ./cache_graph.dl
+
+to [write variant source] {string:text} [at] {string:main} [with provider] {string:provider} [separate] {boolean:separate}:
+    if separate:
+        set split to the index of "function [forward]" in text
+        write test file provider containing (the substring of text from 0 spanning split bytes)
+        write test file main containing ("import variant_dependency_provider.dl\n" + (the substring of text from split spanning (text's length - split) bytes))
+    else:
+        write test file main containing text
+
+to [check variant dependency cascade] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set indirectCases to [false, true, true]
+    set separateCases to [false, false, true]
+    loop caseIndex from 0 to 3:
+        set indirect to (the item at caseIndex in indirectCases)
+        set separate to (the item at caseIndex in separateCases)
+        set main to (root + "/" + (formatted "variant_dependency_cascade_{indirect}_{separate}.dl"))
+        set provider to root + "/variant_dependency_provider.dl"
+
+        set source to the test file contents at (fixtures + "/variant_dependency_cascade.dl")
+        if indirect:
+            add "function [relay] {value}:\n    execute:\n        @intrinsic(\"return\", forward value)\n" to source
+        set caller to ((the string form of "relay") if indirect, else (the string form of "forward"))
+        for each argument in ["@intrinsic(\"command line argument count\")", "@intrinsic(\"cast\", @intrinsic(\"command line argument count\"), decimal)"]:
+            add (formatted "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%g\\n\", @intrinsic(\"cast\", ({caller} {argument}), decimal)))\n") to source
+        write variant source source at main with provider provider separate separate
+        check cached build (the cached build of main in project expecting success true) printed "1\n10\n"
+        set changed to (source with "@intrinsic(\"add\", value, 1)" replaced by "@intrinsic(\"add\", @intrinsic(\"cast\", value, decimal), 1.5)")
+        write variant source changed at main with provider provider separate separate
+        set edited to the checked build of main in project expecting success true
+        check cached build edited printed "1.5\n10\n"
+        check tool result ((the build counter "preinferred_instantiations" for edited) = (2 + (1 if indirect, else 0))) reporting "the unaffected decimal caller variant was pre-inferred"
+        check tool result ((the build counter "preinfer_argument_variants_decoded" for edited) = (2 + (1 if indirect, else 0))) reporting "preinference decoded arguments of unaffected variants"
+        check tool result ((the build counter "native_functions_lowered" for edited) = (3 + (1 if indirect, else 0))) reporting "the unaffected decimal caller variant was lowered again"
+        check tool result ((the build counter "functions_ir_reused" for edited) >= (2 + (1 if indirect, else 0))) reporting (edited's statistics)
+        write variant source (changed with "decimal), 1.5)" replaced by "decimal), 2.5)") at main with provider provider separate separate
+        set stable to the checked build of main in project expecting success true
+        check cached build stable printed "2.5\n10\n"
+        check tool result (the build flag "root_execution_reused" for stable) reporting "an unchanged variant interface did not stop the cascade"
+        check tool result ((the build counter "preinferred_instantiations" for stable) = 1) reporting (stable's statistics)
+        check tool result ((the build counter "preinfer_argument_variants_decoded" for stable) = 1) reporting "preinference decoded caller arguments after a stable interface stopped propagation"
+        check tool result ((the build counter "native_functions_lowered" for stable) = 1) reporting (stable's statistics)
+
+    # A caller's observed pure value depends on the nested callee's body,
+    # including when the next build consumes the value from its memo table.
+    set main to root + "/variant_nested_pure_values.dl"
+    set source to the test file contents at (fixtures + "/variant_dependency_cascade_2.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "5\n"
+    set changed to (source with "\"discard\", 0)" replaced by "\"discard\", 2)")
+    write test file main containing changed
+    set replayed to the cached build of main in project expecting success true
+    check cached build replayed printed "5\n"
+    check tool result ((the build counter "pure_value_summary_hits" for replayed) > 0) reporting (replayed's statistics)
+    write test file main containing (changed with "\"add\", value, 1)" replaced by "\"add\", value, 2)")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "6\n"
+
+    for each level in [0, 1]:
+        set project's flags to "-O0"
+        if level = 1: set project's flags to "-O0 -O2"
+        set main to (root + "/" + (formatted "variant_repeated_callback_{level}.dl"))
+        set source to the test file contents at (fixtures + "/variant_dependency_cascade_3.dl")
+        write test file main containing source
+        check cached build (the cached build of main in project expecting success true) printed "before\n"
+        for each message in ["after", "again"]:
+            write test file main containing (source with "\"before\"" replaced by (formatted "\"{message}\""))
+            set edited to the checked build of main in project expecting success true
+            check cached build edited printed (message + "\n")
+            check tool result (the build flag "root_execution_reused" for edited) reporting (edited's statistics)
+            set graph to the payload named "section_dependency_graph" for build edited
+            set units to the JSON member named "inference_units" in graph
+            set candidates to the JSON member named "callable_lookups" in graph
+            loop slot from 0 to (units' length):
+                set variants to the JSON value at index slot in units
+                loop index from 0 to (variants' length):
+                    set unit to the JSON value at index index in variants
+                    set lookups to the JSON value at index 3 in unit
+                    loop i from 0 to (lookups' length):
+                        set member to the item at i in (lookups' members)
+                        check tool result (not (candidates lacks JSON member named (member's name))) reporting "Retained unit lost lookup candidate metadata"
+            free graph
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check variant dependency cascade in project with fixtures
+remove test tree root

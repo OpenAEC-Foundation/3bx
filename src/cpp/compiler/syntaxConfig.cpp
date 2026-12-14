@@ -292,6 +292,8 @@ bool assignNameValue(
 }
 
 bool applySyntaxNode(ParseContext &context, std::string_view path, const ConfigNode &node, SyntaxConfig &config) {
+	if (node.key == "run")
+		return assignNameValue(context, path, node, config.runKeyword);
 	if (node.key == "import") {
 		return assignNameValue(context, path, node, config.importKeyword);
 	}

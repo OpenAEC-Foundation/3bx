@@ -1,0 +1,6 @@
+dynlex options:
+    messages:
+        explicit parameter ambiguity: "First warning for {parameter}"
+        explicit parameter ambiguity related parameter: "First related note"
+        ambiguous single word reference:
+            suggestion fallback: " First suggestion."

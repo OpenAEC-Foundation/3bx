@@ -1,0 +1,60 @@
+import ./cmake_test.dl
+import lib/json.dl
+
+to [bundle test files in] {string:library} [to] {string:output}:
+    open the directory at library and set listing to it
+    check tool result (listing succeeded) reporting (listing's error message)
+    set entries to an empty list of string
+    set reading to true
+    loop while reading:
+        read the next directory entry from listing and set entry to it
+        check tool result (entry lookup succeeded) reporting (entry's error message)
+        if entry was absent:
+            set reading to false
+        else:
+            set name to entry's name
+            set contents to the test file contents at (formatted "{library}/{name}")
+            append ((the escaped JSON form of name) + ":" + (the escaped JSON form of contents)) to entries
+    write test file output containing ("{" + (entries joined with ",") + "}")
+    free entries
+
+to [check bundle in] {string:root} [contains first file] {C string:first} [and additional file] {C string:extra} [containing] {C string:contents}:
+    build test project in root
+    set output to the test file contents at (root + "/build/bundle.json")
+    parse output as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting output
+    set object to the value of parsed
+    set count to 1 if extra = "", else 2
+    check tool result ((the number of JSON members in object) = count) reporting output
+    check tool result ((the JSON text named "first.dl" in object) = first) reporting output
+    if count = 2:
+        check tool result ((the JSON text named extra in object) = contents) reporting output
+    free parsed
+
+set args to the command line arguments
+if args' length = 3 and ((the argument at 0 in args) = "pack"):
+    bundle test files in (the argument at 1 in args) to (the argument at 2 in args)
+    exit the program with status 0
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set root to the test directory
+set library to root + "/lib"
+make test directory library
+write test file (library + "/first.dl") containing "first"
+write test file (library + "/removed.dl") containing "removed"
+write test file (root + "/EmbeddedDirectory.cmake") containing (the test file contents at (project + "/cmake/EmbeddedDirectory.cmake"))
+set located to the running executable path
+check tool result (located succeeded) reporting (located's error message)
+set executable to (located's value) with "\\" replaced by "/"
+set configure to the string form of "cmake_minimum_required(VERSION 3.20)\nproject(embedded_files NONE)\ninclude(EmbeddedDirectory.cmake)\ndynlex_embedded_directory_dependencies(\"${CMAKE_CURRENT_SOURCE_DIR}/lib\" \"${CMAKE_CURRENT_BINARY_DIR}/embedded-files.txt\" inputs)\nadd_custom_command(OUTPUT \"${CMAKE_CURRENT_BINARY_DIR}/bundle.json\"\n COMMAND \"@PACKER@\" pack \"${CMAKE_CURRENT_SOURCE_DIR}/lib\" \"${CMAKE_CURRENT_BINARY_DIR}/bundle.json\"\n DEPENDS ${inputs} VERBATIM)\nadd_custom_target(bundle ALL DEPENDS \"${CMAKE_CURRENT_BINARY_DIR}/bundle.json\")\n"
+write test file (root + "/CMakeLists.txt") containing (configure with "@PACKER@" replaced by executable)
+configure test project in root
+check bundle in root contains first file "first" and additional file "removed.dl" containing "removed"
+delete the filesystem entry at (library + "/removed.dl") and set removal to it
+check tool result (removal succeeded) reporting (removal's error message)
+check bundle in root contains first file "first" and additional file "" containing ""
+write test file (library + "/first.dl") containing "edited"
+check bundle in root contains first file "edited" and additional file "" containing ""
+write test file (library + "/added.dl") containing "added"
+check bundle in root contains first file "edited" and additional file "added.dl" containing "added"
+remove test tree root

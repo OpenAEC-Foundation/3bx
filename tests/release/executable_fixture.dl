@@ -1,0 +1,12 @@
+import ./release_tool.dl
+
+to get [a zeroed executable fixture of] {integer:size} [bytes]:
+    set bytes to a new string buffer containing size bytes
+    ignore @intrinsic("call", "libc", "memset", a pointer, the data of bytes, 0, size as a word sized unsigned integer)
+    return bytes
+
+to [put] {integer:value} [into fixture] {string:bytes} [at] {integer:offset} [using] {integer:width} [bytes]:
+    set number to value
+    loop index from 0 to width:
+        store ((number mod 256) as a byte) into the data of bytes at (offset + index)
+        set number to number / 256

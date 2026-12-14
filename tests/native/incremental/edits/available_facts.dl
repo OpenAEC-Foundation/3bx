@@ -1,0 +1,33 @@
+integer means: @intrinsic("type", "int", 32)
+real means: @intrinsic("type", "float", 64)
+boolean means: @intrinsic("type", "bool")
+class box:
+    members:
+        number as integer
+to get wrapped {integer:value}:
+    @intrinsic("return", @intrinsic("less than", value, 0))
+to get wrapped {real:value}:
+    @intrinsic("discard", value)
+    @intrinsic("return", 0)
+to get {integer:value} flipped:
+    @intrinsic("discard", value)
+    @intrinsic("return", 1.0)
+to get {real:value} flipped:
+    @intrinsic("discard", value)
+    @intrinsic("return", 1)
+to get generic {value}:
+    @intrinsic("return", wrapped value flipped)
+implicitly convert {box:value}:
+    execute:
+        @intrinsic("discard", value)
+        @intrinsic("return", generic 1.0)
+implicitly convert {box:value}:
+    execute:
+        @intrinsic("discard", value)
+        @intrinsic("return", @intrinsic("equal", 0, 1))
+to get accepts {boolean:value}:
+    @intrinsic("return", value)
+to get selected {value}:
+    @intrinsic("return", accepts value)
+@intrinsic("discard", selected @intrinsic("construct", box, 1))
+@intrinsic("discard", generic 1)

@@ -1,35 +1,48 @@
-import lib/process.dl
+import ../../support/process_peer_io.dl
+import lib/filesystem.dl
 
-to get the lifecycle test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+to clear the fixture sentinel:
+    set entry to the file system entry at "sentinel.tmp"
+    require condition (entry lookup succeeded) reporting "Could not inspect fixture sentinel"
+    if entry was found:
+        delete the filesystem entry at "sentinel.tmp" and set removal to it
+        require condition (removal succeeded) reporting "Could not remove fixture sentinel"
 
-set discovery to a process command for the lifecycle test interpreter
-add "-c" as an argument to discovery
-add "import sys; sys.stdout.write(sys.executable)" as an argument to discovery
-run discovery and set found to it
-set interpreter to found's standard output
+set arguments to the command line arguments
+if arguments' length > 0:
+    set mode to the argument at 0 in arguments
+    if mode = "prepare":
+        clear the fixture sentinel
+    else if mode = "abandon":
+        sleep for 400 milliseconds
+        write (the string form of "") to the file at "sentinel.tmp" and set creation to it
+        require condition (creation succeeded) reporting "Could not create fixture sentinel"
+    else:
+        require condition (mode = "verify") reporting "Unknown child mode"
+        sleep for 1000 milliseconds
+        set entry to the file system entry at "sentinel.tmp"
+        require condition (entry lookup succeeded) reporting "Could not inspect fixture sentinel"
+        write fixture bytes (formatted "{entry was found}\n") to descriptor 1
+        clear the fixture sentinel
+    exit the program with status 0
 
-set setup to a process command for interpreter
-add "-c" as an argument to setup
-add "import os; os.remove('sentinel.tmp') if os.path.exists('sentinel.tmp') else None" as an argument to setup
-use "tests/integration/process_lifecycle_cleanup" as the working directory of setup
-run setup and set preparation to it
-
-to get whether an abandoned process launches using interpreter:
-    set command to a process command for interpreter
-    add "-c" as an argument to command
-    add "import time; time.sleep(0.4); open('sentinel.tmp', 'w').close()" as an argument to command
-    use "tests/integration/process_lifecycle_cleanup" as the working directory of command
+to get whether an abandoned process launches in {string:directory}:
+    set command to the fixture child command for "abandon"
+    use directory as the working directory of command
     launch command and set child to it
     return child was launched
 
-set abandoned to whether an abandoned process launches using interpreter
-
-set verification to a process command for interpreter
-add "-c" as an argument to verification
-add "import os,sys,time; time.sleep(1); existed=os.path.exists('sentinel.tmp'); sys.stdout.buffer.write(b'True\\n' if existed else b'False\\n'); os.remove('sentinel.tmp') if existed else None" as an argument to verification
-use "tests/integration/process_lifecycle_cleanup" as the working directory of verification
+create a temporary directory and set temporary to it
+require condition (temporary succeeded) reporting "Could not create fixture directory"
+set setup to the fixture child command for "prepare"
+use temporary's directory path as the working directory of setup
+run setup and set preparation to it
+set abandoned to whether an abandoned process launches in temporary's directory path
+set verification to the fixture child command for "verify"
+use temporary's directory path as the working directory of verification
 run verification and set check to it
+remove the filesystem tree at temporary's directory path and set cleanup to it
+require condition (cleanup succeeded) reporting "Could not remove fixture directory"
 
-print lines (found succeeded), (preparation succeeded), abandoned and (check succeeded)
-print line (check's standard output = "False\n")
+print lines (temporary succeeded), (preparation succeeded), abandoned and (check succeeded)
+print line (check's standard output = "false\n")

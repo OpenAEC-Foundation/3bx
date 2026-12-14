@@ -1,0 +1,75 @@
+import ./suite_test.dl
+import lib/time.dl
+
+to [write watchdog test bytes] {string:text} [to descriptor] {integer:descriptor}:
+    set size to text's length
+    if the build target is Windows:
+        check tool result (@intrinsic("call", "libc", "_write", an integer, descriptor, the data of text, size as a 32 bit unsigned integer) = size) reporting "Partial watchdog test write"
+    else:
+        check tool result (@intrinsic("call", "libc", "write", a word sized integer, descriptor, the data of text, size as a word sized unsigned integer) = size) reporting "Partial watchdog test write"
+
+set args to the command line arguments
+if args' length = 2:
+    set mode to the argument at 0 in args
+    set option to the argument at 1 in args
+    if mode = "--writes":
+        write watchdog test bytes (the string form of "first out\n") to descriptor 1
+        write watchdog test bytes (the string form of "first error\n") to descriptor 2
+        write watchdog test bytes (the string form of "second out\n") to descriptor 1
+        write watchdog test bytes (the string form of "second error\n") to descriptor 2
+        if option = "timeout": sleep for 60000 milliseconds
+    else:
+        check tool result (mode = "--stream") reporting mode
+        write watchdog test bytes (the string form of "child started\n") to descriptor 1
+        loop attempt from 0 to 500:
+            if option is a regular file: exit the program with status 0
+            sleep for 10 milliseconds
+        check tool result false reporting "Parent did not see progress"
+    exit the program with status 0
+
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to (the argument at 0 in args) with "\\" replaced by "/"
+set root to the test directory with "\\" replaced by "/"
+set location to the running executable path
+check tool result (location succeeded) reporting (location's error message)
+set executable to location's value with "\\" replaced by "/"
+set source to the test file contents at (project + "/scripts/test.sh")
+set wrapper to the test runner block beginning with "run_with_timeout() {" ending before "\nif [[ \"$run_only\"" in source
+set preamble to (the string form of "PROJECT_DIR=$1\n") + wrapper + "\n"
+set shell to the release test shell
+set capture to root + "/capture.sh"
+write test file capture containing (preamble + "run_with_timeout \"$2\" $5 \"$3\" --writes \"$4\" 2>&1\n")
+set expected to "first out\nfirst error\nsecond out\nsecond error\n"
+for each streaming in [false, true]:
+    for each timeout in [false, true]:
+        set seconds to "5" if not timeout, else ("2" if the build target is Windows, else "1")
+        set command to the test command for shell in root with capture, project, seconds, executable, ("timeout" if timeout, else "normal") and ("--stream-output" if streaming, else "")
+        set result to the test result from command within 10 seconds
+        check result exited with (124 if timeout, else 0)
+        check result printed expected
+        check tool result (result's standard error is empty) reporting (result's standard error)
+
+set script to root + "/stream.sh"
+write test file script containing (preamble + "run_with_timeout 8 --stream-output \"$2\" --stream \"$3\" 2>&1\n")
+set marker to root + "/seen"
+set command to the test command for shell in root with script, project, executable and marker
+launch command and set child to it
+check tool result (child was launched) reporting (the starting error of child)
+close the standard input of child and set closed to it
+check tool result (closed succeeded) reporting (closed's error message)
+set progress to the string form of ""
+loop while not (progress ends with "\n"):
+    read the standard output of child and set chunk to it
+    check tool result (chunk succeeded) reporting (chunk's error message)
+    check tool result (not (chunk reached the end of stream)) reporting "The watchdog buffered live progress"
+    add (chunk's contents) to progress
+check tool result ((progress with "\r\n" replaced by "\n") = "child started\n") reporting progress
+write test file marker containing ""
+wait up to 10000 milliseconds for child and set status to it
+check tool result ((status succeeded) and (status reports completion) and (status's exit code = 0)) reporting "The streaming watchdog did not return successfully"
+set output to the completed test output from child reading errors false
+set errors to the completed test output from child reading errors true
+check tool result ((output is empty) and (errors is empty)) reporting (output + errors)
+clean up child and set cleaned to it
+check tool result (cleaned succeeded) reporting (cleaned's error message)
+remove test tree root

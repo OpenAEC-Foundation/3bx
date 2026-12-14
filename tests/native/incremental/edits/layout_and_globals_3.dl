@@ -1,0 +1,11 @@
+integer means: @intrinsic("type", "int")
+function alpha:
+    execute:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "alpha"))
+        @intrinsic("return", 41)
+function beta:
+    execute:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "beta"))
+        @intrinsic("return", 42)
+@intrinsic("discard", alpha)
+@intrinsic("discard", beta)

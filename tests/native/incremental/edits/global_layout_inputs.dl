@@ -1,0 +1,13 @@
+class:
+    patterns: box
+    members: number
+@intrinsic("store", kept, @intrinsic("construct", box, 7))
+@intrinsic("store", unrelated, 2)
+function other:
+    globals: unrelated
+    execute: @intrinsic("discard", unrelated)
+function report:
+    globals: kept
+    execute:
+        @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%lld\n", @intrinsic("cast", @intrinsic("property", kept, "number"), @intrinsic("type", "int", 64)))
+report

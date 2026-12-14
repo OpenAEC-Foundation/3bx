@@ -1,13 +1,35 @@
 import lib/lsp.dl
+import ../../support/json_rpc_peer.dl
 
-to get the LSP initialization options test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+to serve the accepting script fixture client:
+    set init to the next fixture message
+    expect fixture JSON (the JSON member named "initializationOptions" in (the JSON member named "params" in init)) matching "{\"engine\":{\"path\":\"example-server\"}}"
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in init)) + ",\"result\":{\"capabilities\":{}}}")
+    expect fixture method "initialized"
+    set shutdown to the next fixture message
+    expect fixture JSON (the JSON member named "method" in shutdown) matching "\"shutdown\""
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in shutdown)) + ",\"result\":null}")
+    expect fixture method "exit"
+    free init
+    free shutdown
 
-set {accepting script} to "import json,sys\ndef read():\n h={}\n while True:\n  line=sys.stdin.buffer.readline()\n  if line==b'\\r\\n': break\n  n,v=line.decode('ascii').split(':',1);h[n.lower()]=v.strip()\n return json.loads(sys.stdin.buffer.read(int(h['content-length'])))\ndef send(m):\n p=json.dumps(m,separators=(',',':')).encode();sys.stdout.buffer.write(b'Content-Length: '+str(len(p)).encode()+b'\\r\\n\\r\\n'+p);sys.stdout.buffer.flush()\ninit=read();assert init['params']['initializationOptions']=={'engine':{'path':'example-server'}};send({'jsonrpc':'2.0','id':init['id'],'result':{'capabilities':{}}});assert read()['method']=='initialized';shutdown=read();assert shutdown['method']=='shutdown';send({'jsonrpc':'2.0','id':shutdown['id'],'result':None});assert read()['method']=='exit'"
-set {accepting command} to a process command for the LSP initialization options test interpreter
-add "-u" as an argument to accepting command
-add "-c" as an argument to accepting command
-add accepting script as an argument to accepting command
+to serve the rejecting script fixture client:
+    set init to the next fixture message
+    send fixture JSON ("{\"jsonrpc\":\"2.0\",\"id\":" + (the compact JSON form of (the JSON member named "id" in init)) + ",\"error\":{\"code\":-32603,\"message\":\"initialization rejected\"}}")
+    free init
+
+set arguments to the command line arguments
+if arguments' length > 0:
+    set mode to the argument at 0 in arguments
+    if mode = "accepting script":
+        serve the accepting script fixture client
+    else if mode = "rejecting script":
+        serve the rejecting script fixture client
+    else:
+        require condition false reporting "Unknown child mode"
+    exit the program with status 0
+
+set {accepting command} to the fixture child command for "accepting script"
 
 set engine to a new JSON-RPC object
 add JSON-RPC member "path" containing a new JSON-RPC text for "example-server" to engine
@@ -22,11 +44,7 @@ free accepted's client
 free capabilities
 free options
 
-set {rejecting script} to "import json,sys\ndef read():\n h={}\n while True:\n  line=sys.stdin.buffer.readline()\n  if line==b'\\r\\n': break\n  n,v=line.decode('ascii').split(':',1);h[n.lower()]=v.strip()\n return json.loads(sys.stdin.buffer.read(int(h['content-length'])))\ndef send(m):\n p=json.dumps(m,separators=(',',':')).encode();sys.stdout.buffer.write(b'Content-Length: '+str(len(p)).encode()+b'\\r\\n\\r\\n'+p);sys.stdout.buffer.flush()\ninit=read();send({'jsonrpc':'2.0','id':init['id'],'error':{'code':-32603,'message':'initialization rejected'}})"
-set {rejecting command} to a process command for the LSP initialization options test interpreter
-add "-u" as an argument to rejecting command
-add "-c" as an argument to rejecting command
-add rejecting script as an argument to rejecting command
+set {rejecting command} to the fixture child command for "rejecting script"
 
 set rejected to the result of starting an LSP client using rejecting command waiting up to 2000 milliseconds
 print lines (rejected failed) and (rejected's status = the JSON-RPC remote error status)

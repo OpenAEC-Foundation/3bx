@@ -1,0 +1,12 @@
+integer means: @intrinsic("type", "int", 32)
+wide means: @intrinsic("and", @intrinsic("type", "any", 64), @intrinsic("type", "integer"))
+type means: @intrinsic("type", "type")
+function return value:
+    replacement: @intrinsic("return", value)
+function value as {type:destination}:
+    execute: return @intrinsic("cast", value, destination)
+function widened {integer:value}:
+    execute: return value as wide
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%lld\n", 42 as wide)
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%lld\n", widened (@intrinsic("call", "libc", "atoi", integer, "42")))
+to broken: @intrinsic("discard", missing)

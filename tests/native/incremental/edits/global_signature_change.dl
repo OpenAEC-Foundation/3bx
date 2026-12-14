@@ -1,0 +1,8 @@
+number kind means: @intrinsic("type", "int", 32)
+@intrinsic("store", count, 7)
+function accept {number kind:item}:
+    globals: count
+    execute: @intrinsic("discard", @intrinsic("add", item, count))
+to middle: accept 1
+to outer: middle
+outer

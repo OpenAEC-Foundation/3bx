@@ -1,0 +1,7 @@
+integer means: @intrinsic("type", "int")
+the bonus means: 1
+function compute {integer:item}:
+    execute:
+        @intrinsic("return", @intrinsic("add", item, the bonus))
+@intrinsic("store", input, @intrinsic("call", "libc", "rand", integer))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", @intrinsic("subtract", compute input, input)))

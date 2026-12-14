@@ -1,0 +1,149 @@
+import ../../scripts/tool_test.dl
+import lib/json.dl
+
+# The CPack patch contains only elements with quoted attributes. Keep the
+# checks independent of whitespace, attribute order and fragment order.
+class:
+    patterns:
+        [a|] patch reader
+    members:
+        source as a string
+        position as an integer
+
+to [skip patch whitespace for] {a pointer to patch reader:reader}:
+    loop while reader's position < reader's source's length:
+        if not ((the character at (reader's position) in (reader's source)) is an ASCII whitespace character): return nothing
+        increment reader's position
+
+to get [consume patch token] {C string:token} [using] {a pointer to patch reader:reader}:
+    if not ((reader's source) has token at offset (reader's position)): return false
+    add (the length of token) to reader's position
+    return true
+
+to [expect patch token] {C string:token} [using] {a pointer to patch reader:reader}:
+    check tool result (consume patch token token using reader) reporting (formatted "Expected {token} at byte {reader's position}")
+
+to get [the patch name read by] {a pointer to patch reader:reader}:
+    set start to reader's position
+    loop while reader's position < reader's source's length:
+        set current to the character at (reader's position) in (reader's source)
+        if (current is an ASCII whitespace character) or ((current = 61) or ((current = 47) or (current = 62))):
+            check tool result (reader's position > start) reporting "Missing XML name"
+            return the substring of (reader's source) from start spanning (reader's position - start) bytes
+        increment reader's position
+    check tool result false reporting "Truncated CPack patch"
+    return the string form of ""
+
+to get [the patch attributes read by] {a pointer to patch reader:reader}:
+    set fields to a new JSON value of kind the JSON object kind
+    skip patch whitespace for reader
+    loop while reader's position < reader's source's length:
+        set current to the character at (reader's position) in (reader's source)
+        if (current = 47) or (current = 62): return fields
+        set name to the patch name read by reader
+        check tool result (fields lacks JSON member named name) reporting (formatted "Repeated patch attribute {name}")
+        skip patch whitespace for reader
+        expect patch token "=" using reader
+        skip patch whitespace for reader
+        set quote to the string form of "\""
+        if consume patch token "'" using reader: set quote to the string form of "'"
+        else: expect patch token "\"" using reader
+        set start to reader's position
+        set end to the index of quote in (reader's source) starting at start
+        check tool result (end >= start) reporting (formatted "Unterminated attribute {name}")
+        set field to a new JSON value of kind the JSON text kind
+        set field's text to the substring of (reader's source) from start spanning (end - start) bytes
+        add a JSON member named name with value field to fields
+        set reader's position to end + 1
+        skip patch whitespace for reader
+    check tool result false reporting "Unterminated CPack tag"
+    return fields
+
+to get [the patch attribute] {a value:name} [in] {a pointer to a JSON value:fields}:
+    check tool result (fields has JSON member named name) reporting (formatted "Missing installer attribute {name}")
+    return the JSON text named name in fields
+
+to [read patch children of] {string:parent} [at] {string:path} [using] {a pointer to patch reader:reader} [into] {a pointer to a JSON value:entries}:
+    loop while true:
+        skip patch whitespace for reader
+        expect patch token "<" using reader
+        if consume patch token "!--" using reader:
+            set end to the index of "-->" in (reader's source) starting at (reader's position)
+            check tool result (end >= 0) reporting "Unterminated XML comment"
+            set reader's position to end + 3
+        else if consume patch token "/" using reader:
+            set name to the patch name read by reader
+            check tool result (name = parent) reporting (formatted "Unexpected end of {name} in {parent}")
+            skip patch whitespace for reader
+            expect patch token ">" using reader
+            return nothing
+        else:
+            set name to the patch name read by reader
+            set fields to the patch attributes read by reader
+            set key to path + "/" + name
+            if name = "CPackWiXFragment": add ("/" + (the patch attribute "Id" in fields)) to key
+            check tool result (entries lacks JSON member named key) reporting (formatted "Duplicate patch element {key}")
+            add a JSON member named key with value fields to entries
+            if not (consume patch token "/>" using reader):
+                expect patch token ">" using reader
+                read patch children of name at key using reader into entries
+
+to get [the installed patch element] {a value:path} [in] {a pointer to a JSON value:entries}:
+    check tool result (entries has JSON member named path) reporting (formatted "Missing installer element {path}")
+    return the JSON member named path in entries
+
+to [check installer patch] {string:source}:
+    set parser to @intrinsic("construct", a patch reader, source, 0)
+    set reader to the address of parser
+    skip patch whitespace for reader
+    if consume patch token "<?xml" using reader:
+        set end to the index of "?>" in source
+        check tool result (end >= 0) reporting "Invalid XML declaration"
+        set reader's position to end + 2
+        skip patch whitespace for reader
+    expect patch token "<CPackWiXPatch>" using reader
+    set entries to a new JSON value of kind the JSON object kind
+    read patch children of (the string form of "CPackWiXPatch") at (the string form of "") using reader into entries
+    skip patch whitespace for reader
+    check tool result (reader's position = source's length) reporting "Unexpected data after CPack patch"
+    set upgrade to the installed patch element "/CPackWiXFragment/#PRODUCT/Upgrade" in entries
+    check tool result ((upgrade's length = 1) and ((the patch attribute "Id" in upgrade) = "$(var.DYNLEX_LEGACY_UPGRADE_CODE)")) reporting "Wrong upgrade code"
+    set version to the installed patch element "/CPackWiXFragment/#PRODUCT/Upgrade/UpgradeVersion" in entries
+    check patch attributes ["Minimum", "IncludeMinimum", "Maximum", "IncludeMaximum", "OnlyDetect", "Property"] equal ["0.0.0", "yes", "$(var.CPACK_PACKAGE_VERSION)", "no", "no", "DYNLEX_LEGACY_VERSION_FOUND"] in version
+    set environment to the installed patch element "/CPackWiXFragment/CM_CP_bin.dynlex.exe/Environment" in entries
+    check patch attributes ["Id", "Name", "Action", "Part", "System", "Value"] equal ["DynLexMachinePath", "PATH", "set", "last", "yes", "[CM_DP_bin]"] in environment
+    set registry to the installed patch element "/CPackWiXFragment/CM_CP_bin.dynlex.exe/RegistryValue" in entries
+    check tool result ((the patch attribute "Root" in registry) = "HKLM") reporting "Wrong registry hive"
+    check tool result ((the patch attribute "Key" in registry) = "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\dynlex.exe") reporting "Wrong App Paths key"
+    check tool result ((the patch attribute "Value" in registry) = "[#CM_FP_bin.dynlex.exe]") reporting "Wrong registered executable"
+    free entries
+
+to [check patch attributes] {an array:names} [equal] {an array:values} [in] {a pointer to a JSON value:fields}:
+    check tool result (fields' length = (the length of names)) reporting (the compact JSON form of fields)
+    loop index from 0 to (the length of names):
+        set key to the item at index in names
+        check tool result ((the patch attribute key in fields) = (the string form of (the item at index in values))) reporting key
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set stable to the string form of "F975BC5F-429D-4F99-B362-5014E2B93EE9"
+set legacy to the string form of "3FDC26E4-AE29-4FEF-BF7E-9F96E4BE1941"
+set metadata to (the test file contents at (project + "/metadata/WINDOWS_INSTALLER_UPGRADE_CODES")) trimmed
+set records to metadata split at "\n"
+set foundStable to false
+set foundLegacy to false
+for each record in records:
+    set line to (record trimmed) with "\t" replaced by " "
+    loop while line contains "  ": set line to line with "  " replaced by " "
+    if line = ("stable " + stable): set foundStable to true
+    else if line = ("legacy " + legacy): set foundLegacy to true
+    else: check tool result false reporting (formatted "Unknown Windows installer identity {line}")
+free records
+check tool result (foundStable and foundLegacy) reporting "Missing Windows installer identity"
+set configuration to the test file contents at (project + "/cmake/Packaging.cmake")
+for each fragment in ["include(\"${DYNLEX_PACKAGING_ROOT}/cmake/WindowsInstallerUpgradeCodes.cmake\")", "dynlex_read_windows_installer_upgrade_codes(", "set(CPACK_WIX_UPGRADE_GUID \"${DYNLEX_WINDOWS_STABLE_UPGRADE_CODE}\")", "\"-dDYNLEX_LEGACY_UPGRADE_CODE=${DYNLEX_WINDOWS_LEGACY_UPGRADE_CODE}\""]:
+    check tool result (configuration contains fragment) reporting fragment
+check tool result (not (configuration contains stable)) reporting "Stable identity duplicated in Packaging.cmake"
+check tool result (not (configuration contains legacy)) reporting "Legacy identity duplicated in Packaging.cmake"
+check installer patch (the test file contents at (project + "/cmake/windows-installer.xml"))

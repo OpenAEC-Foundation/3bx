@@ -1,0 +1,277 @@
+import ./inference_cache_test.dl
+
+to [check typed body reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/typed_body_new_arguments.dl"
+    set source to the test file contents at (fixtures + "/typed_body_reuse.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "2\n"
+    for each value in [2, 3]:
+        write test file main containing (source with "advance 1)" replaced by (formatted "advance {value})"))
+        set edited to the checked build of main in project expecting success true
+        check cached build edited printed (formatted "{(value + 1)}\n")
+        check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting "an unseen argument re-inferred an unchanged typed body"
+        check tool result ((the build counter "inference_bodies_loaded" for edited) > 0) reporting (edited's statistics)
+    write test file main containing (source with "advance 1)" replaced by "advance @intrinsic(\"command line argument count\"))")
+    set runtime to the cached build of main in project expecting success true
+    check cached build runtime printed "1\n"
+    check equivalent test builds runtime and (the clean build of main in project expecting success true)
+    check tool result ((the build counter "function_body_inference_passes" for runtime) = 0) reporting "a runtime call re-inferred a cached compile-time body"
+    check tool result ((the build counter "inference_bodies_loaded" for runtime) > 0) reporting (runtime's statistics)
+
+to [check nested typed bodies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/typed_body_nested_calls.dl"
+    set source to the test file contents at (fixtures + "/nested_typed_bodies.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "3\n"
+    for each value in [2, 3]:
+        write test file main containing (source with "twice 1)" replaced by (formatted "twice {value})"))
+        set changed to the cached build of main in project expecting success true
+        check cached build changed printed (formatted "{(value + 2)}\n")
+        check equivalent test builds changed and (the clean build of main in project expecting success true)
+        check tool result ((the build counter "function_body_inference_passes" for changed) = 0) reporting (changed's statistics)
+        check tool result ((the build counter "inference_bodies_loaded" for changed) = 2) reporting (changed's statistics)
+
+to [check flex typed body] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/typed_body_captured_locals.dl"
+    set source to the test file contents at (fixtures + "/flex_typed_body.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "2\n"
+    for each value in [2, 3]:
+
+        # Move source lines too: a cached body must bind to this process's
+        # declarations and templates, rather than replay physical positions.
+        write test file main containing ((formatted "# moved body {value}\n") + (source with "calculate 1)" replaced by (formatted "calculate {value})")))
+        set changed to the cached build of main in project expecting success true
+        check cached build changed printed (formatted "{(value * 2)}\n")
+        check equivalent test builds changed and (the clean build of main in project expecting success true)
+        check tool result ((the build counter "function_body_inference_passes" for changed) = 0) reporting (changed's statistics)
+        check tool result ((the build counter "inference_bodies_loaded" for changed) > 0) reporting (changed's statistics)
+
+to [check class typed body] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/typed_body_local_class.dl"
+    set source to the test file contents at (fixtures + "/class_typed_body.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "1\n"
+    for each value in [2, 3]:
+        write test file main containing (source with "calculate 1)" replaced by (formatted "calculate {value})"))
+        set changed to the cached build of main in project expecting success true
+        check cached build changed printed (formatted "{value}\n")
+        check equivalent test builds changed and (the clean build of main in project expecting success true)
+        check tool result ((the build counter "function_body_inference_passes" for changed) = 0) reporting (changed's statistics)
+        check tool result ((the build counter "inference_bodies_loaded" for changed) > 0) reporting (changed's statistics)
+        check tool result ((the build counter "inference_classes_loaded" for changed) = 1) reporting (changed's statistics)
+        check tool result ((the build counter "inference_classes_restored" for changed) = 1) reporting (changed's statistics)
+
+to [check typed body class order] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/typed_body_class_order.dl"
+    set source to the test file contents at (fixtures + "/typed_body_class_order.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "1\n"
+    check equivalent test builds cold and (the clean build of main in project expecting success true)
+    write test file main containing ((source with "row, 0.5)" replaced by "row, 0)") with "calculate 1)" replaced by "calculate 2)")
+    set edited to the cached build of main in project expecting success true
+    check cached build edited printed "2\n"
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+    check tool result ((the build counter "inference_classes_loaded" for edited) > 0) reporting (edited's statistics)
+
+    # Restoration can preserve its earlier class indices even when a clean build
+    # constructs the same layouts in a different order.
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_bodies_loaded" for edited) > 0) reporting (edited's statistics)
+
+to [check typed body shared class records] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/typed_body_shared_class_records.dl"
+    set source to the test file contents at (fixtures + "/typed_body_shared_class_records.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "0\n"
+    check equivalent test builds cold and (the clean build of main in project expecting success true)
+    check tool result (((the build counter "inference_class_record_requests" for cold) = (the build counter "inference_class_states_captured" for cold)) and ((the build counter "inference_class_states_captured" for cold) > 0)) reporting "bodies and facts repeated a class artifact lookup within one immutable snapshot"
+    write test file main containing (source with "inspect @intrinsic(\"command line argument count\")" replaced by "inspect 1")
+    set edited to the cached build of main in project expecting success true
+    check cached build edited printed "1\n"
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_bodies_loaded" for edited) > 0) reporting (edited's statistics)
+
+to [check pack typed body] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/typed_body_argument_captures.dl"
+    set source to the test file contents at (fixtures + "/pack_typed_body.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "321\n"
+    for each value in [2, 3]:
+        write test file main containing (source with "calculate 1)" replaced by (formatted "calculate {value})"))
+        set changed to the cached build of main in project expecting success true
+        check cached build changed printed (formatted "{(320 + value)}\n")
+        check equivalent test builds changed and (the clean build of main in project expecting success true)
+        check tool result ((the build counter "function_body_inference_passes" for changed) = 0) reporting (changed's statistics)
+        check tool result ((the build counter "inference_bodies_loaded" for changed) > 0) reporting (changed's statistics)
+
+to [check typed body value pool] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/typed_body_value_pool.dl"
+    set source to the test file contents at (fixtures + "/typed_body_value_pool.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "1\n"
+    check equivalent test builds cold and (the clean build of main in project expecting success true)
+    check tool result ((the build counter "inference_body_values_encoded" for cold) < (the build counter "inference_body_value_references" for cold)) reporting "body snapshots repeatedly encoded the same scalar and type values"
+    write test file main containing (source with "inspect @intrinsic(\"command line argument count\")" replaced by "inspect 1")
+    set edited to the cached build of main in project expecting success true
+    check cached build edited printed "2\n"
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_bodies_loaded" for edited) > 0) reporting (edited's statistics)
+
+to [check typed body instantiation pool] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/typed_body_instantiation_pool.dl"
+    set source to the test file contents at (fixtures + "/typed_body_instantiation_pool.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "2\n"
+    check equivalent test builds cold and (the clean build of main in project expecting success true)
+    check tool result ((the build counter "inference_body_instantiations_encoded" for cold) < (the build counter "inference_body_instantiation_references" for cold)) reporting "body snapshots repeatedly encoded the same concrete callee"
+    write test file main containing (source with "twice @intrinsic(\"command line argument count\")" replaced by "twice 1")
+    set edited to the cached build of main in project expecting success true
+    check cached build edited printed "4\n"
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_bodies_loaded" for edited) > 0) reporting (edited's statistics)
+
+
+to [check typed body eviction in] {an incremental test project:project} [with] {string:fixtures}:
+    set main to project's directory + "/eviction.dl"
+    set source to the test file contents at (fixtures + "/typed_body_eviction.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "2\n"
+    set paths to the inference body files for cold
+    remove test file (the item at 0 in paths)
+    free paths
+    write test file main containing (source with "advance 1)" replaced by "advance 2)")
+    set missing to the checked build of main in project expecting success true
+    check cached build missing printed "3\n"
+    check tool result ((the build counter "function_body_inference_passes" for missing) = 1) reporting (missing's statistics)
+    write test file main containing (source with "advance 1)" replaced by "advance 3)")
+    set recovered to the checked build of main in project expecting success true
+    check cached build recovered printed "4\n"
+    check tool result ((the build counter "function_body_inference_passes" for recovered) = 0) reporting (recovered's statistics)
+
+to [check typed body scope scaling in] {an incremental test project:project}:
+    set main to project's directory + "/scope_scaling.dl"
+    set source to the string form of "integer means: @intrinsic(\"type\", \"int\")\nclass:\n    patterns:\n        record\n    members:\n"
+    loop index from 0 to 64: add (formatted "        field {index} as integer\n") to source
+    add "flex section block:\n    replacement: @intrinsic(\"execute body\")\nfunction [calculate] {record:row} {integer:seed}:\n    execute:\n" to source
+    loop index from 0 to 12:
+        loop depth from 0 to 12:
+            add ((" " repeated (8 + (depth * 4)) times) + "block:\n") to source
+        add ((" " repeated 56 times) + "@intrinsic(\"discard\", seed)\n") to source
+    add "        @intrinsic(\"return\", @intrinsic(\"add\", row's field 0, seed))\n" to source
+    add "@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", calculate @intrinsic(\"construct\", record, " to source
+    add (("1, " repeated 63 times) + "1) 1))\n") to source
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "2\n"
+    # The nested scopes should share the large argument layout.
+    set paths to the inference body files for cold
+    set total to 0
+    for each path in paths:
+        set body to the test file contents at path
+        add (body's length) to total
+    free paths
+    check tool result (total < (1536 * 1024)) reporting (formatted "Nested scopes expanded typed bodies to {total} bytes")
+    write test file main containing (source with ") 1))" replaced by ") 2))")
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "3\n"
+    check tool result ((the build counter "function_body_inference_passes" for changed) = 0) reporting (changed's statistics)
+
+to [check recursive class requests in] {an incremental test project:project} [with] {string:fixtures}:
+    set source to the test file contents at (fixtures + "/recursive_class_requests.dl")
+    set main to project's directory + "/recursive_class_requests.dl"
+    write test file main containing source
+    set current to the cached build of main in project expecting success true
+    check cached build current printed "1\n"
+    loop value from 11 to 14:
+        set wrapper to the cached declaration starting with "function [wrapper]" for current
+        check cached bodies for wrapper in current present false requiring classes true
+        set offset to the cached declaration starting with "function [offset]" for current
+        set variants to the cached variants for offset in current
+        set prefix to the cache records of kind "inference-summary" for build current
+        loop index from 0 to (variants' length):
+            set member to the item at index in (variants' members)
+            remove test file (the record at prefix referenced by (member's value))
+        free variants
+        write test file main containing (source with "\"discard\", 10)" replaced by (formatted "\"discard\", {value})"))
+        set current to the checked build of main in project expecting success true
+        check cached build current printed "1\n"
+        check tool result ((the build counter "functions_ir_reused" for current) > 0) reporting (current's statistics)
+    # Changing the field type provider should retain the independent constraint.
+    set provider to "function [integer]:\n    execute: @intrinsic(\"return\", @intrinsic(\"type\", \"int\"))\n"
+    set observed to "floating means: @intrinsic(\"type\", \"float\")\nfunction [observe] {floating:value}:\n    execute: @intrinsic(\"discard\", value)\n" + (source with "integer means: @intrinsic(\"type\", \"int\")\n" replaced by provider) + "observe 1.0\n"
+    write test file main containing observed
+    check cached build (the cached build of main in project expecting success true) printed "1\n"
+    write test file main containing (observed with "\"type\", \"int\")" replaced by "\"type\", \"int\", 32)")
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "1\n"
+    check tool result ((the build counter "constraint_values_reused" for changed) > 0) reporting (changed's statistics)
+
+to [check impure promotion in] {an incremental test project:project} [with] {string:fixtures} [via callback] {boolean:callback}:
+    set name to "impure_callback_reuses_ir" if callback, else "impure_signature_promotion"
+    set main to formatted "{project's directory}/{name}.dl"
+    set definition to the test file contents at (formatted "{fixtures}/{name}.dl")
+    set source to definition
+    if not callback: add "@intrinsic(\"discard\", @intrinsic(\"type of\", handler))\n" to source
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed ("1\n" if callback, else "")
+    set owner to the cached declaration starting with "function [handler]" for cold
+    set manifest to the manifest for build cold
+    set sections to the JSON member named "function_sections" in manifest
+    set found to false
+    loop index from 0 to (sections' length):
+        set member to the item at index in (sections' members)
+        if member's value's text = owner: set found to true
+    free manifest
+    check tool result (found = callback) reporting "Unexpected handler emission"
+    check cached bodies for owner in cold present (not callback) requiring classes false
+    if not callback:
+        write test file main containing (definition + "@intrinsic(\"discard\", 0)\n")
+        check cached build (the cached build of main in project expecting success true) printed ""
+    write test file main containing (definition + "handler\n")
+    set promoted to the checked build of main in project expecting success true
+    check cached build promoted printed ("1\nhandler\n" if callback, else "handler\n")
+    check tool result ((the build counter "function_body_inference_passes" for promoted) = 0) reporting (promoted's statistics)
+    set counter to "functions_ir_reused" if callback, else "inference_bodies_loaded"
+    check tool result ((the build counter counter for promoted) > 0) reporting (promoted's statistics)
+    check cached bodies for owner in promoted present false requiring classes false
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check typed body reuse in project with fixtures
+check nested typed bodies in project with fixtures
+check flex typed body in project with fixtures
+check class typed body in project with fixtures
+check typed body class order in project with fixtures
+check typed body shared class records in project with fixtures
+check pack typed body in project with fixtures
+check typed body value pool in project with fixtures
+check typed body instantiation pool in project with fixtures
+check typed body eviction in project with fixtures
+check typed body scope scaling in project
+check recursive class requests in project with fixtures
+check impure promotion in project with fixtures via callback true
+check impure promotion in project with fixtures via callback false
+remove test tree root

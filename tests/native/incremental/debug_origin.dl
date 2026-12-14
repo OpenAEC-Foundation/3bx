@@ -1,0 +1,6 @@
+import debug_origin_helper.dl
+to get result {seed}:
+    with saved seed:
+        @intrinsic("return", seed)
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", result @intrinsic("command line argument count"))
+@intrinsic("discard", 0)

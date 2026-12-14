@@ -1,0 +1,52 @@
+import ./lsp_test.dl
+
+to [test editor cursor commit] {string:server} [in] {string:project}:
+    set path to project + "/tests/lsp/cursor_commit/main.dl"
+    set uri to the test URI for path
+    set client to the test LSP client for server in project
+    open test LSP document path containing (the test file contents at path) using client
+    send test cursor "cursor-commit-regression" at version 1 on line 4 column 8 in path using client
+    send ranged test edit to path at version 2 on line 4 from 7 to 8 with ")" using client
+    send test cursor "cursor-commit-regression" at version 2 on line 5 column 8 in path using client
+    send test cursor "cursor-commit-regression" at version 2 on line 4 column 8 in path using client
+    send ranged test edit to path at version 3 on line 4 from 7 to 8 with "1" using client
+    send test cursor "cursor-commit-regression" at version 3 on line 5 column 8 in path using client
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for uri) to params
+    set exchange to the test LSP exchange for "textDocument/semanticTokens/full" with params using client
+    check tool result (exchange's refreshes = 5) reporting (formatted "Expected five refreshes, received {exchange's refreshes}")
+    set result to exchange's value
+    set data to the JSON member named "data" in result
+    set count to the number of JSON items in data
+    check tool result ((count mod 5) = 0) reporting (the compact JSON form of data)
+    set row and offset to 0
+    set first and second to false
+    loop while offset < count:
+        add ((the JSON number at index offset in data) as an integer) to row
+        if row = 4: set first to true
+        if row = 5: set second to true
+        add 5 to offset
+    check tool result (first and second) reporting (the compact JSON form of data)
+    free result
+    set session to client's session
+    set sawError and lastWasEmpty to false
+    loop while (the length of session's notifications) > 0:
+        set notification to the next JSON-RPC notification from session
+        check tool result (notification succeeded) reporting (notification's error message)
+        set message to notification's message
+        if (the JSON text named "method" in message) = "textDocument/publishDiagnostics":
+            set params to the JSON member named "params" in message
+            if (the JSON text named "uri" in params) = uri:
+                set lastWasEmpty to (the number of JSON items in (the JSON member named "diagnostics" in params)) = 0
+                if not lastWasEmpty: set sawError to true
+        free notification
+    check tool result (sawError and lastWasEmpty) reporting "Expected the invalid edit to publish diagnostics and the repaired edit to clear them"
+    send test cursor "cursor-commit-regression" at version 3 on line 4 column 8 in path using client
+    send ranged test edit to path at version 4 on line 4 from 0 to 8 with "ro" using client
+    send test cursor "cursor-commit-regression" at version 4 on line 5 column 8 in path using client
+    send test cursor "cursor-commit-regression" at version 4 on line 4 column 8 in path using client
+    send ranged test edit to path at version 5 on line 4 from 0 to 2 with "ign" using client
+    set completion to the test LSP result of "textDocument/completion" at line 4 column 3 in path using client
+    check editor label "ignore " in completions completion
+    free completion
+    finish LSP test using client

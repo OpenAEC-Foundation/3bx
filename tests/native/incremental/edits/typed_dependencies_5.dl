@@ -1,0 +1,7 @@
+real means: @intrinsic("type", "float", 64)
+to trig:
+    @intrinsic("discard", @intrinsic("call", "m", "sin", real, 1.0))
+to other:
+    @intrinsic("discard", 1)
+trig
+other

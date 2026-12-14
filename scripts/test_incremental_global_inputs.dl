@@ -1,0 +1,380 @@
+import ./inference_cache_test.dl
+
+to [check global dependency counts in] {an incremental test build:build} [including direct] {boolean:direct}:
+    set graph to the payload named "section_dependency_graph" for build build
+    set paths to the JSON member named "paths" in graph
+    set units to the JSON member named "inference_units" in graph
+    set consumers to 0
+    set readers to 0
+    loop slot from 0 to (paths' length):
+        if (the JSON text at index slot in paths) != "root":
+            set variants to the JSON value at index slot in units
+            loop index from 0 to (variants' length):
+                set unit to the JSON value at index index in variants
+                set inputs to the JSON value at index 5 in unit
+                set reads to the JSON value at index 6 in unit
+                if inputs' length > 0: increment consumers
+                if reads' length > 0: increment readers
+    free graph
+    check tool result (consumers = 3) reporting "Restoring a callee lost its saved dependencies"
+    if direct: check tool result (readers = 1) reporting "Expected one direct global reader"
+
+to [check global type inputs] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/global_type_inputs.dl"
+    set source to the test file contents at (fixtures + "/global_type_inputs.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "7\n"
+    write test file main containing (source with "unrelated, 2" replaced by "unrelated, 2.5")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "7\n"
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting "an unrelated global type invalidated a function that only reads kept"
+    check tool result ((the build counter "source_function_body_clones" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_instantiations_reused" for edited) >= 1) reporting (edited's statistics)
+    set summaries to all cached summaries for edited
+    loop index from 0 to (summaries' length):
+        set summary to the JSON value at index index in summaries
+        set globals to the JSON member named "global_inputs" in summary
+        loop i from 0 to (globals' length):
+            set member to the item at i in (globals' members)
+            parse (member's name) as JSON and set parsed to it
+            check tool result (parsed succeeded) reporting (member's name)
+            set key to the value of parsed
+            check tool result ((the JSON text at index 1 in key) = "kept") reporting (member's name)
+            free key
+    free summaries
+
+    set changed to ((source with "unrelated, 2" replaced by "unrelated, 2.5") with "kept, 7" replaced by "kept, 2147483648")
+    write test file main containing changed
+    set relevant to the checked build of main in project expecting success true
+    check cached build relevant printed "2147483648\n"
+    check tool result ((the build counter "function_body_inference_passes" for relevant) = 1) reporting (relevant's statistics)
+    write test file main containing (changed with "unrelated, 2.5" replaced by "unrelated, 2")
+    set again to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for again) = 0) reporting (again's statistics)
+
+    # An untyped, unused global must not prevent caching a different reader.
+    set main to root + "/global_unknown_input.dl"
+    set unknown to (((source with "@intrinsic(\"store\", unrelated, 2)\n" replaced by "") with "\"discard\", unrelated" replaced by "\"discard\", 0") + "section parked:\n    replacement: @intrinsic(\"discard\", unrelated)\n")
+    write test file main containing unknown
+    set unused to the cached build of main in project expecting success true
+    check cached build unused printed "7\n"
+    set manifest to the manifest for build unused
+    check tool result ((the JSON member named "global_types" in manifest) is JSON null) reporting "Unused global had a concrete type"
+    free manifest
+    write test file main containing (unknown with "\"discard\", unrelated" replaced by "\"discard\", @intrinsic(\"add\", unrelated, 1)")
+    set reused to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for reused) = 0) reporting (reused's statistics)
+
+
+to [check global effect inputs] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set caseCases to ["write", "address", "shadow"]
+    set effectCases to ["@intrinsic(\"store\", kept, 9)", "@intrinsic(\"return\", @intrinsic(\"address of\", kept))", "@intrinsic(\"store\", kept, 9)"]
+    set callCases to ["update", "@intrinsic(\"store\", @intrinsic(\"dereference\", update), 9)", "update\n    @intrinsic(\"discard\", kept)"]
+    loop caseIndex from 0 to 3:
+        set case to the string form of (the item at caseIndex in caseCases)
+        set effect to the string form of (the item at caseIndex in effectCases)
+        set call to the string form of (the item at caseIndex in callCases)
+        set main to (root + "/" + (formatted "global_effect_input_{case}.dl"))
+        set declaration to ((the string form of "to outer {kept}") if (case = "shadow"), else (the string form of "to outer"))
+        set invocation to ((the string form of "outer 3") if (case = "shadow"), else (the string form of "outer"))
+        set source to (formatted "@intrinsic(\"store\", kept, 7)\n@intrinsic(\"store\", unrelated, 2)\nfunction update:\n    globals: kept\n    execute: {effect}\nfunction other:\n    globals: unrelated\n    execute: @intrinsic(\"discard\", unrelated)\n{declaration}:\n    {call}\n{invocation}\n@intrinsic(\"variadic call\", \"libc\", \"printf\", @intrinsic(\"type\", \"nothing\"), 1, \"%d\\n\", kept)\n")
+        write test file main containing source
+        check cached build (the cached build of main in project expecting success true) printed "9\n"
+        write test file main containing (source with "unrelated, 2" replaced by "unrelated, 2.5")
+        set edited to the checked build of main in project expecting success true
+        check cached build edited printed "9\n"
+        check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting (edited's statistics)
+
+to [check global callback inputs] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set declarations to the test file contents at (fixtures + "/global_type_inputs.dl")
+    set main to root + "/global_callback_inputs.dl"
+    set callback to (the string form of "function acquire:\n    execute:\n        @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", @intrinsic(\"type\", \"int\"), \"prepare\"))\n        @intrinsic(\"return\", @intrinsic(\"cast\", @intrinsic(\"function\", \"report\"), @intrinsic(\"add pointer depth\", @intrinsic(\"type\", \"int\"))))\n@intrinsic(\"call pointer\", acquire, @intrinsic(\"type\", \"nothing\"))\n")
+    set source to (the substring of declarations from 0 spanning (declarations' length - 7) bytes) + callback
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "prepare\n7\n"
+    write test file main containing (source with "unrelated, 2" replaced by "unrelated, 2.5")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting (edited's statistics)
+    write test file main containing (source with "kept, 7" replaced by "kept, 2147483648")
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "prepare\n2147483648\n"
+    check tool result ((the build counter "function_body_inference_passes" for changed) > 0) reporting (changed's statistics)
+
+to [check global failure inputs] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set declarations to the test file contents at (fixtures + "/global_type_inputs.dl")
+    set main to root + "/global_failure_inputs.dl"
+    set source to (the string form of "@intrinsic(\"store\", kept, \"text\")\n@intrinsic(\"store\", unrelated, 2)\nfunction other:\n    globals: unrelated\n    execute: @intrinsic(\"discard\", unrelated)\nfunction broken:\n    globals: kept\n    execute: @intrinsic(\"discard\", @intrinsic(\"multiply\", kept, 2))\nbroken\n")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success false
+    write test file main containing (source with "unrelated, 2" replaced by "unrelated, 2.5")
+    set retained to the checked build of main in project expecting success false
+    check tool result ((the build counter "function_body_inference_passes" for retained) = 0) reporting (retained's statistics)
+    check tool result ((the build counter "inference_failures_reused" for retained) = 1) reporting (retained's statistics)
+    write test file main containing (source with "kept, \"text\"" replaced by "kept, 7")
+    set repaired to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for repaired) = 1) reporting (repaired's statistics)
+
+    # Semantic facts saved after failure can have newer global types than IR.
+    set main to root + "/global_failure_native_bridge.dl"
+    set source to (declarations + "to broken: @intrinsic(\"discard\", missing)\n")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "7\n"
+    set changed to (source with "kept, 7" replaced by "kept, 2147483648")
+    write test file main containing (changed + "broken\n")
+    set initial to the cached build of main in project expecting success false
+    write test file main containing (changed + "broken\nmissing means: 0\n")
+    set recovered to the checked build of main in project expecting success true
+    check cached build recovered printed "2147483648\n"
+
+    # Adding an unrelated undefined name must not invalidate a global reader.
+    set main to root + "/global_early_failure.dl"
+    write test file main containing declarations
+    check cached build (the cached build of main in project expecting success true) printed "7\n"
+    write test file main containing ("@intrinsic(\"discard\", missing)\n" + declarations)
+    set earlyError to the cached build of main in project expecting success false
+    check tool result ((the build counter "function_body_inference_passes" for earlyError) = 0) reporting (earlyError's statistics)
+    write test file main containing (declarations with "unrelated, 2" replaced by "unrelated, 2.5")
+    set earlyRecovery to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for earlyRecovery) = 0) reporting "removing an unrelated undefined name invalidated a global reader"
+
+to [check global layout inputs] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/global_layout_inputs.dl"
+    set source to the test file contents at (fixtures + "/global_layout_inputs.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "7\n"
+    write test file main containing (source with "unrelated, 2" replaced by "unrelated, 2.5")
+    set reused to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for reused) = 0) reporting (reused's statistics)
+    write test file main containing (source with "box, 7)" replaced by "box, 2147483648)")
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "2147483648\n"
+    check tool result ((the build counter "function_body_inference_passes" for changed) = 1) reporting (changed's statistics)
+
+to [check rejected global inputs] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/rejected_global_inputs.dl"
+    set source to the test file contents at (fixtures + "/rejected_global_inputs.dl")
+    write test file main containing source
+    set first to the checked build of main in project expecting success true
+    check cached build first printed "1\n"
+    write test file main containing (source with "selector, \"text\"" replaced by "selector, 7")
+    set changed to the checked build of main in project expecting success true
+    check cached build changed printed "2\n"
+    write test file main containing source
+    set reverted to the checked build of main in project expecting success true
+    check cached build reverted printed "1\n"
+
+to [check changed entry skips unused queries] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/changed_entry_unused_query.dl"
+    write test file main containing "to work: @intrinsic(\"discard\", 1)\nwork\n"
+    check tool result ((the build counter "function_body_inference_passes" for (the cached build of main in project expecting success true)) = 1) reporting "Changed entry skips unused queries failed"
+    write test file main containing "to work: @intrinsic(\"discard\", 2)\n@intrinsic(\"discard\", 0)\n"
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting "entry edits inferred an old native function which is no longer called"
+    check tool result ((the build counter "source_function_body_clones" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_bodies_encoded" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_bodies_loaded" for edited) = 0) reporting (edited's statistics)
+
+to [check new grouping query reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/new_grouping_query.dl"
+    set source to the test file contents at (fixtures + "/new_grouping_query_reuse.dl")
+    write test file main containing source
+    set cold to the checked build of main in project expecting success true
+    set changed to (source with "number means: @intrinsic(\"type\", \"int\", 32)" replaced by "number means: @intrinsic(\"type\", \"int\", 64)")
+    write test file main containing changed
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the occurrence count of "Warning:" in output (edited's diagnostics)) = 1) reporting "New grouping query reuse failed"
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 1) reporting "grouping trials repeated a newly completed concrete query"
+    check tool result ((the build counter "source_function_body_clones" for edited) = 1) reporting (edited's statistics)
+    check tool result ((the build counter "inference_products_restored_current_build" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_bodies_encoded" for edited) = 1) reporting "new pure observations encoded an unchanged restored body"
+    write test file main containing (changed with "\"cast\", 1, number" replaced by "\"cast\", 2, number")
+    set newValue to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for newValue) = 0) reporting (newValue's statistics)
+    check tool result ((the build counter "inference_bodies_encoded" for newValue) = 0) reporting (newValue's statistics)
+
+to [check nested grouping query reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/nested_grouping_query.dl"
+    set source to the test file contents at (fixtures + "/nested_grouping_query_reuse.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "0\n"
+    check equivalent test builds cold and (the clean build of main in project expecting success true)
+    set changed to (((source with "\"add\", value, 1" replaced by "\"add\", value, 3") with "\"cast\", 1, integer" replaced by "\"cast\", 2, integer") + "@intrinsic(\"discard\", 0)\n")
+    write test file main containing changed
+    set edited to the cached build of main in project expecting success true
+    check cached build edited printed "1\n"
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 2) reporting "a nested probe repeated a completed query already present in the previous executable"
+    check tool result ((the build counter "source_function_body_clones" for edited) = 2) reporting (edited's statistics)
+    check tool result ((the build counter "inference_products_restored_current_build" for edited) > 0) reporting (edited's statistics)
+
+to [check global callers] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/global_caller_interfaces.dl"
+    set source to the test file contents at (fixtures + "/global_callers.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    check cached build initial printed "7\n"
+    set summaries to all cached summaries for initial
+    check tool result (summaries' length = 3) reporting "Expected three summaries"
+    set direct to 0
+    loop index from 0 to (summaries' length):
+        set summary to the JSON value at index index in summaries
+        set inputs to the JSON member named "global_inputs" in summary
+        if inputs' length > 0: increment direct
+    free summaries
+    check tool result (direct = 1) reporting "Callee effects became direct global type inputs of callers"
+    check global dependency counts in initial including direct true
+    write test file main containing (source with "count, 7" replaced by "count, 2147483648")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "2147483648\n"
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 1) reporting "a global type edit invalidated callers despite an unchanged callee interface"
+    check tool result ((the build counter "source_function_body_clones" for edited) = 1) reporting (edited's statistics)
+    check tool result ((the build counter "deferred_query_probes" for edited) = 1) reporting (edited's statistics)
+    check tool result ((the build counter "deferred_query_interfaces_preserved" for edited) = 2) reporting (edited's statistics)
+    check tool result ((the build counter "inference_products_restored_current_build" for edited) > 0) reporting (edited's statistics)
+    check tool result ((the build counter "inference_body_transfers" for edited) > 0) reporting (edited's statistics)
+    set valueCases to [7, 2147483648, 2147483649]
+    set passesCases to [1, 1, 0]
+    loop caseIndex from 0 to 3:
+        set value to (the item at caseIndex in valueCases)
+        set passes to (the item at caseIndex in passesCases)
+        write test file main containing (source with "count, 7" replaced by (formatted "count, {value}"))
+        set repeated to the checked build of main in project expecting success true
+        check cached build repeated printed (formatted "{value}\n")
+        check tool result ((the build counter "function_body_inference_passes" for repeated) = passes) reporting (repeated's statistics)
+
+to [check saved invocations] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/saved_invocation.dl"
+    set source to the test file contents at (fixtures + "/saved_invocations.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    check cached build initial printed "7:2\n"
+    set summaries to all cached summaries for initial
+    set selected to false
+    loop index from 0 to (summaries' length):
+        set summary to the JSON value at index index in summaries
+        set invocation to the JSON member named "invocation" in summary
+        check tool result (invocation's length = 4) reporting "Incomplete invocation"
+        check tool result ((the JSON text at index 3 in invocation) is not empty) reporting "Missing compiled callable declaration"
+        set names to the JSON value at index 1 in invocation
+        set extra to the JSON value at index 2 in invocation
+        if ((the JSON number at index 0 in invocation) = 1) and (names' length = 2) and (extra's length = 0):
+            if ((the JSON text at index 0 in names) = "zeta") and ((the JSON text at index 1 in names) = "alpha"): set selected to true
+    free summaries
+    check tool result selected reporting "Invocation lost its selected definition or argument order"
+    write test file main containing (source with "    execute:\n" replaced by "    execute:\n        @intrinsic(\"discard\", 0)\n")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "7:2\n"
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 1) reporting (edited's statistics)
+    check tool result ((the build counter "source_function_body_clones" for edited) = 1) reporting (edited's statistics)
+
+to [check global caller body edit] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/global_caller_body_edit.dl"
+    set source to the test file contents at (fixtures + "/global_caller_body_edit.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "7\n"
+    write test file main containing (source with "    report\n" replaced by "    report\n    @intrinsic(\"discard\", 0)\n")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "7\n"
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 1) reporting (edited's statistics)
+
+to [check retained caller dependencies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/retained_caller_dependencies.dl"
+    set source to the test file contents at (fixtures + "/retained_caller_dependencies.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "7\n"
+    set changed to (source with "to outer: middle\n" replaced by "to outer:\n    middle\n    @intrinsic(\"discard\", 0)\n")
+    write test file main containing changed
+    set edited to the checked build of main in project expecting success true
+    check global dependency counts in edited including direct false
+    write test file main containing (changed with "count, 7" replaced by "count, 2147483648")
+    set widened to the checked build of main in project expecting success true
+    check cached build widened printed "2147483648\n"
+    check tool result ((the build counter "function_body_inference_passes" for widened) = 1) reporting (widened's statistics)
+
+to [check caller result dependencies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set size to @intrinsic("size of", a pointer to a byte)
+    set pointerSize to formatted "{size}\n"
+    set nameCases to ["return_type", "changed_value", "same_value"]
+    set expressionCases to ["count", "@intrinsic(\"size of\", @intrinsic(\"type of\", count))", "@intrinsic(\"size of\", @intrinsic(\"add pointer depth\", @intrinsic(\"type of\", count)))"]
+    set beforeCases to [(the string form of "7\n"), (the string form of "4\n"), pointerSize]
+    set afterCases to [(the string form of "2147483648\n"), (the string form of "8\n"), pointerSize]
+    set passesCases to [2, 2, 1]
+    loop caseIndex from 0 to 3:
+        set name to the string form of (the item at caseIndex in nameCases)
+        set expression to the string form of (the item at caseIndex in expressionCases)
+        set before to the string form of (the item at caseIndex in beforeCases)
+        set after to the string form of (the item at caseIndex in afterCases)
+        set passes to (the item at caseIndex in passesCases)
+        set main to (root + "/" + (formatted "caller_result_{name}.dl"))
+        set source to (formatted "@intrinsic(\"store\", count, 7)\nfunction reading:\n    globals: count\n    execute: @intrinsic(\"return\", {expression})\nto middle:\n    @intrinsic(\"variadic call\", \"libc\", \"printf\", @intrinsic(\"type\", \"nothing\"), 1, \"%lld\\n\", @intrinsic(\"cast\", reading, @intrinsic(\"type\", \"int\", 64)))\nto outer: middle\nouter\n")
+        write test file main containing source
+        check cached build (the cached build of main in project expecting success true) printed before
+        write test file main containing (source with "count, 7" replaced by "count, 2147483648")
+        set edited to the checked build of main in project expecting success true
+        check cached build edited printed after
+        check tool result ((the build counter "function_body_inference_passes" for edited) = passes) reporting (edited's statistics)
+
+to [check global layout callers] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/global_layout_callers.dl"
+    set source to the test file contents at (fixtures + "/global_layout_callers.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "7\n"
+    check tool result ((the build counter "inference_class_states_captured" for cold) > 0) reporting (cold's statistics)
+    write test file main containing (source with "box, @intrinsic(\"equal\", 1, 2), 7" replaced by "box, @intrinsic(\"equal\", 1, 2), 2147483648")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "2147483648\n"
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 2) reporting (edited's statistics)
+
+to [check global signature change] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/global_signature_change.dl"
+    set source to the test file contents at (fixtures + "/global_signature_change.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set changed to (source with "\"type\", \"int\", 32" replaced by "\"type\", \"float\", 64")
+    write test file main containing changed
+    set edited to the checked build of main in project expecting success false
+    write test file main containing (changed with "accept 1\n" replaced by "accept (@intrinsic(\"cast\", 1, @intrinsic(\"type\", \"float\", 64)))\n")
+    set repaired to the checked build of main in project expecting success true
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check global type inputs in project with fixtures
+check global effect inputs in project with fixtures
+check global callback inputs in project with fixtures
+check global failure inputs in project with fixtures
+check global layout inputs in project with fixtures
+check rejected global inputs in project with fixtures
+check changed entry skips unused queries in project with fixtures
+check new grouping query reuse in project with fixtures
+check nested grouping query reuse in project with fixtures
+check global callers in project with fixtures
+check saved invocations in project with fixtures
+check global caller body edit in project with fixtures
+check retained caller dependencies in project with fixtures
+check caller result dependencies in project with fixtures
+check global layout callers in project with fixtures
+check global signature change in project with fixtures
+remove test tree root

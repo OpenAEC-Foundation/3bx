@@ -41,7 +41,6 @@ $portableVersion = & $portableCompiler --version
 if ($LASTEXITCODE -ne 0 -or $portableVersion -ne (Get-Content 'metadata/VERSION' -Raw).Trim()) {
   throw "The relocated portable compiler did not report the release version."
 }
-$pythonCommand = (Get-Command python.exe -ErrorAction Stop).Source
 $installedPayloadFiles = @(
   Get-ChildItem `
     -Path $installationRoot `
@@ -55,7 +54,7 @@ if ($installedPayloadFiles.Count -eq 0) {
 ./scripts/verify-windows-pe-files.ps1 `
   -Files $installedPayloadFiles.FullName `
   -Architecture $Architecture `
-  -PythonCommand $pythonCommand
+  -DynlexCommand $dynlex.FullName
 ./scripts/verify-windows-signature.ps1 -Path $installedPayloadFiles.FullName
 $helpStdout = "$env:TEMP\\dynlex-smoke-windows-help.stdout.log"
 $helpStderr = "$env:TEMP\\dynlex-smoke-windows-help.stderr.log"
@@ -90,7 +89,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $simpleExecutable)) {
 ./scripts/verify-windows-pe-files.ps1 `
   -Files $simpleExecutable `
   -Architecture $Architecture `
-  -PythonCommand $pythonCommand
+  -DynlexCommand $dynlex.FullName
 $simpleOutput = & $simpleExecutable
 if (
   $LASTEXITCODE -ne 0 -or
@@ -127,7 +126,7 @@ $graphicsPayloadFiles = @($graphicsExecutable) + @($deployedRuntimeLibraries.Ful
 ./scripts/verify-windows-pe-files.ps1 `
   -Files $graphicsPayloadFiles `
   -Architecture $Architecture `
-  -PythonCommand $pythonCommand
+  -DynlexCommand $dynlex.FullName
 ./scripts/verify-windows-signature.ps1 `
   -Path $deployedRuntimeLibraries.FullName
 & $graphicsExecutable
@@ -159,7 +158,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $fontExecutable)) {
 ./scripts/verify-windows-pe-files.ps1 `
   -Files $fontExecutable `
   -Architecture $Architecture `
-  -PythonCommand $pythonCommand
+  -DynlexCommand $dynlex.FullName
 & $fontExecutable
 if ($LASTEXITCODE -ne 0) {
   throw "The FreeType executable could not load its deployed runtime libraries."

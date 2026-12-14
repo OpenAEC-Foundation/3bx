@@ -292,6 +292,7 @@ set(DYNLEX_LLVM_COMMON_COMPONENTS
     support
     SupportLSP
     irreader
+    linker
     passes
     WebAssemblyCodeGen
     WebAssemblyDesc
@@ -303,7 +304,6 @@ set(DYNLEX_LLVM_COMMON_COMPONENTS
 # Native builds additionally need the host backend.
 set(DYNLEX_LLVM_NATIVE_COMPONENTS
     ${DYNLEX_LLVM_COMMON_COMPONENTS}
-    linker
     lto
     native
     SPIRV

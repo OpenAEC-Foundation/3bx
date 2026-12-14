@@ -1,0 +1,25 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        token
+    members:
+        value as integer
+    retain:
+        @intrinsic("discard", 1)
+    release:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "released"))
+to use managed:
+    @intrinsic("store", item, @intrinsic("construct", token, 1))
+    @intrinsic("store", copied, item)
+    @intrinsic("discard", @intrinsic("property", copied, "value"))
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "managed"))
+exposed function callback {integer:value}:
+    execute:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "callback body"))
+        @intrinsic("return", @intrinsic("add", value, 1))
+to use callback:
+    @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", @intrinsic("invoke", @intrinsic("function", "callback $"), 7)))
+to unrelated: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))
+use managed
+use callback
+unrelated

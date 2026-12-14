@@ -1,0 +1,16 @@
+integer means: @intrinsic("type", "int")
+class:
+    patterns:
+        row
+    members:
+        value
+class:
+    patterns:
+        other row
+    members:
+        other value
+function [calculate] {input}:
+    execute:
+        @intrinsic("store", result, @intrinsic("construct", row, input))
+        @intrinsic("return", result's value)
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", calculate 1))

@@ -1,0 +1,125 @@
+import ./shader_assembly.dl
+
+to [check shader decoration] {a value:decoration} [on] {a value:name} [in assembly] {string:assembly}:
+    set lines to assembly split at "\n"
+    set found to false
+    for each raw in lines:
+        set line to raw trimmed
+        if (line starts with "OpName ") and (line ends with (formatted " \"{name}\"")):
+            set identifier to shader word 1 of line
+            if assembly contains (formatted "OpDecorate {identifier} {decoration}\n"): set found to true
+    free lines
+    check tool result found reporting (formatted "Expected {decoration} on {name}\n{assembly}")
+
+to [check shader interpolant locations in] {string:assembly} [wrapped] {boolean:wrapped}:
+    set lines to assembly split at "\n"
+    set locations to 0
+    for each raw in lines:
+        set line to raw trimmed
+        if (line starts with "OpName ") and (line contains " \"dynlex_interpolant_"):
+            set name to shader word 2 of line
+            set identifier to shader word 1 of line
+            if assembly contains (formatted "OpDecorate {identifier} Location "):
+                increment locations
+                set expected to 0
+                if wrapped:
+                    check tool result (name = "\"dynlex_interpolant_73757266616365\"") reporting line
+                else if name = "\"dynlex_interpolant_7465727261696e5f706f736974696f6e\"":
+                    set expected to 1
+                else:
+                    check tool result (name = "\"dynlex_interpolant_7465727261696e5f6e6f726d616c\"") reporting line
+                check tool result (assembly contains (formatted "OpDecorate {identifier} Location {expected}\n")) reporting line
+    free lines
+    check tool result (locations = (1 if wrapped, else 2)) reporting assembly
+    if not wrapped:
+        check shader decoration "Location 0" on "dynlex_interpolant_7465727261696e5f6e6f726d616c" in assembly assembly
+        check shader decoration "Location 1" on "dynlex_interpolant_7465727261696e5f706f736974696f6e" in assembly assembly
+
+to [check shader selections in] {string:assembly} [with unique targets] {boolean:unique}:
+    set lines to assembly split at "\n"
+    set count to 0
+    set first to the string form of ""
+    for each raw in lines:
+        set line to raw trimmed
+        if line starts with "OpSelectionMerge ":
+            set target to shader word 1 of line
+            if unique: check tool result (target != first) reporting line
+            if count = 0: set first to target
+            increment count
+    free lines
+    check tool result (count = 2) reporting assembly
+
+to [check shader output branches in] {string:assembly}:
+    check tool result (not (assembly contains " = OpSpecConstantOp ")) reporting assembly
+    check tool result (not (assembly contains " = OpTypePointer CrossWorkgroup ")) reporting assembly
+    check tool result (assembly contains " = OpTypePointer Input ") reporting assembly
+    check tool result (assembly contains " = OpTypePointer Output ") reporting assembly
+    set lines to assembly split at "\n"
+    for each raw in lines:
+        set line to raw trimmed
+        if line contains " = OpBitcast ":
+            set resultType to the shader definition of (shader word 3 of line) in lines lines
+            check tool result (not (resultType starts with "OpTypePointer ")) reporting line
+    free lines
+
+to [check shader loop exit in] {string:assembly}:
+    set lines to assembly split at "\n"
+    set count to 0
+    loop index from 0 to (the length of lines):
+        set line to (the item at index in lines) trimmed
+        if line starts with "OpLoopMerge ":
+            increment count
+            check tool result ((index + 1) < (the length of lines)) reporting line
+            set next to (the item at (index + 1) in lines) trimmed
+            check tool result ((next starts with "OpBranch ") or (next starts with "OpBranchConditional ")) reporting next
+    free lines
+    check tool result (count = 1) reporting assembly
+
+to [check repeated shader loads in] {string:assembly}:
+    set lines to assembly split at "\n"
+    set first to the string form of ""
+    set count to 0
+    for each raw in lines:
+        set line to raw trimmed
+        if line contains " = OpAccessChain ":
+            set words to line split at " "
+            check tool result ((the length of words) = 6) reporting line
+            set identifier to the item at 0 in words
+            check tool result ((identifier != "%0") and (identifier != first)) reporting line
+            if count = 0: set first to identifier
+            increment count
+            set zero to the shader definition of (the item at 5 in words) in lines lines
+            check tool result ((zero starts with "OpConstant ") and (zero ends with " 0")) reporting zero
+            set scalar to the shader definition of (shader word 1 of zero) in lines lines
+            check tool result (scalar = "OpTypeInt 32 0") reporting scalar
+            free words
+    free lines
+    check tool result (count = 2) reporting assembly
+
+to [check shader class padding in] {string:assembly}:
+    set lines to assembly split at "\n"
+    for each raw in lines:
+        set line to raw trimmed
+        if line contains " = OpTypeInt ":
+            set width to shader word 3 of line
+            check tool result (@intrinsic("call", "libc", "atoi", an integer, the data of width) >= 32) reporting line
+    free lines
+
+to [check shader class parameter in] {string:assembly}:
+    set lines to assembly split at "\n"
+    set found to false
+    for each raw in lines:
+        set line to raw trimmed
+        if line contains " = OpFunctionParameter ":
+            set parameter to the shader definition of (shader word 3 of line) in lines lines
+            if parameter starts with "OpTypePointer Function ":
+                set structure to the shader definition of (shader word 2 of parameter) in lines lines
+                if structure starts with "OpTypeStruct ":
+                    set fields to structure split at " "
+                    if (the length of fields) = 3:
+                        set left to the shader definition of (the item at 1 in fields) in lines lines
+                        set right to the shader definition of (the item at 2 in fields) in lines lines
+                        if (left = "OpTypeFloat 32") and (right = "OpTypeFloat 32"): set found to true
+                    free fields
+    free lines
+    check tool result found reporting assembly

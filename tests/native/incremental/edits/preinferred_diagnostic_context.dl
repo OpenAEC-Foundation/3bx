@@ -1,0 +1,8 @@
+flex section if condition:
+    replacement: @intrinsic("if", condition)
+exposed function answer:
+    execute:
+        if @intrinsic("greater than", @intrinsic("command line argument count"), 0):
+            @intrinsic("return", 1)
+        @intrinsic("return", 2)
+@intrinsic("discard", 0)

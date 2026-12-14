@@ -206,15 +206,20 @@ bool generateCode(ParseContext &context, const std::function<bool(ParseContext &
 		auto argument = mainFunc->arg_begin();
 		llvm::Value *rawArgumentCount = &*argument++;
 		llvm::Value *rawArgumentValues = &*argument;
-		llvm::Value *hasExecutableName = builder.CreateICmpSGT(rawArgumentCount, builder.getInt32(0), "has_executable_name");
-		llvm::Value *userArgumentCount = builder.CreateSelect(
-			hasExecutableName, builder.CreateSub(rawArgumentCount, builder.getInt32(1)), builder.getInt32(0),
-			"user_argument_count"
-		);
-		llvm::Value *firstUserArgument =
-			builder.CreateGEP(builder.getPtrTy(), rawArgumentValues, builder.getInt32(1), "first_user_argument");
-		llvm::Value *userArgumentValues =
-			builder.CreateSelect(hasExecutableName, firstUserArgument, rawArgumentValues, "user_argument_values");
+		llvm::Value *userArgumentCount = rawArgumentCount;
+		llvm::Value *userArgumentValues = rawArgumentValues;
+		if (!context.runParent) {
+			llvm::Value *hasExecutableName =
+				builder.CreateICmpSGT(rawArgumentCount, builder.getInt32(0), "has_executable_name");
+			userArgumentCount = builder.CreateSelect(
+				hasExecutableName, builder.CreateSub(rawArgumentCount, builder.getInt32(1)), builder.getInt32(0),
+				"user_argument_count"
+			);
+			llvm::Value *firstUserArgument =
+				builder.CreateGEP(builder.getPtrTy(), rawArgumentValues, builder.getInt32(1), "first_user_argument");
+			userArgumentValues =
+				builder.CreateSelect(hasExecutableName, firstUserArgument, rawArgumentValues, "user_argument_values");
+		}
 		builder.CreateStore(userArgumentCount, context.commandLineArgumentCountGlobal);
 		builder.CreateStore(userArgumentValues, context.commandLineArgumentValuesGlobal);
 	}
@@ -281,6 +286,8 @@ bool generateCode(ParseContext &context, const std::function<bool(ParseContext &
 	if (context.diBuilder)
 		context.diBuilder->finalize();
 	if (context.importReusedFunctions && !context.importReusedFunctions(context))
+		return false;
+	if (!linkRunPrograms(context))
 		return false;
 	sortDebugTypeProducts(*context.llvmModule);
 	stabilizeStaticReferenceIdentities(*context.llvmModule);

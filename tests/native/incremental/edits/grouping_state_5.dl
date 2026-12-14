@@ -1,0 +1,1 @@
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", computed @intrinsic("command line argument count"))

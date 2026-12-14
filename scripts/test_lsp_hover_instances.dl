@@ -1,0 +1,116 @@
+import ./lsp_token_test.dl
+
+to get [the last test column for] {a value:word} [on line] {integer:row} [in] {string:source}:
+    set lines to source split at "\n"
+    set line to the item at row in lines
+    set index to the index of word in line
+    check tool result (index >= 0) reporting (formatted "Missing {word} on line {row}")
+    set later to the index of word in line starting at (index + 1)
+    loop while later >= 0:
+        set index to later
+        set later to the index of word in line starting at (index + 1)
+    set position to the UTF-16 position of UTF-8 byte offset (index + 1) in line
+    check tool result ((the status of position) = the text position success status) reporting line
+    free lines
+    return position's position
+
+to [check inferred hover for] {C string:word} [on line] {integer:row} [in] {string:path} [containing] {string:source} [includes] {a value:expected} [using] {a pointer to an LSP client:client}:
+    set column to the last test column for word on line row in source
+    set hover to the test LSP result of "textDocument/hover" at line row column column in path using client
+    set content to the JSON member named "contents" in hover
+    set text to the string form of ""
+    if content's kind = the JSON object kind:
+        set text to the JSON text named "value" in content
+    else:
+        set text to the text of content
+    check tool result (text contains expected) reporting (formatted "Line {row}, column {column}, {word}: expected {expected}, received {text}")
+    free hover
+
+to [check ownership hovers in] {string:path} [from] {string:directory} [using] {a pointer to an LSP client:client}:
+    parse (the test file contents at (directory + "/expected.json")) as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting "Invalid hover ownership fixture"
+    set cases to the value of parsed
+    set legend to the test token legend from client
+    set constant to the editor modifier bit for "constant" in legend
+    set definition to the editor modifier bit for "definition" in legend
+    loop index from 0 to (the number of JSON items in cases):
+        set fixture to the JSON value at index index in cases
+        set source to the test file contents at ((directory + "/") + (the JSON text named "source" in fixture))
+        check tool result (not (source contains "import ")) reporting source
+        send full test edit to path at version (4 + index) with source using client
+        set tokens to the editor test tokens for path containing source using client
+        set points to the JSON member named "points" in fixture
+        loop cursor from 0 to (the number of JSON items in points):
+            set point to the JSON value at index cursor in points
+            set row to (the JSON number named "line" in point) as an integer
+            set word to the JSON text named "word" in point
+            set column to the last test column for word on line row in source
+            set hover to the test LSP result of "textDocument/hover" at line row column column in path using client
+            set content to the JSON member named "contents" in hover
+            set value to the JSON text named "value" in content
+            if point has JSON member named "value":
+                check tool result ((the number of JSON members in content) = 2) reporting value
+                check tool result ((the JSON text named "kind" in content) = "markdown") reporting value
+                check tool result (value = (the JSON text named "value" in point)) reporting value
+            else:
+                set expected to ("type:\n\n```dynlex\n" + (the JSON text named "type" in point)) + "\n```"
+                check tool result (value starts with expected) reporting (formatted "Line {row}, column {column}: expected {expected}, received {value}")
+            if point has JSON member named "constant":
+                set token to the editor token on line row covering column column in tokens
+                check tool result (token's kind = "variable") reporting token's word
+                check tool result (((token's modifiers bitwise and constant) != 0) = (the JSON boolean named "constant" in point)) reporting token's word
+                check tool result (((token's modifiers bitwise and definition) != 0) = (the JSON boolean named "definition" in point)) reporting token's word
+            free hover
+        free tokens
+    free parsed
+
+to get [the editor header instance in] {a pointer to a JSON value:entries}:
+    loop index from 0 to (the number of JSON items in entries):
+        set entry to the JSON value at index index in entries
+        set span to the JSON member named "range" in entry
+        if (the JSON number named "line" in (the JSON member named "start" in span)) = 0: return entry
+    check tool result false reporting (the compact JSON form of entries)
+    return 0 as a pointer to a JSON value
+
+to [test editor hover instances] {string:server} [in] {string:project}:
+    set directory to project + "/tests/lsp"
+    set path to directory + "/hover_instances/main.dl"
+    set source to the test file contents at path
+    set client to the test LSP client for server in project
+    open test LSP document path containing source using client
+    check inferred hover for "value" on line 2 in path containing source includes "a 32-bit integer" using client
+    check inferred hover for "value" on line 0 in path containing source includes "a 32-bit integer" using client
+    set source to source with "echo 7)" replaced by "echo \"updated\")"
+    send full test edit to path at version 2 with source using client
+    check inferred hover for "value" on line 2 in path containing source includes "a pointer to a byte" using client
+    check inferred hover for "value" on line 0 in path containing source includes "a pointer to a byte" using client
+    set source to (
+            (the string form of "function echo {value}:\n    execute:\n        @intrinsic(\"store\", copy, value)\n        @intrinsic(\"return\", copy)\n\n") +
+            "@intrinsic(\"discard\", echo 7)\n@intrinsic(\"discard\", echo \"updated\")\n"
+        )
+    send full test edit to path at version 3 with source using client
+    set entries to the test LSP result of "dynlex/instantiationsInDocument" with (an LSP text document identifier for (the test URI for path)) using client
+    set entry to the editor header instance in entries
+    set options to the JSON member named "options" in entry
+    check tool result ((the number of JSON items in options) = 2) reporting (the compact JSON form of entry)
+    loop checkIndex from 0 to 2:
+        set expected to "a 32-bit integer" if checkIndex = 0, else "a pointer to a byte"
+        set found to false
+        loop opt from 0 to 2:
+            set option to the JSON value at index opt in options
+            if (the JSON text named "label" in option) contains expected:
+                set found to true
+                set params to a new JSON-RPC object
+                add JSON-RPC member "selectionKey" containing (a copy of JSON node (the JSON member named "selectionKey" in entry)) to params
+                add JSON-RPC member "instantiationKey" containing (a copy of JSON node (the JSON member named "key" in option)) to params
+                set selected to the result of sending an LSP notification "dynlex/selectInstantiation" with params using client
+                free params
+                check tool result (selected succeeded) reporting (selected's error message)
+                check inferred hover for "value" on line 0 in path containing source includes expected using client
+                check inferred hover for "value" on line 2 in path containing source includes expected using client
+                check inferred hover for "copy" on line 2 in path containing source includes expected using client
+                check inferred hover for "copy" on line 3 in path containing source includes expected using client
+        check tool result found reporting (the compact JSON form of options)
+    free entries
+    check ownership hovers in path from (directory + "/hover_ownership") using client
+    finish LSP test using client

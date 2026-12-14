@@ -1,0 +1,12 @@
+import lib/time.dl
+
+to get [the monotonic milliseconds]:
+    if the build target is Windows:
+        return @intrinsic("call", "kernel32", "GetTickCount64", a 64 bit integer)
+    else:
+        set time to [0 as a word sized integer, 0 as a word sized integer]
+        set clock to 6 if the build target is macOS, else 1
+        require condition (@intrinsic("call", "libc", "clock_gettime", an integer, clock, the address of time) = 0) reporting "Could not read the monotonic clock"
+        set seconds to (the item at 0 in time) as a 64 bit integer
+        set nanos to (the item at 1 in time) as a 64 bit integer
+        return (seconds * 1000) + (nanos / 1000000)

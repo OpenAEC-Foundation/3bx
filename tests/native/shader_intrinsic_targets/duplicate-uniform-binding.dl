@@ -1,0 +1,3 @@
+@intrinsic("discard", @intrinsic("shader uniform", "time", 4, @intrinsic("type", "float", 32)))
+@intrinsic("discard", @intrinsic("shader uniform", "width", 4, @intrinsic("type", "float", 32)))
+@intrinsic("shader output", @intrinsic("construct", @intrinsic("vector", 4), 0.1, 0.2, 0.3, 1.0))

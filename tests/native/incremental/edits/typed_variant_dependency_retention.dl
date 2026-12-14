@@ -1,0 +1,12 @@
+integer means: @intrinsic("type", "int")
+type means: @intrinsic("type", "type")
+the bonus means: 1
+to get adjusted value as {type:destination}:
+    @intrinsic("return", @intrinsic("cast", @intrinsic("add", value, the bonus), destination))
+to report:
+    @intrinsic("store", input, @intrinsic("call", "libc", "abs", integer, 4))
+    @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", adjusted input as integer))
+to touch: @intrinsic("discard", 1)
+report
+touch
+@intrinsic("discard", adjusted 5 as integer)

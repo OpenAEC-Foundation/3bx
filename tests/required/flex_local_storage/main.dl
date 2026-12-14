@@ -1,0 +1,14 @@
+flex section hold value:
+    replacement:
+        @intrinsic("store", slot, value)
+        @intrinsic("execute body")
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), slot))
+
+to show nested:
+    hold "outer":
+        hold "inner":
+            @intrinsic("discard", 0)
+
+@intrinsic("store", slot, "main")
+show nested
+@intrinsic("discard", @intrinsic("call", "libc", "puts", @intrinsic("type", "int"), slot))

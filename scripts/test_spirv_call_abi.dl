@@ -1,0 +1,53 @@
+import ./shader_assembly.dl
+import ./bounded_test.dl
+
+to [check reference parameter storage in] {string:assembly}:
+    set lines to assembly split at "\n"
+    set hasPrivate and hasFunction to false
+    for each line in lines:
+        if line contains " = OpFunctionParameter ":
+            set parameterType to shader word 3 of (line trimmed)
+            set definition to the shader definition of parameterType in lines lines
+            if definition starts with "OpTypePointer Private ": set hasPrivate to true
+            if definition starts with "OpTypePointer Function ": set hasFunction to true
+    check tool result (hasPrivate and hasFunction) reporting "Missing Private or Function pointer parameter in SPIR-V"
+    free lines
+
+set suite to the shader test using (the command line arguments)
+set fixtures to suite's project + "/tests/native/spirv_call_abi/"
+for each intrinsic in ["call", "variadic call"]:
+    set basename to (the string form of intrinsic) with " " replaced by "-"
+    set input to fixtures + basename + ".dl"
+    for each stage in ["vertex", "fragment", "compute"]:
+        set output to suite's root + (formatted "/{basename}-{stage}.spv")
+        set command to the test command for suite's compiler in suite's project with input, "-O0", "--emit-spirv", (formatted "--shader-stage={stage}"), "-o" and output
+        set result to the test result from command within 15 seconds
+        check result exited with 1
+        check tool result (result's standard error contains (formatted "Intrinsic '{intrinsic}' is only available when emitting native CPU or WebAssembly code")) reporting (result's standard error)
+        set file to the file system entry at output
+        check tool result (file lookup succeeded) reporting (file's error message)
+        check tool result (file was absent) reporting output
+    for each mode in ["--emit-llvm", "--emit-wasm"]:
+        set output to suite's root + (formatted "/{basename}-{mode}.out")
+        set command to the test command for suite's compiler in suite's project with input, "-O0", mode, "-o" and output
+        require successful command (the test result from command within 15 seconds)
+        check tool result ((the test file contents at output) is not empty) reporting output
+
+for each name in ["forwarding", "recursion"]:
+    set input to fixtures + (the string form of name) + ".dl"
+    set program to suite's root + ("/program.exe" if the build target is Windows, else "/program.out")
+    require successful command (the test result from (the test command for suite's compiler in suite's project with input, "-O0", "-o" and program) within 15 seconds)
+    check (the test result from (the test command for program in suite's root) within 5 seconds) exited with (12 if (the string form of name) = "forwarding", else 4)
+    if (the string form of name) = "forwarding":
+        for each stage in ["vertex", "fragment", "compute"]:
+            check reference parameter storage in (the validated shader assembly for input targeting stage with "-O0" in suite)
+for each name in ["size-only", "result-type-only", "pointer-only", "unused-replacement-argument"]:
+    set input to fixtures + (the string form of name) + ".dl"
+    for each stage in ["vertex", "fragment", "compute"]:
+        require successful command (the shader compiler result for input targeting stage with "-O0" in suite)
+for each name in ["value", "nested-value", "explicit-destruction", "captured-call"]:
+    set input to fixtures + (the string form of name) + ".dl"
+    set result to the shader compiler result for input targeting "fragment" with "-O0" in suite
+    check result exited with 1
+    check tool result (result's standard error contains "Intrinsic 'call'") reporting (result's standard error)
+remove test tree suite's root

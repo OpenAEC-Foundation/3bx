@@ -1,0 +1,3 @@
+import lib/std.dl
+set values to [1, 2]
+@intrinsic("atomic load", the address of values, "relaxed")

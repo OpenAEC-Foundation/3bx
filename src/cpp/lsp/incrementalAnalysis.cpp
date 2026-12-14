@@ -43,8 +43,9 @@ bool sameProgramSources(ParseContext &prior, RecordingFileSystem &files, const J
 		const Json &current = files.observe(path);
 		if (current == observation)
 			continue;
-		if (!prior.hasCompleted(ParseContext::CompilationStage::InferredTypes) || current.is_null() || observation.is_null() ||
-			current.at("canonical") != observation.at("canonical") || current.at("internal") != observation.at("internal"))
+		if (prior.runInputPaths.contains(path) || !prior.hasCompleted(ParseContext::CompilationStage::InferredTypes) ||
+			current.is_null() || observation.is_null() || current.at("canonical") != observation.at("canonical") ||
+			current.at("internal") != observation.at("internal"))
 			return false;
 		const SourceFile *oldFile = prior.importedFiles.at(observation.at("canonical").get<std::string>());
 		const SourceFile *newFile = files.cachedFile(path);

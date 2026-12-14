@@ -1,0 +1,5 @@
+dynlex options:
+    messages:
+        variable usage warning:
+            pattern argument assigned before read: "Updated warning {name}"
+            related argument definition: "Updated definition"

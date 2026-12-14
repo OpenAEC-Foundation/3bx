@@ -1,0 +1,70 @@
+import ./dl_files.dl
+import lib/json_edit.dl
+
+to get [the tool options taking] {C string:parameters} [and flags] {C string:switches}:
+    set options to a new JSON value of kind the JSON object kind
+    set values to (the string form of parameters) split at " "
+    set flags to (the string form of switches) split at " "
+    set args to the command line arguments
+    set index to 0
+    loop while index < args' length:
+        set token to the argument at index in args
+        increment index
+        if (token = "--help") or (token = "-h"):
+            print line (formatted "Options taking a value: {parameters}\nFlags: {switches}")
+            exit the program with status 0
+        set name to token
+        set split to the index of "=" in token
+        if split >= 0: set name to the substring of token from 0 spanning split bytes
+        if (flags contains name) and (name is not empty) and (split < 0):
+            set JSON member (JSON flag name is true) in options
+        else:
+            check tool result ((values contains name) and (name is not empty)) reporting (formatted "Unknown option: {name}")
+            set value to the string form of ""
+            if split >= 0:
+                set value to the substring of token from (split + 1) spanning ((token's length - split) - 1) bytes
+            else:
+                check tool result (index < args' length) reporting (formatted "Missing value for {name}")
+                set value to the argument at index in args
+                increment index
+            if options lacks JSON member named name:
+                set JSON member (JSON child name is (a new JSON value of kind the JSON array kind)) in options
+            set item to a new JSON value of kind the JSON text kind
+            set item's text to value
+            add item to the JSON array (the JSON member named name in options)
+    free flags
+    free values
+    return options
+
+to get [the option] {C string:name} [in] {a pointer to a JSON value:options} [defaulting to] {a value:defaultValue}:
+    if options lacks JSON member named name: return the string form of defaultValue
+    set entries to the JSON member named name in options
+    return the JSON text at index (entries' length - 1) in entries
+
+to get [the 64 bit integer option] {C string:name} [in] {a pointer to a JSON value:options} [defaulting to] {integer:defaultValue}:
+    set text to the option name in options defaulting to (the string form of defaultValue)
+    parse text as JSON and set parsed to it
+    check tool result (parsed succeeded) reporting (formatted "Invalid integer for {name}: {text}")
+    set result to the signed 64 bit JSON integer read from (the value of parsed)
+    free parsed
+    check tool result (result succeeded) reporting (formatted "Invalid integer for {name}: {text}")
+    return the signed 64 bit integer value of result
+
+to get [the integer option] {C string:name} [in] {a pointer to a JSON value:options} [defaulting to] {integer:defaultValue}:
+    set number to the 64 bit integer option name in options defaulting to defaultValue
+    check tool result ((number >= (-(2147483648 as a 64 bit integer))) and (number <= (2147483647 as a 64 bit integer))) reporting (formatted "Integer out of range for {name}: {number}")
+    return number as an integer
+
+to get [the numeric option] {C string:name} [in] {a pointer to a JSON value:options} [defaulting to] {integer:defaultValue}:
+    set text to the option name in options defaulting to (the string form of defaultValue)
+    parse text as JSON and set parsed to it
+    check tool result ((parsed succeeded) and ((the value of parsed)'s kind = the JSON number kind)) reporting (formatted "Invalid number for {name}: {text}")
+    set number to (the value of parsed)'s number
+    free parsed
+    return number
+
+to get [the timeout milliseconds in] {a pointer to a JSON value:options} [defaulting to] {integer:seconds}:
+    set timeout to the numeric option "--timeout" in options defaulting to seconds
+    check tool result ((timeout > 0) and (timeout <= 2147483)) reporting "Expected a positive timeout in seconds"
+    set duration to (timeout * 1000) as an integer
+    return duration if duration > 0, else 1

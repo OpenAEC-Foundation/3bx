@@ -1,0 +1,103 @@
+import ./incremental_edit_test.dl
+
+to [check native global reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set expressions to ["@intrinsic(\"command line argument count\")", "@intrinsic(\"cast\", @intrinsic(\"equal\", @intrinsic(\"dereference\", @intrinsic(\"command line argument values\")), @intrinsic(\"cast\", 0, @intrinsic(\"add pointer depth\", @intrinsic(\"type\", \"int\", 8)))), integer)"]
+    set outputs to ["0\n", "1\n"]
+    for each level in [0, 1]:
+        set project's flags to "-O0"
+        if level = 1: set project's flags to "-O0 -O2"
+        loop index from 0 to (the length of expressions):
+            set expression to the item at index in expressions
+            set output to the item at index in outputs
+            set main to (root + "/" + (formatted "native_argument_globals_{level}_{index}.dl"))
+            set source to (formatted "integer means: @intrinsic(\"type\", \"int\")\nfunction [read argument state]:\n    execute: @intrinsic(\"return\", {expression})\nfunction [report arguments]:\n    execute:\n        @intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", read argument state))\nreport arguments\n@intrinsic(\"discard\", 10)\n")
+            write test file main containing source
+            check cached build (the cached build of main in project expecting success true) printed output
+            for each value in [11, 12]:
+                write test file main containing (source with "\"discard\", 10" replaced by (formatted "\"discard\", {value}"))
+                set edited to the cached build of main in project expecting success true
+                set clean to the clean build of main in project expecting success true
+                check equivalent test builds edited and clean
+                check tool result (not (the build flag "root_execution_reused" for edited)) reporting (edited's statistics)
+                check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting "an unchanged function reading native argument state was inferred again"
+                check tool result ((the build counter "inference_bodies_loaded" for edited) = 0) reporting (edited's statistics)
+                check tool result ((the build counter "functions_ir_reused" for edited) = 2) reporting (edited's statistics)
+
+to [check transitive global reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    for each level in [0, 1]:
+        set project's flags to "-O0"
+        if level = 1: set project's flags to "-O0 -O2"
+        for each shadow in [false, true]:
+            set main to (root + "/" + (formatted "transitive_global_reader_{level}_{shadow}.dl"))
+            set parameter to ((the string form of " {integer:observed}") if shadow, else (the string form of ""))
+            set callArgument to ((the string form of " 5") if shadow, else (the string form of ""))
+            set value to (the string form of "@intrinsic(\"cast\", read state, integer)")
+            if shadow:
+                set value to (formatted "@intrinsic(\"add\", {value}, observed)")
+            set source to (formatted "integer means: @intrinsic(\"type\", \"int\")\n@intrinsic(\"store\", observed, 7)\nfunction [read state]:\n    globals: observed\n    execute: @intrinsic(\"return\", observed)\nfunction [report state]{parameter}:\n    execute: @intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", {value}))\nreport state{callArgument}\n@intrinsic(\"discard\", 10)\n")
+            write test file main containing source
+            check cached build (the cached build of main in project expecting success true) printed ((the string form of "12\n") if shadow, else (the string form of "7\n"))
+            set oldCases to ["\"discard\", 10", "observed, 7"]
+            set newCases to ["\"discard\", 11", "observed, 8"]
+            loop caseIndex from 0 to 2:
+                set old to the string form of (the item at caseIndex in oldCases)
+                set new to the string form of (the item at caseIndex in newCases)
+                set source to (source with old replaced by new)
+                write test file main containing source
+                set edited to the checked build of main in project expecting success true
+                check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting "a caller lost IR reuse because only its callee's globals were recorded"
+            write test file main containing (source with "observed, 8)" replaced by "observed, 8.0)")
+            set typed to the checked build of main in project expecting success true
+            check tool result ((the build counter "function_body_inference_passes" for typed) > 0) reporting "a changed global type reused stale facts"
+
+to [check flex global reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/flex_global_reader.dl"
+    set source to the test file contents at (fixtures + "/flex_global_reuse.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "7\n"
+    write test file main containing (source with "\"discard\", 10" replaced by "\"discard\", 11")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting "typing a flex argument discarded a global type dependency"
+
+to [check callback global reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set template to (the string form of "integer means: @intrinsic(\"type\", \"int\")\n@intrinsic(\"store\", observed, 7)\nfunction [report state]:\n    globals: observed\n    execute: @intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", @intrinsic(\"cast\", observed, integer)))\nfunction [register handler]:\n    execute: @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"atexit\", integer, @intrinsic(\"function\", \"report state\")))\nregister handler\n@intrinsic(\"discard\", 10)\n")
+    for each level in [0, 1]:
+        set project's flags to "-O0"
+        if level = 1: set project's flags to "-O0 -O2"
+        set source to template
+        set main to (root + "/" + (formatted "callback_global_reader_{level}.dl"))
+        write test file main containing source
+        check cached build (the cached build of main in project expecting success true) printed "7\n"
+        set oldCases to ["\"discard\", 10", "observed, 7"]
+        set newCases to ["\"discard\", 11", "observed, 8"]
+        set outputCases to ["7\n", "8\n"]
+        loop caseIndex from 0 to 2:
+            set old to the string form of (the item at caseIndex in oldCases)
+            set new to the string form of (the item at caseIndex in newCases)
+            set output to the string form of (the item at caseIndex in outputCases)
+            set source to (source with old replaced by new)
+            write test file main containing source
+            set edited to the checked build of main in project expecting success true
+            check cached build edited printed output
+            check tool result ((the build counter "function_body_inference_passes" for edited) = 0) reporting "a callback's global input blocked reuse of its registration code"
+            check tool result ((the build counter "cached_ir_global_input_hits" for edited) > 0) reporting (edited's statistics)
+        write test file main containing (source with "observed, 8)" replaced by "observed, 8.0)")
+        set typed to the checked build of main in project expecting success true
+        check cached build typed printed "8\n"
+        check tool result ((the build counter "function_body_inference_passes" for typed) > 0) reporting (typed's statistics)
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check native global reuse in project with fixtures
+check transitive global reuse in project with fixtures
+check flex global reuse in project with fixtures
+check callback global reuse in project with fixtures
+remove test tree root

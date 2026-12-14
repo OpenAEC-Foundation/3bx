@@ -1,0 +1,141 @@
+import ./incremental_edit_test.dl
+
+to [check lifecycle constraint dependencies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    for each flex in [false, true]:
+        set main to (root + "/" + (formatted "lifecycle_constraint_{flex}.dl"))
+        set header to ("flex function [trace]:\n    replacement:\n" if flex, else "function [trace]:\n    execute:\n")
+        set source to (("integer means: @intrinsic(\"type\", \"int\")\n" + header) + "        @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"before\"))\nclass:\n    patterns:\n        token\n    members:\n        value as integer\n    retain:\n        trace\n    release:\n        trace\nto consume {token:item}: @intrinsic(\"discard\", @intrinsic(\"property\", item, \"value\"))\nconsume (@intrinsic(\"construct\", token, 1))\n")
+        write test file main containing source
+        check cached build (the cached build of main in project expecting success true) printed "before\nbefore\n"
+        write test file main containing (source with "\"before\"" replaced by "\"after\"")
+        set edited to the checked build of main in project expecting success true
+        check cached build edited printed "after\nafter\n"
+        check tool result ((the build counter "constraint_probes_reused" for edited) >= 1) reporting (edited's statistics)
+        check tool result ((the build counter "constraint_probes_run" for edited) = 0) reporting "a runtime lifecycle helper invalidated the class type"
+        set valid to (the test file contents at main)
+        write test file main containing (valid with "@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"after\"))" replaced by "@intrinsic(\"add\", 1)")
+        set invalid to the checked build of main in project expecting success false
+        write test file main containing valid
+        set verified to the checked build of main in project expecting success true
+        write test file main containing (((the test file contents at main) with "    retain:\n        trace\n" replaced by "") with "    release:\n        trace\n" replaced by "")
+        set removed to the checked build of main in project expecting success true
+        check cached build removed printed ""
+
+    set main to root + "/lifecycle_member_constraint.dl"
+    set source to (("field kind means: @intrinsic(\"type\", \"int\", 32)\nto scalar {integer:number}: @intrinsic(\"discard\", number)\n" + (source with "value as integer" replaced by "value as field kind")) + "scalar 1\n@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", @intrinsic(\"cast\", @intrinsic(\"size of\", token), integer)))\n")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "before\nbefore\n4\n"
+    write test file main containing (source with "field kind means: @intrinsic(\"type\", \"int\", 32)" replaced by "field kind means: @intrinsic(\"type\", \"int\", 64)")
+    set changedLayout to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_run" for changedLayout) >= 1) reporting "a changed member type reused the old class layout"
+    check cached build changedLayout printed "before\nbefore\n8\n"
+
+to [check lifecycle replacement roots] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/lifecycle_replacement_roots.dl"
+    set source to the test file contents at (fixtures + "/lifecycle_replacement_roots.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "managed\nbefore\n"
+    set beforeCases to ["integer, \"managed\"", "integer, \"before\""]
+    set afterCases to ["integer, \"changed\"", "integer, \"after\""]
+    set expectedCases to ["changed\nbefore\n", "changed\nafter\n"]
+    loop caseIndex from 0 to 2:
+        set before to the string form of (the item at caseIndex in beforeCases)
+        set after to the string form of (the item at caseIndex in afterCases)
+        set expected to the string form of (the item at caseIndex in expectedCases)
+        write test file main containing ((the test file contents at main) with before replaced by after)
+        set edited to the checked build of main in project expecting success true
+        check tool result (the build flag "root_execution_reused" for edited) reporting (edited's statistics)
+        check tool result ((the build counter "preinferred_instantiations" for edited) >= 1) reporting (edited's statistics)
+        check cached build edited printed expected
+    set valid to (the test file contents at main)
+    write test file main containing (valid with "@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"after\"))" replaced by "@intrinsic(\"return\", 1)")
+    set invalid to the checked build of main in project expecting success false
+    write test file main containing valid
+    set verified to the checked build of main in project expecting success true
+
+to [check lifecycle pair edits] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set presentCases to ["retain", "release"]
+    set missingCases to ["release", "retain"]
+    loop caseIndex from 0 to 2:
+        set present to the string form of (the item at caseIndex in presentCases)
+        set missing to the string form of (the item at caseIndex in missingCases)
+        set main to (root + "/" + (formatted "lifecycle_missing_{missing}.dl"))
+        set declaration to (formatted "class:\n    patterns:\n        token\n    {present}:\n        @intrinsic(\"discard\", 0)\n")
+        set use to (the string form of "to use managed: @intrinsic(\"discard\", @intrinsic(\"construct\", token))\nuse managed\n")
+        set invalidSource to (declaration + use)
+        write test file main containing invalidSource
+        set invalid to the checked build of main in project expecting success false
+        check tool result ((invalid's diagnostics) contains "managed class requires both retain and release sections") reporting "Lifecycle pair edits failed"
+        set repeated to the cached build of main in project expecting success false
+        check tool result (the build flag "frontend_reused" for repeated) reporting "unchanged malformed class repeated frontend work"
+        check equivalent test builds repeated and invalid
+
+        write test file main containing ((declaration + (formatted "    {missing}:\n        @intrinsic(\"discard\", 0)\n")) + use)
+        set verified to the checked build of main in project expecting success true
+        write test file main containing invalidSource
+        check equivalent test builds (the cached build of main in project expecting success false) and invalid
+
+        # An unused declaration has the same pairing contract.
+        write test file main containing declaration
+        set unused to the checked build of main in project expecting success false
+        check tool result ((unused's diagnostics) contains "managed class requires both retain and release sections") reporting "Lifecycle pair edits failed"
+
+to [check entry metadata reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/managed_entry.dl"
+    set managed to the test file contents at (fixtures + "/entry_metadata_reuse.dl")
+    write test file main containing managed
+    check cached build (the cached build of main in project expecting success true) printed "before\nrelease\n"
+    set changed to (managed with "integer, \"before\"" replaced by "integer, \"after\"")
+    write test file main containing changed
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "after\nrelease\n"
+    check tool result (the build flag "root_execution_reused" for edited) reporting "managed storage disabled entry reuse after an unrelated body edit"
+    write test file main containing (changed with "integer, \"release\"" replaced by "integer, \"released\"")
+    set lifecycle to the checked build of main in project expecting success true
+    check cached build lifecycle printed "after\nreleased\n"
+    check tool result (the build flag "root_execution_reused" for lifecycle) reporting "an equivalent cleanup interface rebuilt its caller entry"
+    check tool result ((the build counter "function_body_inference_passes" for lifecycle) = 1) reporting (lifecycle's statistics)
+    check tool result ((the build counter "native_functions_lowered" for lifecycle) = 1) reporting (lifecycle's statistics)
+    write test file main containing ((the test file contents at main) with "payload type means: @intrinsic(\"type\", \"int\")" replaced by "payload type means: @intrinsic(\"type\", \"float\")")
+    set layout to the checked build of main in project expecting success true
+    check tool result (not (the build flag "root_execution_reused" for layout)) reporting "changed field type provider retained an old entry layout"
+
+    set main to root + "/exposed_entry.dl"
+    set exposed to the test file contents at (fixtures + "/entry_metadata_reuse_2.dl")
+    write test file main containing exposed
+    check cached build (the cached build of main in project expecting success true) printed "before\n"
+    write test file main containing (exposed with "integer, \"before\"" replaced by "integer, \"after\"")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "after\n"
+    check tool result (the build flag "root_execution_reused" for edited) reporting "exposed global reader disabled entry reuse after an unrelated body edit"
+    write test file main containing (exposed with "integer, \"before\"" replaced by "integer, \"again\"")
+    set repeated to the checked build of main in project expecting success true
+    check tool result (the build flag "root_execution_reused" for repeated) reporting "entry replay discarded the exposed function's global type state"
+    check cached build repeated printed "again\n"
+
+    set main to root + "/exposed_global_diagnostic.dl"
+    set diagnostic to the test file contents at (fixtures + "/entry_metadata_reuse_3.dl")
+    write test file main containing diagnostic
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (diagnostic with "\"store\", count, value" replaced by "\"store\", count, @intrinsic(\"cast\", value, @intrinsic(\"type\", \"float\"))")
+    set error to the checked build of main in project expecting success false
+    check tool result (the build flag "root_execution_reused" for error) reporting "uncalled exposed body invalidated the entry"
+    write test file main containing diagnostic
+    set recovered to the checked build of main in project expecting success true
+    check tool result (the build flag "frontend_reused" for recovered) reporting "exposed inference error discarded the preceding successful native result"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check lifecycle constraint dependencies in project with fixtures
+check lifecycle replacement roots in project with fixtures
+check lifecycle pair edits in project with fixtures
+check entry metadata reuse in project with fixtures
+remove test tree root

@@ -1,0 +1,8 @@
+a value means: @intrinsic("type", "any")
+fixed means: @intrinsic("fix", a value)
+fixed value means: @intrinsic("fix", value)
+integer means: @intrinsic("type", "int")
+to use {fixed integer:value}: @intrinsic("discard", value)
+to touch: @intrinsic("discard", 1)
+touch
+use 1

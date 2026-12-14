@@ -1,0 +1,132 @@
+import ./entrypoint_graph.dl
+
+to get [the profile symbol for] {string:input} [cached in] {a pointer to a JSON value:cache}:
+    if cache has JSON member named input: return the JSON text named input in cache
+    set name to input
+    if name starts with "[.] ": set name to the substring of name from 4 spanning (name's length - 4) bytes
+    if name starts with "_Z":
+        set result to the test result from (the test command for "c++filt" in "." with "-n" and name)
+        require successful command result
+        set name to result's standard output trimmed
+    set JSON member (JSON text input is name) in cache
+    return name
+
+to get [profile symbol] {string:name} [belongs to the compiler]:
+    if name is empty: return false
+    for each prefix in ["_Z", "__", "TLS wrapper function for ", "TLS init function for "]:
+        if name starts with prefix: return false
+    for each fragment in ["std::", "__gnu_cxx::", "__cxxabiv1::", "__pstl::", "llvm::", "@plt", "operator new", "operator delete", "typeinfo for ", "vtable for ", "virtual thunk to ", "(anonymous namespace)::", "_GLOBAL__sub_I_", "doinsert"]:
+        if name contains fragment: return false
+    return true
+
+to get [the simplified symbol for] {string:name}:
+    set end to the index of "(" in name
+    if end < 0: set end to name's length
+    set depth to 0
+    set space to false
+    set text to the string form of ""
+    loop index from 0 to end:
+        set code to the character at index in name
+        if code = 60: increment depth
+        else if (code = 62) and (depth > 0): decrement depth
+        else if depth = 0:
+            if code is an ASCII whitespace character:
+                set space to true
+            else:
+                if space and (text is not empty): add " " to text
+                set space to false
+                add (the substring of name from index spanning 1 byte) to text
+    return text if text is not empty, else name
+
+to get [the profile sample count from] {string:row} [for] {string:compiler} [including system] {boolean:all} [cached in] {a pointer to a JSON value:cache} [adding to] {a pointer to a JSON value:hits}:
+    set first to the index of ";" in row
+    if first < 1: return 0
+    set second to the index of ";" in row starting at (first + 1)
+    if second < 0: return 0
+    set count to (the substring of row from 0 spanning first bytes) trimmed
+    if (count is empty) or ((the end of digits in count at 0) != count's length): return 0
+    set samples to the decimal integer in count
+    if samples <= 0: return 0
+    set dso to (the substring of row from (second + 1) spanning ((row's length - second) - 1) bytes) trimmed
+    if (not all) and (dso != compiler) and (not (dso ends with ("/" + compiler))): return 0
+    set raw to (the substring of row from (first + 1) spanning ((second - first) - 1) bytes) trimmed
+    set full to the profile symbol for raw cached in cache
+    if not (profile symbol full belongs to the compiler): return 0
+    set name to the simplified symbol for full
+    if hits lacks JSON member named name:
+        set record to a JSON object containing [(JSON text "name" is name), (JSON text "full" is full), (JSON number "hits" is 0)]
+        set JSON member (JSON child name is record) in hits
+    set entry to the JSON member named name in hits
+    set total to (the JSON number named "hits" in entry) as an integer
+    set JSON member (JSON number "hits" is (total + samples)) in entry
+    return samples
+
+to get [the ranked profile entries in] {a pointer to a JSON value:table}:
+    set records to an empty list of (a pointer to a JSON value)
+    set keys to an empty list of string
+    loop index from 0 to (table's length):
+        set member to the item at index in (table's members)
+        set count to (the JSON number named "hits" in member's value) as an integer
+        append (member's value) to records
+        append ((2147483647 - count) padded to 10 digits) to keys
+    sort records stably in the bytewise order of keys
+    free keys
+    return records
+
+to get [the profile HTML for] {string:raw}:
+    set html to raw with "&" replaced by "&amp;"
+    set html to html with "<" replaced by "&lt;"
+    set html to html with ">" replaced by "&gt;"
+    set html to html with "\"" replaced by "&quot;"
+    return html with "'" replaced by "&#x27;"
+
+to get [the profile rows for] {a pointer to a list:records} [up to] {integer:count}:
+    set rows to an empty list of string
+    loop index from 0 to count:
+        set entry to the item at index in records
+        set name to the profile HTML for (the JSON text named "name" in entry)
+        set hits to (the JSON number named "hits" in entry) as an integer
+        set extra to the string form of ""
+        if entry has JSON member named "full":
+            set full to the profile HTML for (the JSON text named "full" in entry)
+            set extra to formatted "<td class=\"mono\">{full}</td>"
+        append (formatted "<tr><td>{name}</td><td>{hits}</td>{extra}</tr>") to rows
+    set text to rows joined with ""
+    free rows
+    return text
+
+class:
+    patterns: [a|] heatmap area
+    members:
+        x as a 64 bit floating-point number
+        y as a 64 bit floating-point number
+        width as a 64 bit floating-point number
+        height as a 64 bit floating-point number
+
+to [partition profile records] {a pointer to a list:records} [from] {integer:start} [until] {integer:end} [inside] {heatmap area:area} [vertically] {boolean:vertical} [into] {a pointer to a JSON value:rectangles}:
+    if (end - start) = 1:
+        set entry to a copy of JSON node (the item at start in records)
+        set JSON member (JSON number "x" is (area's x)) in entry
+        set JSON member (JSON number "y" is (area's y)) in entry
+        set JSON member (JSON number "w" is (area's width)) in entry
+        set JSON member (JSON number "h" is (area's height)) in entry
+        add entry to the JSON array rectangles
+        return nothing
+    set total and left to 0 as a 64 bit floating-point number
+    loop index from start to end:
+        add (the JSON number named "hits" in (the item at index in records)) to total
+    set split to start
+    loop while (split < (end - 1)) and ((left * 2) < total):
+        add (the JSON number named "hits" in (the item at split in records)) to left
+        increment split
+    set first and second to area
+    if vertical:
+        set first's width to area's width * (left / total)
+        add (first's width) to second's x
+        subtract (first's width) from second's width
+    else:
+        set first's height to area's height * (left / total)
+        add (first's height) to second's y
+        subtract (first's height) from second's height
+    partition profile records records from start until split inside first vertically (not vertical) into rectangles
+    partition profile records records from split until end inside second vertically (not vertical) into rectangles

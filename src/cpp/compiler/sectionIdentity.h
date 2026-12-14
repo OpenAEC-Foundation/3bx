@@ -15,7 +15,7 @@ inline nlohmann::json sectionIdentity(const Section &section) {
 		opening = section.patternDefinitions.front()->range.line;
 	requireCompilerInvariant(opening && opening->sourceFile, "section has no source identity");
 	return nlohmann::json{
-		{"uri", opening->sourceFile->uri},
+		{"source", opening->sourceFile->canonicalPath},
 		{"header",
 		 section.openingLine ? std::string(opening->rightTrimmedText) : section.patternDefinitions.front()->toString()},
 		{"type", static_cast<int>(section.type)}

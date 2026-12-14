@@ -1,0 +1,6 @@
+to get [normalized] {value}:
+    @intrinsic("return", value)
+to [mixed] input:
+    @intrinsic("discard", normalized input)
+    delayed action
+@intrinsic("discard", "before")

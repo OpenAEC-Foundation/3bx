@@ -1,19 +1,55 @@
-import lib/process.dl
+import ../../support/process_peer_io.dl
+import lib/filesystem.dl
+import ../../support/process_descendant.dl
 
-to get the descendant process test interpreter:
-    return "python" if the process platform is Windows, else "python3"
+to get the descendant write count for {string:data} on {integer:descriptor}:
+    if the build target is Windows:
+        return @intrinsic("call", "libc", "_write", an integer, descriptor, the data of data, data's length)
+    return @intrinsic("call", "libc", "write", a word sized integer, descriptor, the data of data, data's length as a word sized unsigned integer) as an integer
 
-set setup to a process command for the descendant process test interpreter
-add "-c" as an argument to setup
-add "import os; os.remove('descendant-finished.tmp') if os.path.exists('descendant-finished.tmp') else None" as an argument to setup
-use "tests/integration/process_descendant_output" as the working directory of setup
-run setup and set preparation to it
+to fill the inherited pipes:
+    if not (the build target is Windows):
+        # Observe EPIPE when the parent's readers close.
+        ignore @intrinsic("call", "libc", "signal", a pointer, 13, 1 as a pointer)
+    set data to a fixture buffer of 4096 copies of byte 68
+    set count to 1
+    loop while count > 0:
+        set count to the descendant write count for data on 1
+        if count > 0:
+            set count to the descendant write count for data on 2
+    write (the string form of "") to the file at "descendant-finished.tmp" and set marker to it
+    require condition (marker succeeded) reporting "Could not record descendant completion"
 
-set command to a process command for the descendant process test interpreter
-add "-u" as an argument to command
-add "-c" as an argument to command
-add "import subprocess,sys,time\ncode=\"import os\\nchunk=b'D'*4096\\ntry:\\n while True:\\n  os.write(1,chunk)\\n  os.write(2,chunk)\\nexcept OSError:\\n open('descendant-finished.tmp','w').close()\"\nsubprocess.Popen([sys.executable,'-c',code])\ntime.sleep(0.1)" as an argument to command
-use "tests/integration/process_descendant_output" as the working directory of command
+to start the fixture descendant:
+    if the build target is Windows:
+        start the Windows fixture descendant with argument "fill"
+    else:
+        set pid to @intrinsic("call", "libc", "fork", an integer)
+        require condition (pid >= 0) reporting "Could not fork fixture descendant"
+        if pid = 0:
+            fill the inherited pipes
+            exit the program with status 0
+
+set arguments to the command line arguments
+if arguments' length > 0:
+    set mode to the argument at 0 in arguments
+    if mode = "spawn":
+        start the fixture descendant
+        sleep for 100 milliseconds
+    else if mode = "fill":
+        fill the inherited pipes
+    else:
+        require condition (mode = "verify") reporting "Unknown child mode"
+        sleep for 1000 milliseconds
+        set entry to the file system entry at "descendant-finished.tmp"
+        require condition (entry lookup succeeded) reporting "Could not inspect descendant marker"
+        write fixture bytes (formatted "{entry was found}\n") to descriptor 1
+    exit the program with status 0
+
+create a temporary directory and set preparation to it
+require condition (preparation succeeded) reporting "Could not create fixture directory"
+set command to the fixture child command for "spawn"
+use preparation's directory path as the working directory of command
 launch command and set child to it
 
 wait for child and set status to it
@@ -21,12 +57,12 @@ read the available standard output of child and set output to it
 read the available standard error of child and set error to it
 clean up child and set cleanup to it
 
-set verification to a process command for the descendant process test interpreter
-add "-c" as an argument to verification
-add "import os,sys,time; time.sleep(1); finished=os.path.exists('descendant-finished.tmp'); sys.stdout.buffer.write(b'True\\n' if finished else b'False\\n'); os.remove('descendant-finished.tmp') if finished else None" as an argument to verification
-use "tests/integration/process_descendant_output" as the working directory of verification
+set verification to the fixture child command for "verify"
+use preparation's directory path as the working directory of verification
 run verification and set check to it
+remove the filesystem tree at preparation's directory path and set removal to it
+require condition (removal succeeded) reporting "Could not remove fixture directory"
 
 print lines (preparation succeeded), (child was launched), (status succeeded) and (status reports completion)
 print lines (output succeeded), (output's contents's length > 0), (error succeeded) and (error's contents's length > 0)
-print lines (cleanup succeeded), (check succeeded) and (check's standard output = "True\n")
+print lines (cleanup succeeded), (check succeeded) and (check's standard output = "true\n")

@@ -1,0 +1,8 @@
+flex section while condition:
+    replacement: @intrinsic("loop while", condition)
+to get below {left} {right}:
+    @intrinsic("return", @intrinsic("less than", left, right))
+@intrinsic("store", index, 0)
+while below index 2:
+    @intrinsic("store", index, @intrinsic("add", index, 1))
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", index)

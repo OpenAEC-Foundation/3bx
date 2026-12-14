@@ -1,0 +1,40 @@
+import ./cache_entries.dl
+
+to get [the cached build of] {string:entry} [in] {an incremental test project:project} [expecting success] {boolean:success}:
+    set selected to project
+    set selected's entry to entry
+    return the test build of selected cached true expecting success success
+
+to get [the clean build of] {string:entry} [in] {an incremental test project:project} [expecting success] {boolean:success}:
+    set selected to project
+    set selected's entry to entry
+    return the test build of selected cached false expecting success success
+
+to get [the checked build of] {string:entry} [in] {an incremental test project:project} [expecting success] {boolean:success}:
+    set selected to project
+    set selected's entry to entry
+    return the checked test build of selected expecting success success
+
+to get [the build counter] {a value:key} [for] {an incremental test build:build}:
+    set stats to the statistics for test build build
+    set result to the counter key in test statistics stats
+    free stats
+    return result
+
+to get [the build flag] {a value:key} [for] {an incremental test build:build}:
+    set stats to the statistics for test build build
+    set result to the JSON boolean named key in stats
+    free stats
+    return result
+
+to get [the occurrence count of] {a value:needle} [in output] {string:text}:
+    set parts to text split at (the string form of needle)
+    set count to (the length of parts) - 1
+    free parts
+    return count
+
+to [check source diagnostic replay of] {an incremental test build:build}:
+    check frontend reuse for build is true
+    set stats to the statistics for test build build
+    check idle counters ["import_ms", "source_preparation_files_reused", "source_preparation_files_processed", "function_body_inference_passes", "objects_built", "codegen_and_link_ms"] in stats
+    free stats

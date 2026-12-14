@@ -1,0 +1,73 @@
+import ./suite_test.dl
+import ./process_watchdog.dl
+
+to get [watchdog child] {integer:pid} [is alive]:
+    if the build target is Windows:
+        set handle to @intrinsic("call", "kernel32", "OpenProcess", a pointer, 4096, 0, pid)
+        if handle = (0 as a pointer):
+            require condition (@intrinsic("call", "kernel32", "GetLastError", an integer) = 87) reporting "OpenProcess failed"
+            return false
+        set status to 0
+        require condition (@intrinsic("call", "kernel32", "GetExitCodeProcess", an integer, handle, the address of status) != 0) reporting "GetExitCodeProcess failed"
+        ignore @intrinsic("call", "kernel32", "CloseHandle", an integer, handle)
+        return status = 259
+    else:
+        set result to the test result from (the test command for "ps" in "." with "-o", "stat=", "-p" and (the string form of pid))
+        set text to result's standard output trimmed
+        return (text is not empty) and (not (text starts with "Z"))
+
+set args to the command line arguments
+set location to the running executable path
+check tool result (location succeeded) reporting (location's error message)
+set executable to location's value with "\\" replaced by "/"
+if args' length > 1:
+    set record to the argument at 1 in args
+    if (the argument at 0 in args) = "orphan":
+        set spawn to the test command for executable in "." with "sleep" and record
+        launch spawn and set orphan to it
+        require condition (orphan was launched) reporting "Could not start orphan"
+        # Bypass managed child cleanup to exercise the outer job's ownership.
+        @intrinsic("call", "libc", "_exit", nothing, 0)
+    set temporary to the test directory
+    write test file (temporary + "/artifact") containing "child artifact"
+    write test file (record + ".temporary") containing temporary
+    if args' length = 3: exit the program with status (the decimal integer in (the argument at 2 in args))
+    set pid to 0
+    if the build target is Windows: set pid to @intrinsic("call", "kernel32", "GetCurrentProcessId", an integer)
+    else: set pid to @intrinsic("call", "libc", "getpid", an integer)
+    write test file record containing (the string form of pid)
+    sleep for 60000 milliseconds
+    exit the program with status 1
+
+set tracked to an empty list of integer
+track descendants of 100 in (the string form of "102 101 102\n100 10 100\n101 100 100\n300 1 300\n") using tracked
+require condition ((the length of tracked = 3) and (process 102 is tracked by tracked) and (not (process 300 is tracked by tracked))) reporting "Wrong process tree"
+free tracked
+set project to (the argument at 0 in args) with "\\" replaced by "/"
+set root to the test directory with "\\" replaced by "/"
+set shell to the release test shell
+set source to the test file contents at (project + "/scripts/test.sh")
+set wrapper to the test runner block beginning with "run_with_timeout() {" ending before "\nif [[ \"$run_only\"" in source
+set script to root + "/nested.sh"
+set body to the test file contents at (project + "/tests/native/suite/nested.sh")
+write test file script containing ("PROJECT_DIR=$2\n" + wrapper + "\n" + body)
+for each code in [0, 7]:
+    set record to root + "/direct"
+    set command to the test command for shell in root with script, "direct", project, executable, record and (the string form of code)
+    set result to the test result from command within 10 seconds
+    check result exited with code
+    check tool result (result's standard error is empty) reporting (result's standard error)
+    set entry to the file system entry at (the test file contents at (record + ".temporary"))
+    check tool result (entry was absent) reporting "Direct child left temporary files"
+set seconds to "3" if the build target is Windows, else "1"
+set command to the test command for shell in root with script, "outer", project, executable, root, shell, seconds and ("windows" if the build target is Windows, else "posix")
+set result to the test result from command within 10 seconds
+check result exited with 124
+for each childName in ["child", "parallel", "orphan"]:
+    if (the build target is Windows) or ((the string form of childName) != "orphan"):
+        set record to root + "/" + childName
+        set pid to the decimal integer in (the test file contents at record)
+        check tool result (not (watchdog child pid is alive)) reporting (formatted "Child {pid} survived timeout")
+        set entry to the file system entry at (the test file contents at (record + ".temporary"))
+        check tool result (entry was absent) reporting "Child left temporary files"
+remove test tree root

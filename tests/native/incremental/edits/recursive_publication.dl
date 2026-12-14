@@ -1,0 +1,7 @@
+flex section if condition:
+    replacement: @intrinsic("if", condition)
+to get recursive {value}:
+    if @intrinsic("less than", value, 1):
+        @intrinsic("return", value)
+    @intrinsic("return", recursive @intrinsic("subtract", value, 1))
+@intrinsic("discard", recursive @intrinsic("command line argument count"))

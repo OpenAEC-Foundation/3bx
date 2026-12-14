@@ -1,0 +1,11 @@
+import ./tool_support.dl
+import lib/string.dl
+
+to get [the SHA256 digest of file] {string:path}:
+    set command to a process command for "cmake"
+    add "-E" as an argument to command
+    add "sha256sum" as an argument to command
+    add path as an argument to command
+    run command and set result to it
+    require successful command result
+    return the substring of result's standard output from 0 spanning 64 bytes

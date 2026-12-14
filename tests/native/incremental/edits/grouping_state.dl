@@ -1,0 +1,5 @@
+to get identity {value}:
+    @intrinsic("return", value)
+to get answer {value}:
+    @intrinsic("return", identity identity @intrinsic("add", value, 1))
+@intrinsic("variadic call", "libc", "printf", @intrinsic("type", "nothing"), 1, "%d\n", answer @intrinsic("command line argument count"))

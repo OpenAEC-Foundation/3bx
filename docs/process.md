@@ -11,11 +11,14 @@ passes the resulting argument vector directly to the operating-system process
 API; it does not invoke a shell or interpolate metacharacters:
 
 ```dynlex
-set command to a process command for "python3"
-add "-c" as an argument to command
-add "print('hello')" as an argument to command
+set command to a process command for "dynlex"
+add "run example.dl" as an argument to command
 run command and set result to it
 ```
+
+This example launches the compiler as a separate process. To embed the program
+when compiling its parent, write `run example.dl` directly in DynLex. The parent
+can then execute the child's code without an installed compiler.
 
 Commands inherit the current environment by default. They can replace or
 remove individual variables, select a working directory, or start from an
@@ -84,5 +87,23 @@ termination and leaves the exit status available to `wait`; `clean up child`
 forcibly ends a running child, waits for it, and closes every pipe and process
 handle. Managed process values also perform that cleanup when their final copy
 leaves scope.
+
+Before launch, a command can also redirect input or change how the operating
+system connects the child's output and groups its processes.
+
+```dynlex
+use (the string form of "/tmp/input.bin") as the standard input file of command
+configure command merging errors true inheriting output false isolating children true
+```
+
+All three options default to false. Merging errors sends both streams through
+the same output handle in write order. Inheriting output sends stdout directly
+to the parent's stdout. With a file as input, the child reads that file in
+place of the input pipe. Use an absolute path for portable behavior.
+
+Isolation starts a new session on POSIX and assigns the process to a job on
+Windows before it begins execution. The Windows job terminates its members
+when it closes. On POSIX, the watchdog in `scripts/process_watchdog.dl` uses
+`the process identifier of child` to stop nested sessions on timeout.
 
 The module is native-only. Browser/WASM programs cannot create host processes.

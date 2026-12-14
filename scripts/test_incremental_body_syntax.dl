@@ -1,0 +1,102 @@
+import ./inference_cache_test.dl
+
+to [check syntax work for] {an incremental test build:build} [parsed] {integer:parsed} [restored] {integer:restored} [skipped] {integer:skipped}:
+    set stats to the statistics for test build build
+    check tool result ((the counter "body_syntax_units_parsed" in test statistics stats) = parsed) reporting (build's statistics)
+    check tool result ((the counter "body_syntax_units_restored" in test statistics stats) = restored) reporting (build's statistics)
+    check tool result ((the counter "body_syntax_units_skipped" in test statistics stats) = skipped) reporting (build's statistics)
+    free stats
+
+to [check body syntax products] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/body-syntax")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set bodies to folder + "/bodies.dl"
+    set helper to the test file contents at (fixtures + "/body_syntax_products.dl")
+    set source to the test file contents at (fixtures + "/body_syntax_products_2.dl.in")
+    write test file main containing source
+    write test file bodies containing helper
+    set cold to the cached build of main in project expecting success true
+    check cached build cold printed "before\n"
+    check syntax work for cold parsed 2 restored 0 skipped 0
+
+    set source to (source with "\"before\"" replaced by "\"after\"")
+    write test file main containing source
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "after\n"
+    check syntax work for edited parsed 0 restored 0 skipped 2
+
+    # A lexical failure must leave the prior successful unit products usable.
+    write test file bodies containing (helper with "function sleeping value:" replaced by ("function sleeping value:" + (UTF8 text for code point 7) + ""))
+    set failure to the checked build of main in project expecting success false
+    check tool result ((failure's diagnostics) contains "U+0007") reporting "Body syntax products failed"
+    write test file bodies containing helper
+    set source to (source with "\"after\"" replaced by "\"repaired\"")
+    write test file main containing source
+    set repaired to the checked build of main in project expecting success true
+    check syntax work for repaired parsed 0 restored 0 skipped 2
+
+    # First use demands one body without constructing the other body's syntax.
+    add "dormant 3\n" to source
+    write test file main containing source
+    set activated to the checked build of main in project expecting success true
+    check syntax work for activated parsed 0 restored 1 skipped 1
+
+    # A new provider can retract old implicit parameters in unchanged sources.
+    write test file main containing (source + "value means: 9\n")
+    set changedProvider to the checked build of main in project expecting success false
+
+    # Reclassification consumes the retained reference outline. The changed
+    # call is rejected before inference needs either unchanged expression tree.
+    check tool result ((the build counter "classification_units_reused" for changedProvider) = 0) reporting (changedProvider's statistics)
+    check tool result ((the build counter "body_resolution_reference_visits" for changedProvider) > 0) reporting (changedProvider's statistics)
+    check syntax work for changedProvider parsed 1 restored 0 skipped 2
+
+to [check body activation diagnostic] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/body-activation-diagnostic.dl"
+    set source to (the string form of "function deferred:\n    execute:\n        @intrinsic(\"discard\", missing)\n@intrinsic(\"discard\", 0)\n")
+    write test file main containing source
+    set cold to the checked build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 0" replaced by "\"discard\", 1")
+    set retained to the checked build of main in project expecting success true
+    check syntax work for retained parsed 0 restored 0 skipped 1
+    write test file main containing ((the test file contents at main) + "deferred\n")
+    set demanded to the checked build of main in project expecting success false
+    check tool result ((demanded's diagnostics) contains "never assigned a value") reporting "Body activation diagnostic failed"
+    check syntax work for demanded parsed 0 restored 1 skipped 0
+
+to [check partial parser snapshot] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/partial-parser-snapshot.dl"
+    set source to the test file contents at (fixtures + "/partial_parser_snapshot.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source with "\"discard\", 2)" replaced by "\"discard\", 2))")
+    set failure to the checked build of main in project expecting success false
+    check tool result ((failure's diagnostics) contains "unmatched closing character") reporting "Partial parser snapshot failed"
+    write test file main containing (source with "\"discard\", 0)" replaced by "\"discard\", 4)")
+    set repaired to the checked build of main in project expecting success true
+    check syntax work for repaired parsed 0 restored 0 skipped 3
+
+    # A successful complete snapshot still prunes removed source products.
+    write test file main containing ((the test file contents at main) with "function later: execute: @intrinsic(\"discard\", \"retained syntax sentinel\")\n" replaced by "")
+    set removed to the checked build of main in project expecting success true
+    set stats to the statistics for test build removed
+    set index to the JSON text named "parser_index_entry" in stats
+    free stats
+    set parserKey to the cache entry bytes at index
+    set parser to (the cache records of kind "parser" for build removed) + parserKey + ".entry"
+    check tool result (not ((the test file contents at parser) contains "retained syntax sentinel")) reporting "Partial parser snapshot failed"
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check body syntax products in project with fixtures
+check body activation diagnostic in project with fixtures
+check partial parser snapshot in project with fixtures
+remove test tree root

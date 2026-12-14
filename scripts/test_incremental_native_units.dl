@@ -1,0 +1,221 @@
+import ./incremental_artifact_test.dl
+import ./inference_cache_test.dl
+
+to get [the static symbols of] {an incremental test build:build}:
+    set payload to the payload named "native_units" for build build
+    set symbols to the JSON member named "symbols" in payload
+    set result to a new JSON value of kind the JSON object kind
+    loop index from 0 to (symbols' length):
+        set member to the item at index in (symbols' members)
+        set name to member's name
+        if (name contains "section.data") or (name contains ".dynlex.static."):
+            add a JSON member named name with value (a copy of JSON node member's value) to result
+    free payload
+    return result
+
+to [check static identities in] {an incremental test project:project} [from] {string:source}:
+    write test file (project's entry) containing source
+    set cold to the test build of project cached true expecting success true
+    set symbols to the static symbols of cold
+    check tool result (symbols' length = 3) reporting "Distinct static expressions were merged"
+    set first to the string form of "@intrinsic(\"store\", a, first)\n"
+    set second to the string form of "@intrinsic(\"store\", b, second)\n"
+    write test file (project's entry) containing (source with (first + second) replaced by (second + first))
+    set edited to the test build of project cached true expecting success true
+    set stats to the statistics for test build edited
+    check tool result ((the counter "functions_ir_reused" in test statistics stats) >= 3) reporting (edited's statistics)
+    free stats
+    set changed to the static symbols of edited
+    remove test file (the manifest path for build edited)
+    set fresh to the checked test build of project expecting success true
+    set stats to the statistics for test build fresh
+    check tool result (not (the JSON boolean named "frontend_reused" in stats)) reporting (fresh's statistics)
+    free stats
+    check equivalent test builds cold and edited
+    check equivalent test builds cold and fresh
+    set current to the static symbols of fresh
+    check tool result (cache value changed equals current) reporting "Static identities depend on emission order"
+    check tool result (cache value changed equals symbols) reporting "Reordering calls renamed unchanged static objects"
+    free symbols
+    free changed
+    free current
+
+to [check regenerated unit in] {an incremental test project:project} [against] {an incremental test build:reference} [optimizing] {integer:count}:
+    remove test file (project's product)
+    set rebuilt to the test build of project cached true expecting success true
+    check equivalent test builds rebuilt and reference
+    set stats to the statistics for test build rebuilt
+    check tool result (the JSON boolean named "frontend_reused" in stats) reporting (rebuilt's statistics)
+    check tool result ((the counter "objects_built" in test statistics stats) = 1) reporting (rebuilt's statistics)
+    check tool result ((the counter "optimization_units_built" in test statistics stats) = count) reporting (rebuilt's statistics)
+    free stats
+
+to [check native lowering in] {an incremental test project:project}:
+    set source to the string form of "integer means: @intrinsic(\"type\", \"int\")\n"
+    loop index from 0 to 3:
+        add (formatted "exposed function callback{index}:\n    execute:\n        @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"callback{index}\"))\n") to source
+    loop index from 0 to 3:
+        add (formatted "@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"atexit\", integer, @intrinsic(\"function\", \"callback{index}\")))\n") to source
+    write test file (project's entry) containing source
+    set cold to the test build of project cached true expecting success true
+    set stats to the statistics for test build cold
+    set functions to the counter "native_functions" in test statistics stats
+    check tool result ((functions >= 3) and ((the counter "native_functions_lowered" in test statistics stats) = functions)) reporting (cold's statistics)
+    free stats
+    check cached build cold printed "callback2\ncallback1\ncallback0\n"
+    for each text in ["edited", "edited again"]:
+        write test file (project's entry) containing (source with "integer, \"callback1\"" replaced by (formatted "integer, \"{text}\""))
+        set edited to the checked test build of project expecting success true
+        set stats to the statistics for test build edited
+        check tool result ((the counter "native_functions_lowered" in test statistics stats) = 1) reporting (edited's statistics)
+        check tool result ((the counter "objects_reused" in test statistics stats) >= 2) reporting (edited's statistics)
+        free stats
+        check cached build edited printed (formatted "callback2\n{text}\ncallback0\n")
+    set added to "exposed function another callback:\n    execute:\n        @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"new\"))\n" + source + "@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"atexit\", integer, @intrinsic(\"function\", \"another callback\")))\n"
+    write test file (project's entry) containing added
+    set inserted to the checked test build of project expecting success true
+    set stats to the statistics for test build inserted
+    check tool result ((the counter "native_functions_lowered" in test statistics stats) = 2) reporting (inserted's statistics)
+    free stats
+    write test file (project's entry) containing source
+    set removed to the checked test build of project expecting success true
+    set stats to the statistics for test build removed
+    check tool result ((the counter "native_functions_lowered" in test statistics stats) = 0) reporting (removed's statistics)
+    free stats
+    delete cached product using manifest (the manifest path for build removed) for LLVM false
+    check regenerated unit in project against removed optimizing 0
+    set payload to the payload named "native_units" for build removed
+    set units to the JSON member named "units" in payload
+    set member to the item at 0 in (units' members)
+    set bitcode to the JSON text named "bitcode_key" in (member's value)
+    set object to the JSON text named "object_key" in (member's value)
+    set manifest to the manifest for build removed
+    set keys to the JSON member named "payload_keys" in manifest
+    loop index from 0 to (keys' length):
+        set field to the item at index in (keys' members)
+        check tool result (field's value's text != bitcode) reporting "Unit bitcode leaked into program payload keys"
+    free manifest
+    free payload
+    set cache to project's directory + "/cache/native-v1"
+    remove test file (formatted "{cache}/object-{object}.entry")
+    remove test file (formatted "{cache}/payload-{bitcode}.entry")
+    check regenerated unit in project against removed optimizing 1
+
+# The expected marker is the SHA-256 digest of the bytes of "shared".
+to get [the shared literal symbol for] {an incremental test build:build}:
+    set payload to the payload named "native_units" for build build
+    set symbols to the JSON member named "symbols" in payload
+    set result to the string form of ""
+    loop index from 0 to (symbols' length):
+        set member to the item at index in (symbols' members)
+        if member's name contains ".dynlex.string.a4d26868017c0ccffe2efe50944ef4211834660cca834c6e9f86dec6a88246fa":
+            check tool result (result is empty) reporting "Duplicate literal symbol"
+            set result to member's name
+    free payload
+    check tool result (result is not empty) reporting "Missing shared literal"
+    return result
+
+to [check interned literal identity] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/interned_literal.dl"
+    set source to the test file contents at (fixtures + "/interned_literal_identity.dl")
+    write test file main containing source
+    set cold to the cached build of main in project expecting success true
+    set symbol to the shared literal symbol for cold
+
+    write test file main containing (source with "\"discard\", 1" replaced by "\"discard\", 2")
+    set edited to the cached build of main in project expecting success true
+    check tool result ((the build counter "functions_ir_reused" for edited) >= 1) reporting (edited's statistics)
+    check tool result ((the shared literal symbol for edited) = symbol) reporting "Cached IR import duplicated an interned literal"
+    check equivalent test builds cold and edited
+    check equivalent test builds edited and (the clean build of main in project expecting success true)
+
+to [check native partition edits] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/partition_main.dl"
+    set mainSource to the string form of "integer means: @intrinsic(\"type\", \"int\")\n"
+    set calls to the string form of ""
+    loop index from 0 to 20:
+        set name to formatted "part{index}"
+        if index < 10: set name to formatted "part0{index}"
+        add (formatted "import {name}.dl\n") to mainSource
+        add (formatted "{name}\n") to calls
+        set source to formatted "to {name}:\n"
+        loop line from 0 to 5:
+            add (formatted "    @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"{name}-0{line}\"))\n") to source
+        write test file (formatted "{root}/{name}.dl") containing source
+    add calls to mainSource
+    write test file main containing mainSource
+    set initial to the cached build of main in project expecting success true
+    set helper to root + "/part07.dl"
+    write test file helper containing ((the test file contents at helper) with "\"part07-00\"" replaced by "\"changed\"")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for edited) >= 19) reporting (edited's statistics)
+    check tool result ((the build counter "functions_ir_reused" for edited) = 19) reporting (edited's statistics)
+    check tool result ((the build counter "native_functions_lowered" for edited) = 1) reporting "unrelated functions shared the edited function's native unit"
+    check tool result ((the build counter "objects_built" for edited) <= 3) reporting (edited's statistics)
+    check tool result ((the build counter "native_function_dependencies_reused" for edited) >= 19) reporting (edited's statistics)
+    check tool result ((the build counter "native_partition_modules_skipped" for edited) >= 1) reporting "unchanged native units were cloned again"
+    check tool result ((the build counter "native_partition_modules_built" for edited) <= 4) reporting (edited's statistics)
+    for each index in [8, 9]:
+        set path to formatted "{root}/part0{index}.dl"
+        write test file path containing ((the test file contents at path) with (formatted "\"part0{index}-00\"") replaced by (formatted "\"updated-{index}\""))
+    set multiple to the checked build of main in project expecting success true
+    check tool result ((the build counter "inference_instantiations_reused" for multiple) = 18) reporting (multiple's statistics)
+    check tool result ((the build counter "functions_ir_reused" for multiple) = 18) reporting (multiple's statistics)
+    check tool result ((the build counter "native_partition_modules_skipped" for multiple) >= 1) reporting (multiple's statistics)
+
+    set helperSource to (the test file contents at helper)
+    write test file helper containing (helperSource + "to extra: @intrinsic(\"discard\", 42)\n")
+    write test file main containing (mainSource + "extra\n")
+    set added to the checked build of main in project expecting success true
+    check tool result ((the build counter "native_partition_modules_skipped" for added) >= 1) reporting "an unrelated declaration invalidated every object"
+    write test file helper containing helperSource
+    write test file main containing mainSource
+    set removed to the checked build of main in project expecting success true
+    check tool result ((the build counter "native_partition_modules_skipped" for removed) >= 1) reporting (removed's statistics)
+
+    delete cached product using manifest (the manifest path for build removed) for LLVM false
+    remove test file (project's product)
+    write test file main containing ("# Only one missing native object needs reconstruction.\n" + mainSource)
+    set recovered to the checked build of main in project expecting success true
+    check tool result (the build flag "frontend_reused" for recovered) reporting (recovered's statistics)
+    check tool result ((the build counter "objects_built" for recovered) = 1) reporting (recovered's statistics)
+    check tool result ((the build counter "native_partition_modules_built" for recovered) = 1) reporting (recovered's statistics)
+    check tool result ((the build counter "native_partition_modules_skipped" for recovered) >= 1) reporting (recovered's statistics)
+
+    set manifest to the manifest for build recovered
+    set keys to the JSON member named "payload_keys" in manifest
+    set key to the JSON text named "native_units" in keys
+    free manifest
+    set payload to (the cache records of kind "payload" for build recovered) + key + ".entry"
+    toggle corruption of cache entry payload
+    write test file main containing ("# No native dependency access is needed.\n" + mainSource)
+    check tool result (the build flag "frontend_reused" for (the cached build of main in project expecting success true)) reporting "Native partition edits failed"
+    write test file helper containing (helperSource with "\"changed\"" replaced by "\"changed again\"")
+    check tool result (((the cached build of main in project expecting success false)'s diagnostics) contains "corrupt cache entry") reporting "Native partition edits failed"
+    toggle corruption of cache entry payload
+    set verified to the checked build of main in project expecting success true
+
+set args to the command line arguments
+require condition (args' length = 3) reporting "Expected the project directory, compiler and regression group"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set group to the argument at 2 in args
+set root to the test directory
+if group = "base":
+    set project to the incremental test project in root for compiler named "static" at "-O0"
+    check static identities in project from (the test file contents at (fixtures + "/static_references.dl"))
+    check interned literal identity in project with (fixtures + "/edits")
+else if group = "dependencies":
+    set project to the incremental test project in root for compiler named "partition" at "-O0"
+    check native partition edits in project with (fixtures + "/edits")
+else:
+    require condition (group = "native") reporting "Unknown regression group"
+    set project to the incremental test project in root for compiler named "callbacks" at "-O2"
+    set temporary to root + "/object files"
+    if not (the build target is Windows): add " \"quoted\" \\" to temporary
+    make test directory temporary
+    set project's temporary directory to temporary
+    check native lowering in project
+remove test tree root

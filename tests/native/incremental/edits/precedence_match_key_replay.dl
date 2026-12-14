@@ -1,0 +1,9 @@
+function left plus right:
+    before: $ times $
+    replacement: @intrinsic("add", left, right)
+function left times right:
+    replacement: @intrinsic("multiply", left, right)
+to keep grouping: @intrinsic("discard", 1 plus 2 times 3)
+to unrelated: @intrinsic("discard", 4)
+keep grouping
+@intrinsic("return", 0)

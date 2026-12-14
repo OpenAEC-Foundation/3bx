@@ -1,0 +1,1 @@
+@intrinsic("discard", @intrinsic("shader interpolant input", 1, 0, "perspective", @intrinsic("vector", 4)))

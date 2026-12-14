@@ -1,0 +1,17 @@
+import lib/process.dl
+import lib/host.dl
+import lib/check.dl
+
+to [check tool result] {boolean:success} [reporting] {string:detail}:
+    if not success:
+        write detail to standard error
+        write "\n" to standard error
+        exit the program with status 1
+
+to [require successful command] {process result:result}:
+    if result failed or (result's exit code != (0 as a 64 bit integer)):
+        write result's standard output to standard error
+        write result's standard error to standard error
+        write result's error message to standard error
+        set status to result's exit code as an integer
+        exit the program with status (status if status > 0, else 1)

@@ -1,0 +1,58 @@
+import ./cache_graph.dl
+
+to [check matches of] {string:owner} [for provider] {string:provider} [in] {an incremental test build:build} [activated] {boolean:active}:
+    set facts to the matched input for owner in build
+    check tool result (((the JSON value at index 0 in facts) is not JSON null) = active) reporting "Unexpected source-only match state"
+    free facts
+    set graph to the payload named "section_dependency_graph" for build build
+    set slot to the section index of owner in graph graph
+    set target to the section index of provider in graph graph
+    set edges to the JSON value at index slot in (the JSON member named "forward" in graph)
+    check tool result ((graph edges edges contain index target) = active) reporting "Incorrect source-only dependencies"
+    if active:
+        set variants to the JSON value at index slot in (the JSON member named "instantiations" in graph)
+        check tool result (variants' length > 0) reporting "A newly inferred section retained its source-only product"
+    free graph
+
+to [check source only graph reuse] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/source_only_graph.dl"
+    set source to the test file contents at (fixtures + "/source_only_graph_reuse.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    set changed to (source with "item, 1" replaced by "item, 2")
+    write test file main containing changed
+    set edited to the graph checked build of main in project expecting success true
+    check tool result ((the build counter "dependency_graph_source_only_sections_reused" for edited) > 0) reporting "unchanged source-only graph sections were evaluated again"
+
+    set selected to (changed with "@intrinsic(\"discard\", item)" replaced by "@intrinsic(\"discard\", identity item)")
+    write test file main containing selected
+    set inactive to the checked build of main in project expecting success true
+    check tool result (the build flag "type_inference_reused" for inactive) reporting (inactive's statistics)
+    check tool result ((the build counter "dependency_graph_ms" for inactive) = 0) reporting (inactive's statistics)
+
+    # Rebuilding an active dependency graph leaves the unused body pending.
+    set published to (selected with "item, 2" replaced by "item, 3")
+    write test file main containing published
+    set pending to the graph checked build of main in project expecting success true
+    set unused to the cached declaration starting with "unused " for pending
+    set identity to the cached declaration starting with "identity " for pending
+    check matches of unused for provider identity in pending activated false
+
+    set activated to (published + "unused 5\n")
+    write test file main containing activated
+    set active to the graph checked build of main in project expecting success true
+    check matches of unused for provider identity in active activated true
+    write test file main containing (activated with "to get identity {item}:" replaced by "to get renamed {item}:")
+    set verified to the checked build of main in project expecting success false
+    write test file main containing activated
+    set restored to the graph checked build of main in project expecting success true
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check source only graph reuse in project with fixtures
+remove test tree root

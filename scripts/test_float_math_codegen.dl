@@ -1,0 +1,29 @@
+import ./tool_test.dl
+
+to [check lowering of] {string:expression} [to] {string:intrinsic} [with single precision] {boolean:single} [using] {string:compiler} [in] {string:root}:
+    set source to root + "/math.dl"
+    set output to root + "/math.ll"
+    write test file source containing (formatted "@intrinsic(\"discard\", {expression})\n")
+    set command to the test command for compiler in root with source, "--emit-llvm", "-O0", "-o" and output
+    require successful command (the test result from command)
+    set ir to the test file contents at output
+    check tool result (ir contains intrinsic) reporting (formatted "Missing {intrinsic} in\n{ir}")
+    check tool result (not (ir contains "fptrunc")) reporting ir
+    if single:
+        check tool result (not (ir contains "fpext")) reporting ir
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the compiler"
+set compiler to the absolute test executable for (the argument at 0 in args)
+set root to the test directory
+set first to the string form of "@intrinsic(\"cast\", 1.25, @intrinsic(\"type\", \"float\", 32))"
+set second to the string form of "@intrinsic(\"cast\", 2.0, @intrinsic(\"type\", \"float\", 32))"
+set operations to "sin cos sqrt abs floor ceil round exp log" split at " "
+loop index from 0 to (the length of operations):
+    set operation to the item at index in operations
+    set name to (the string form of "fabs") if operation = "abs", else operation
+    check lowering of (formatted "@intrinsic(\"{operation}\", {first})") to (formatted "@llvm.{name}.f32") with single precision true using compiler in root
+free operations
+check lowering of (formatted "@intrinsic(\"pow\", {first}, {second})") to (the string form of "@llvm.pow.f32") with single precision true using compiler in root
+check lowering of (formatted "@intrinsic(\"pow\", {first}, 2.0)") to (the string form of "@llvm.pow.f64") with single precision false using compiler in root
+remove test tree root

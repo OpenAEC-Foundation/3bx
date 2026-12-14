@@ -1,0 +1,5 @@
+to show value as the value: @intrinsic("discard", value)
+to consume item: @intrinsic("discard", item)
+show 1 as the value
+consume 2
+@intrinsic("discard", 1)

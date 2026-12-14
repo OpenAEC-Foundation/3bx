@@ -1,0 +1,12 @@
+@intrinsic("store", left, 1)
+@intrinsic("store", right, 2)
+function first:
+    globals:
+        left
+    execute: @intrinsic("discard", left)
+function second:
+    globals:
+        right
+    execute: @intrinsic("discard", right)
+first
+second

@@ -1,0 +1,9 @@
+to get identity {value}:
+    @intrinsic("return", value)
+to get {value} flipped:
+    @intrinsic("return", value)
+to get nested {value}:
+    @intrinsic("return", identity value flipped)
+to get caller {value}:
+    @intrinsic("return", nested value)
+@intrinsic("discard", caller @intrinsic("command line argument count"))

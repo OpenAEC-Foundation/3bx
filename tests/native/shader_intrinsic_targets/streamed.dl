@@ -1,0 +1,2 @@
+@intrinsic("store", shade, @intrinsic("shader uniform", "shade", 2, @intrinsic("type", "float", 32)))
+@intrinsic("shader output", @intrinsic("construct", @intrinsic("vector", 4), shade, 0.0, 0.0, 1.0))

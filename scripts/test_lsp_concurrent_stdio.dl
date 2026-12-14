@@ -1,0 +1,32 @@
+import ./lsp_test.dl
+
+to [check concurrent editor tokens in] {string:path} [using] {a pointer to an LSP client:client}:
+    set params to a new JSON-RPC object
+    add JSON-RPC member "textDocument" containing (an LSP text document identifier for (the test URI for path)) to params
+    set response to the test LSP result of "textDocument/semanticTokens/full" with params using client
+    set data to the JSON member named "data" in response
+    set count to the number of JSON items in data
+    check tool result ((count > 0) and ((count mod 5) = 0)) reporting (the compact JSON form of response)
+    free response
+
+to [test editor concurrent stdio] {string:server} [in] {string:project}:
+    set first to the test LSP client for server in project
+    set second to the test LSP client for server in project
+    set left to first's session's connection's child
+    set right to second's session's connection's child
+    check tool result (@intrinsic("not equal", left's handle, right's handle)) reporting "Concurrent editor sessions shared the same child process"
+    set json to project + "/lib/json.dl"
+    set strings to project + "/lib/string.dl"
+    open test LSP document json containing (the test file contents at json) using first
+    open test LSP document strings containing (the test file contents at strings) using second
+    check concurrent editor tokens in json using first
+    check concurrent editor tokens in strings using second
+    set path to project + "/tests/lsp/concurrent.dl"
+    set one to the string form of "one means: 1\n"
+    set two to the string form of "two means: 2\n"
+    open test LSP document path containing one using first
+    open test LSP document path containing two using second
+    check editor reads path as one using first
+    check editor reads path as two using second
+    finish LSP test using first
+    finish LSP test using second

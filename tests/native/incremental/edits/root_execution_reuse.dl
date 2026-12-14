@@ -1,0 +1,12 @@
+integer means: @intrinsic("type", "int")
+to report:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "before"))
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "report"))
+function show count:
+    globals:
+        count
+    execute:
+        @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", count))
+@intrinsic("store", count, @intrinsic("command line argument count"))
+show count
+report

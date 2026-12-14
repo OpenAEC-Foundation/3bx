@@ -1,0 +1,83 @@
+import ./lsp_test.dl
+
+to get [the verified calls from] {string:path} [containing] {string:source} [using server] {string:server} [in] {string:project}:
+    set client to the test LSP client for server in project
+    open test LSP document path containing source using client
+    set uri to the test URI for path
+    set calls to the test LSP result of "dynlex/callExpressions" with (an LSP text document identifier for uri) using client
+    set repeated to the test LSP result of "dynlex/callExpressions" with (an LSP text document identifier for uri) using client
+    check tool result ((the compact JSON form of calls) = (the compact JSON form of repeated)) reporting "Call-expression responses changed between requests"
+    free repeated
+    set session to client's session
+    loop while (the length of session's notifications) > 0:
+        set notification to the next JSON-RPC notification from session
+        check tool result (notification succeeded) reporting (notification's error message)
+        set message to notification's message
+        if (the JSON text named "method" in message) = "textDocument/publishDiagnostics":
+            set params to the JSON member named "params" in message
+            set diagnostics to the JSON member named "diagnostics" in params
+            loop index from 0 to (the number of JSON items in diagnostics):
+                set diagnostic to the JSON value at index index in diagnostics
+                if diagnostic has JSON member named "severity":
+                    check tool result ((the JSON number named "severity" in diagnostic) != 1) reporting (the compact JSON form of diagnostic)
+        free notification
+    finish LSP test using client
+    return calls
+
+to get [the authored call from] {a pointer to a JSON value:span} [in lines] {a pointer to a list:lines}:
+    set start to the JSON member named "start" in span
+    set end to the JSON member named "end" in span
+    set row to (the JSON number named "line" in start) as an integer
+    check tool result (row = (the JSON number named "line" in end)) reporting (the compact JSON form of span)
+    set line to the item at row in lines
+    set first to the UTF-8 byte offset of UTF-16 position ((the JSON number named "character" in start) as an integer) in line
+    set last to the UTF-8 byte offset of UTF-16 position ((the JSON number named "character" in end) as an integer) in line
+    check tool result ((the status of first) = the text position success status) reporting line
+    check tool result ((the status of last) = the text position success status) reporting line
+    return the substring of line from first's position spanning (last's position - first's position) bytes
+
+to [test editor call expressions] {string:server} [in] {string:project}:
+    set directory to project + "/tests/lsp/call_expressions/"
+    set path to directory + "unused.dl"
+    set calls to the verified calls from path containing (the test file contents at path) using server server in project
+    check tool result ((the number of JSON items in calls) = 0) reporting (the compact JSON form of calls)
+    free calls
+    set path to directory + "instantiated.dl"
+    set source to the test file contents at path
+    set lines to source split at "\n"
+    set calls to the verified calls from path containing source using server server in project
+    set expected to (
+            (the string form of "2|f x|0|a 32-bit integer\n2|f x|1|a 64-bit floating-point number\n") +
+            "4| f x|0|a 32-bit integer\n4| f x|1|a 64-bit floating-point number\n" +
+            "7| g 8|2|a 32-bit integer\n8| g 9|2|a 32-bit integer\n9| g 8.5|2|a 64-bit floating-point number\n" +
+            "10| h 8|3|a 32-bit integer\n11| h 8.5|3|a 64-bit floating-point number\n" +
+            "15| f x|0|a 32-bit integer\n16|f x|0|a 32-bit integer\n18| k 8|13|a 32-bit integer\n"
+        )
+    set actual to the string form of ""
+    loop index from 0 to (the number of JSON items in calls):
+        set call to the JSON value at index index in calls
+        set span to the JSON member named "range" in call
+        set row to (the JSON number named "line" in (the JSON member named "start" in span)) as an integer
+        set authored to the authored call from span in lines lines
+        set definition to the JSON member named "definition" in call
+        set location to the JSON member named "range" in definition
+        set origin to (the JSON number named "line" in (the JSON member named "start" in location)) as an integer
+        set resultType to the JSON text named "returnType" in call
+        set actual to actual + (formatted "{row}|{authored}|{origin}|{resultType}\n")
+    check tool result (actual = expected) reporting actual
+    free calls
+    free lines
+    set path to directory + "main.dl"
+    set source to the test file contents at path
+    set lines to source split at "\n"
+    set calls to the verified calls from path containing source using server server in project
+    set actual to the string form of ""
+    loop index from 0 to (the number of JSON items in calls):
+        set call to the JSON value at index index in calls
+        set definition to the JSON member named "definition" in call
+        if ((the JSON text named "returnType" in call) = "nothing") and ((the JSON text named "uri" in definition) ends with "/tests/lsp/commands.dl"):
+            set authored to the authored call from (the JSON member named "range" in call) in lines lines
+            set actual to (actual + authored) + "\n"
+    check tool result (actual = "get the sheep in the boat\nrow to the other side\n") reporting actual
+    free calls
+    free lines

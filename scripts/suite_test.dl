@@ -1,0 +1,9 @@
+import ../tests/release/release_test.dl
+import ./bounded_test.dl
+
+to get [the test runner block beginning with] {C string:opening} [ending before] {C string:closing} [in] {string:runner}:
+    set start to the index of opening in runner
+    check tool result (start >= 0) reporting (formatted "Missing test runner block: {opening}")
+    set end to the index of closing in runner starting at (start + (the length of opening))
+    check tool result (end > start) reporting (formatted "Missing end of test runner block: {closing}")
+    return the substring of runner from start spanning (end - start) bytes

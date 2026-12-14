@@ -1,0 +1,30 @@
+function set variable to value:
+    replacement:
+        @intrinsic("store", variable, value)
+
+function return value:
+    replacement:
+        @intrinsic("return", value)
+
+[a|] floating-point number means: @intrinsic("type", "float")
+
+{floating-point number:left} + {floating-point number:right} means: @intrinsic("add", left, right)
+
+function set the fragment color with a red channel of {floating-point number:red}, a green channel of {floating-point number:green}, a blue channel of {floating-point number:blue} and an alpha channel of {floating-point number:alpha}:
+    replacement:
+        @intrinsic("shader output", @intrinsic("construct", @intrinsic("vector", 4), red, green, blue, alpha))
+
+class:
+    patterns:
+        sample pair
+    members:
+        first, second
+
+a sample pair with first {floating-point number:first} and second {floating-point number:second} means: @intrinsic("construct", sample pair, first, second)
+
+to get the sum of {sample pair:pair}:
+    return pair's first + pair's second
+
+set pair to a sample pair with first 0.25 and second 0.75
+set value to the sum of pair
+set the fragment color with a red channel of value, a green channel of 0.0, a blue channel of 0.0 and an alpha channel of 1.0

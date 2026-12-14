@@ -1,0 +1,9 @@
+import lib/std.dl
+
+set allocation to @intrinsic("call", "libc", "malloc", a pointer, 512)
+set numbers to allocation as a pointer to a 64 bit integer
+set index to 0 as a 64 bit integer
+loop while index < 64:
+    @intrinsic("store at", numbers + index, index)
+    set index to index + 1
+@intrinsic("call", "pipeline_test", "consume", nothing, numbers)

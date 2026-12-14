@@ -1,0 +1,2 @@
+import ./resource.dl
+@intrinsic("discard", @intrinsic("size of", a resource))

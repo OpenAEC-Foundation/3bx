@@ -1,0 +1,3 @@
+import ./resource.dl
+@intrinsic("store", pointer, @intrinsic("cast", 4096, @intrinsic("add pointer depth", a resource)))
+@intrinsic("destroy at", pointer)

@@ -1,0 +1,13 @@
+class:
+    patterns:
+        a box
+    members:
+        value
+to consume {a box:box}: @intrinsic("discard", box)
+to touch: @intrinsic("discard", 1)
+touch
+@intrinsic("store", {integer box}, @intrinsic("construct", a box, 1))
+@intrinsic("store", {float box}, @intrinsic("construct", a box, 1.5))
+consume integer box
+@intrinsic("discard", the value of float box)
+@intrinsic("return", @intrinsic("subtract", the value of integer box, 1))

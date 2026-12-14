@@ -1,0 +1,18 @@
+import ./cache_eviction_test.dl
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+set active to the string form of "integer means: @intrinsic(\"type\", \"int\")\nexposed function preserved:\n    execute:\n        @intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"preserved\"))\n@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"puts\", integer, \"before\"))\n"
+set inactive to the string form of "to unused: @intrinsic(\"discard\", 1)\n@intrinsic(\"discard\", 0)\n"
+check recent entries in project for case "active" from active to (active with "\"before\"" replaced by "\"after\"")
+check recent entries in project for case "inactive" from inactive to (inactive with "\"discard\", 1" replaced by "\"discard\", 2")
+check recent entries in project for case "comment" from inactive to ("# comment\n" + inactive)
+check cache metadata in project
+write test file (project's entry) containing (the test file contents at (fixtures + "/two_functions.dl"))
+set cold to the test build of project cached true expecting success true
+check cache eviction in project
+remove test tree root

@@ -4,8 +4,10 @@
 #include "lsp/sourceFile.h"
 #include "pathUtils.h"
 #include "pattern/transformedPattern.h"
+#include "runProgram.h"
 #include "section/parseUtils.h"
 #include "sourceIdentity.h"
+#include "sourceLineBuilder.h"
 #include "sourcePackages.h"
 #include "sourcePreparation.h"
 #include "sourceSyntax.h"
@@ -183,9 +185,12 @@ static bool importSourceFile(
 		sourceFile->uri.empty() ? syntaxConfigForSourcePath(context, path) : syntaxConfigForSourceFile(context, sourceFile);
 
 	auto importLine = [&](CodeLine *line, std::optional<std::string_view> importPathView) {
-		if (importPathView) {
-			std::string_view importText = trimSourceIndent(line->rightTrimmedText);
-			// recursively import the file, replacing this line with the imported content
+		std::string_view importText = trimSourceIndent(line->rightTrimmedText);
+		const auto runDirective = importPathView ? std::nullopt : findRunDirective(importText, syntax);
+		if (importPathView || runDirective) {
+			auto argument = importPathView ? *importPathView : runDirective->filePath();
+			RunFileSystem runFiles(context);
+			lsp::FileSystem &files = runDirective ? static_cast<lsp::FileSystem &>(runFiles) : *context.fileSystem;
 			std::string importingDir =
 				std::filesystem::path(pathutil::toFilesystemPath(sourceFile->uri.empty() ? path : sourceFile->uri))
 					.parent_path()
@@ -193,17 +198,25 @@ static bool importSourceFile(
 			std::optional<PackageImport> packageImport;
 			bool packageHandled = false;
 			if (!resolvePackageImport(
-					std::string(*importPathView), sourceFile->uri.empty() ? path : sourceFile->uri, context, packageImport,
-					packageHandled, Range(line, *importPathView)
+					std::string(argument), sourceFile->uri.empty() ? path : sourceFile->uri, context, files, packageImport,
+					packageHandled, Range(line, argument)
 				))
 				return false;
 			ResolvedImport resolvedImport =
 				packageHandled ? ResolvedImport{packageImport->path, packageImport->root}
-							   : resolveImportPath(
-									 std::string(*importPathView), importingDir, activeResolutionRoot, context.fileSystem.get()
-								 );
+							   : resolveImportPath(std::string(argument), importingDir, activeResolutionRoot, &files);
 			const std::string &importPath = resolvedImport.path;
-			if (!importSourceFile(importPath, context, resolvedImport.root, purpose, Range(line, *importPathView))) {
+			if (runDirective) {
+				if (!prepareRunProgram(context, importPath, resolvedImport.root, Range(line, argument), purpose))
+					return false;
+				size_t keyword = runDirective->keyword.data() - line->fullText.data();
+				context.addSourceToken(Range(line, runDirective->keyword), ParseContext::SourceTokenKind::Keyword);
+				context.addSourceToken(Range(line, runDirective->argument), ParseContext::SourceTokenKind::String);
+				LogicalLineBuilder builder(context, *line);
+				builder.appendSource(0, keyword);
+				builder.appendSynthetic(runProgramCall(importPath), keyword);
+				line = builder.finish();
+			} else if (!importSourceFile(importPath, context, resolvedImport.root, purpose, Range(line, argument))) {
 				context.addDiagnostic(Diagnostic(
 					context, Diagnostic::Level::Error, "failed to import source file",
 					Range(
@@ -281,6 +294,8 @@ static bool importSourceFile(
 	return true;
 }
 
-bool loadSourceFiles(const std::string &path, ParseContext &context, SourceLoadPurpose purpose) {
-	return initializeSyntaxConfigs(context, path) && importSourceFile(path, context, "", purpose);
+bool loadSourceFiles(
+	const std::string &path, ParseContext &context, SourceLoadPurpose purpose, const std::string &resolutionRoot
+) {
+	return initializeSyntaxConfigs(context, path) && importSourceFile(path, context, resolutionRoot, purpose);
 }

@@ -1,0 +1,21 @@
+import ./tool_support.dl
+import lib/text.dl
+import lib/path.dl
+
+to get [the repository root]:
+    set command to a process command for "git"
+    add "rev-parse" as an argument to command
+    add "--show-toplevel" as an argument to command
+    run command and set result to it
+    require successful command result
+    return result's standard output trimmed
+
+to get [the native tool path for] {a value:input} [relative to] {string:root}:
+    set style to the native path style
+    check tool result (style succeeded) reporting (style's error message)
+    set resolved to the path obtained by resolving input against root using style's value
+    check tool result (resolved succeeded) reporting (resolved's error message)
+    return resolved's value
+
+to get [the resolved tool path for] {a value:input} [relative to] {string:root}:
+    return (the native tool path for input relative to root) with "\\" replaced by "/"

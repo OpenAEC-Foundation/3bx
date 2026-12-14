@@ -1,0 +1,153 @@
+import ./tool_test.dl
+import lib/path.dl
+
+class:
+    patterns: [a|] native ABI toolchain
+    members:
+        driver as a string
+        searchPath as a string
+
+to get [the ABI file] {a value:name} [in] {string:directory} [using] {path style:style}:
+    set joined to directory joined with name using style
+    check tool result (joined succeeded) reporting (joined's error message)
+    return joined's value
+
+to get [the native ABI toolchain for] {string:compiler} [using] {C string:language}:
+    set variable to "CC" if language = "C", else "CXX"
+    set explicit to the environment variable named variable
+    check tool result (explicit succeeded) reporting (explicit's error message)
+    set searchPath to the string form of ""
+    if (explicit was found) and (explicit's value is not empty):
+        set located to the executable named explicit's value
+        check tool result (located succeeded) reporting (located's error message)
+        check tool result (located was found) reporting (formatted "Explicit {variable} compiler is not executable: {explicit's value}")
+        return @intrinsic("construct", a native ABI toolchain, located's value, searchPath)
+    set style to the native path style
+    check tool result (style succeeded) reporting (style's error message)
+    set directory to the parent path of compiler using style's value
+    check tool result (directory succeeded) reporting (directory's error message)
+    set cache to directory's value + "/CMakeCache.txt"
+    set entry to the file system entry at cache
+    check tool result (entry lookup succeeded) reporting (entry's error message)
+    set candidate to the string form of ""
+    set toolRoot to the string form of ""
+    if entry is a regular file:
+        set lines to (the test file contents at cache) split at "\n"
+        set key to formatted "CMAKE_{language}_COMPILER:"
+        for each line in lines:
+            if (line starts with key) or (line starts with "DYNLEX_WINDOWS_TOOLCHAIN_ROOT:"):
+                set equals to the index of "=" in line
+                if equals >= 0:
+                    set value to (the substring of line from (equals + 1) spanning (line's length - (equals + 1)) bytes) trimmed
+                    if line starts with key: set candidate to value
+                    else: set toolRoot to value
+        free lines
+    if toolRoot is not empty:
+        set bin to the ABI file "bin" in toolRoot using (style's value)
+        for each name in ["libc++.dll", "libunwind.dll", "libwinpthread-1.dll"]:
+            set path to the ABI file name in bin using (style's value)
+            set dll to the file system entry at path
+            check tool result (dll lookup succeeded) reporting (dll's error message)
+            check tool result (dll is a regular file) reporting (formatted "Configured native toolchain is missing {path}")
+        set candidate to the ABI file ("cc.exe" if language = "C", else "c++.exe") in bin using (style's value)
+        set current to the environment variable named "PATH"
+        check tool result (current succeeded) reporting (current's error message)
+        set separator to the string form of (";" if the build target is Windows, else ":")
+        set paths to an empty list of string
+        append bin to paths
+        if current was found:
+            set items to current's value split at separator
+            for each item in items:
+                set path to item
+                if the build target is Windows: set path to item with "\\" replaced by "/"
+                if path != bin: append item to paths
+            free items
+        set searchPath to paths joined with separator
+        free paths
+    if candidate is not empty:
+        set selected to the executable named candidate
+        check tool result (selected succeeded) reporting (selected's error message)
+        if selected was found: return @intrinsic("construct", a native ABI toolchain, selected's value, searchPath)
+    check tool result false reporting (formatted "Cannot find the configured native {language} compiler for {compiler}, set {variable} explicitly")
+    return @intrinsic("construct", a native ABI toolchain, candidate, searchPath)
+
+to get [the native ABI result from] {process command:command} [using] {native ABI toolchain:chain}:
+    if chain's searchPath is not empty:
+        set environment variable "PATH" of command to chain's searchPath
+    return the test result from command
+
+to get [the unique ABI symbol starting with] {string:prefix} [containing] {C string:fragment} [in] {string:ir}:
+    set found to the string form of ""
+    set lines to ir split at "\n"
+    for each line in lines:
+        if line starts with "define ":
+            set marker to the index of " @" in line
+            if marker >= 0:
+                set start to marker + 2
+                set end to the index of "(" in line starting at start
+                if end > start:
+                    set name to the substring of line from start spanning (end - start) bytes
+                    if (name starts with prefix) and (name contains fragment):
+                        check tool result (found is empty) reporting (formatted "Multiple ABI symbols start with {prefix}")
+                        set found to name
+    free lines
+    check tool result (found is not empty) reporting (formatted "Missing ABI symbol starting with {prefix}")
+    return found
+
+to [add ABI alias] {C string:name} [for] {a value:prefix} [containing] {C string:fragment} [from] {string:ir} [to] {a pointer to a list:lines}:
+    set symbol to the unique ABI symbol starting with (the string form of prefix) containing fragment in ir
+    append (formatted "#define ABI_{name} \"{symbol}\"") to lines
+
+to get [the ABI header lines]:
+    set lines to an empty list of string
+    append "#define DYNLEX_STRINGIFY_IMPL(value) #value" to lines
+    append "#define DYNLEX_STRINGIFY(value) DYNLEX_STRINGIFY_IMPL(value)" to lines
+    append "#define DYNLEX_SYMBOL(name) DYNLEX_STRINGIFY(__USER_LABEL_PREFIX__) name" to lines
+    return lines
+
+class:
+    patterns: [a|] C ABI test suite
+    members:
+        compiler as a string
+        chain as a native ABI toolchain
+        root as a string
+        fixture as a string
+
+to get [the C ABI suite for] {C string:name}:
+    set args to the command line arguments
+    require condition (args' length = 2) reporting "Expected the project directory and compiler"
+    set project to the argument at 0 in args
+    set compiler to the absolute test executable for (the argument at 1 in args)
+    set chain to the native ABI toolchain for compiler using "C"
+    set root to the test directory
+    set fixture to project + "/tests/native/" + (the string form of name)
+    return @intrinsic("construct", a C ABI test suite, compiler, chain, root, fixture)
+
+to get [the unoptimized LLVM for] {C ABI test suite:suite}:
+    set output to suite's root + "/abi.ll"
+    set library to suite's fixture + "/library.dl"
+    require successful command (the native ABI result from (the test command for suite's compiler in suite's root with library, "--emit-llvm", "--no-main", "-O0", "-o" and output) using suite's chain)
+    return the test file contents at output
+
+to [exercise the C caller for] {C ABI test suite:suite} [with threads] {boolean:threads}:
+    set library to suite's fixture + "/library.dl"
+    set caller to suite's fixture + "/caller.c"
+    set object to suite's root + "/abi.o"
+    set program to suite's root + ("/caller.exe" if the build target is Windows, else "/caller")
+    for each level in ["-O0", "-O2", "-O3"]:
+        require successful command (the native ABI result from (the test command for suite's compiler in suite's root with library, "--emit-object", "--no-main", level, "-o" and object) using suite's chain)
+        set link to the test command for (suite's chain)'s driver in suite's root with "-O2", "-I", suite's root, caller, object, "-o" and program
+        if threads:
+            add "-std=c11" as an argument to link
+            add "-pthread" as an argument to link
+        require successful command (the native ABI result from link using suite's chain)
+        require successful command (the native ABI result from (the test command for program in suite's root) using suite's chain)
+
+to [reject ABI command] {process command:command} [expecting] {C string:expected} [in] {C ABI test suite:suite}:
+    set result to the native ABI result from command using suite's chain
+    set detail to result's standard output + result's standard error
+    check tool result ((result's exit code != 0) and (detail contains expected)) reporting (formatted "Expected {expected}, got {detail}")
+
+to [reject ABI fixture] {C string:name} [expecting] {C string:expected} [in] {C ABI test suite:suite}:
+    set input to suite's fixture + "/" + (the string form of name)
+    reject ABI command (the test command for suite's compiler in suite's root with input, "--emit-llvm", "-o" and (suite's root + "/rejected.ll")) expecting expected in suite

@@ -1,0 +1,92 @@
+import ./suite_test.dl
+import lib/time.dl
+
+to [wait for suite marker] {string:path} [within] {integer:seconds} [seconds]:
+    loop attempt from 0 to (100 * seconds):
+        if path is a regular file: return nothing
+        sleep for 10 milliseconds
+    check tool result (path is a regular file) reporting (formatted "Suite workers did not overlap while waiting for {path}")
+
+to [run scheduled suite worker] {string:name} [in] {string:root}:
+    set cacheStarted to root + "/data_declaration_cache-started"
+    set incrementalFinished to root + "/incremental-finished"
+    set dataFinished to root + "/data-finished"
+    if name = "build_arguments":
+        check tool result (cacheStarted is a regular file) reporting "Build argument checks did not follow the toolchain cases"
+        write test file (root + "/build-arguments-started") containing ""
+    else if name = "llvm_toolchain":
+        write test file (root + "/llvm-started") containing ""
+        wait for suite marker cacheStarted within 3 seconds
+    else if name = "incremental_compilation":
+        wait for suite marker (root + "/llvm-started") within 3 seconds
+        sleep for 200 milliseconds
+        write test file incrementalFinished containing ""
+    else:
+        check tool result (incrementalFinished is a regular file) reporting "Parallel work started before the incremental check finished"
+        if (name = "data_declaration_cache") or (name = "elf_binary_guard"):
+            write test file (root + "/" + name + "-started") containing ""
+            set other to "elf_binary_guard" if name = "data_declaration_cache", else "data_declaration_cache"
+            wait for suite marker (formatted "{root}/{other}-started") within 5 seconds
+            if name = "data_declaration_cache":
+                sleep for 200 milliseconds
+                write test file dataFinished containing ""
+        else:
+            check tool result (dataFinished is a regular file) reporting "Fixture workers started before the cache-edit check finished"
+
+to [run suite worker] {string:name} [for] {string:scenario} [in] {string:root}:
+    if scenario = "plan":
+        run scheduled suite worker name in root
+    else if scenario = "rendezvous":
+        if name = "auxiliary":
+            wait for suite marker (root + "/fixture-started") within 5 seconds
+            wait for suite marker (root + "/incremental-started") within 5 seconds
+            write test file (root + "/released") containing ""
+        else:
+            write test file (root + "/" + name + "-started") containing ""
+            wait for suite marker (root + "/released") within 5 seconds
+    else:
+        check tool result (scenario = "workers") reporting scenario
+        write test file (root + "/worker-" + name) containing ""
+        wait for suite marker (root + "/worker-one") within 5 seconds
+        wait for suite marker (root + "/worker-two") within 5 seconds
+
+set args to the command line arguments
+if args' length = 4:
+    require condition ((the argument at 0 in args) = "--worker") reporting "Unknown worker invocation"
+    run suite worker (the argument at 3 in args) for (the argument at 2 in args) in (the argument at 1 in args)
+    exit the program with status 0
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to (the argument at 0 in args) with "\\" replaced by "/"
+set root to the test directory with "\\" replaced by "/"
+set scripts to project + "/scripts"
+set source to the test file contents at (scripts + "/test.sh")
+set auxiliary to the test runner block beginning with "run_auxiliary_test() {\n" ending before "\n}\n" in source
+set toolchain to the test runner block beginning with "run_toolchain_checks() {\n" ending before "\n}\n" in source
+write test file (root + "/runner-functions.sh") containing (auxiliary + "\n}\n" + toolchain + "\n}\n")
+set plan to the test runner block beginning with "if [[ \"$suite\" == required ]]; then\n    start_test_group incremental " ending before "for group in base dependencies native; do" in source
+write test file (root + "/required-plan.sh") containing plan
+set self to the running executable path
+check tool result (self succeeded) reporting (self's error message)
+set executable to self's value with "\\" replaced by "/"
+set shell to the release test shell
+set joined to the string form of "17/12/"
+loop count from 0 to 6: set joined to joined + "completed output"
+for each scenario in ["schedule", "rendezvous", "crash", "workers", "statuses", "fixture-error", "cache-error", "toolchain-error"]:
+    set command to the test command for shell in root with (project + "/tests/native/suite/groups.sh"), root, executable, scripts and scenario
+    set result to the test result from command within 10 seconds
+    if scenario = "crash":
+        check result exited with 17
+    else:
+        require successful command result
+        if scenario = "schedule":
+            check result printed "6/0/0\n"
+        else if scenario = "rendezvous":
+            check result printed "6/2/3\nfixture output\nsecond line\nincremental output\nauxiliary output\nfailure:fixture with whitespace\nfailure:auxiliary\n"
+        else if scenario = "workers":
+            check result printed "6/2/2\ntwo output\none output\nfailure:two failure with whitespace\nfailure:one failure with whitespace\n"
+        else if scenario = "statuses":
+            check result printed "Testing incremental_compilation...\nTesting incremental_compilation...\n1/1/0\nfailure:incremental_compilation\n"
+            check tool result (result's standard error contains "(exit 1).\nfirst failure detail\nsecond failure detail\n") reporting (result's standard error)
+        else:
+            check result printed (joined + "\n")
+remove test tree root

@@ -1,0 +1,194 @@
+import ./cache_graph.dl
+
+to [check constraint lookup dependencies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/constraint_lookup_dependencies.dl"
+    set spellingCases to ["{left} [plus] {right}", "{left} [in] {right}", "[integer] [marker] {value}", "+ {value}", "{left} [weave|braid] {right}", "{left} ≤ {right}"]
+    set callCases to ["1 plus 2", "1 in 2", "integer marker 1", "+ (1)", "1 braid 2", "1 ≤ 2"]
+    loop caseIndex from 0 to 6:
+        set spelling to the string form of (the item at caseIndex in spellingCases)
+        set call to the string form of (the item at caseIndex in callCases)
+        set source to ("integer means: @intrinsic(\"type\", \"int\")\nfunction " + (the string form of spelling) + ":\n    execute:\n        @intrinsic(\"return\", 0)\nto consume {integer:value}: @intrinsic(\"discard\", value)\nconsume 1\n@intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"%d\\n\", (" + (the string form of call) + ")))\n")
+        write test file main containing source
+        check cached build (the cached build of main in project expecting success true) printed "0\n"
+        write test file main containing (source with "\"return\", 0" replaced by "\"return\", 1")
+        set edited to the checked build of main in project expecting success true
+        check cached build edited printed "1\n"
+        check tool result ((the build counter "constraint_probes_reused" for edited) >= 1) reporting (edited's statistics)
+        check tool result ((the build counter "constraint_probes_run" for edited) = 0) reporting (edited's statistics)
+        check tool result ((the build counter "constraint_values_reused" for edited) >= 1) reporting (edited's statistics)
+
+    set source to the test file contents at (fixtures + "/constraint_lookup_dependencies.dl")
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+    write test file main containing (source with "\"type\", \"int\"" replaced by "\"type\", \"float\"")
+    set affected to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_probes_run" for affected) >= 1) reporting "a changed type provider retained its old result"
+
+    set source to the test file contents at (fixtures + "/constraint_lookup_dependencies_2.dl")
+    write test file main containing source
+    set initial to the cached build of main in project expecting success true
+    write test file main containing (source + "function {left} [weave] {right}:\n    execute:\n        @intrinsic(\"return\", @intrinsic(\"variadic call\", \"libc\", \"printf\", integer, 1, \"weave%d\", left))\n")
+    set added to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_reused" for added) >= 1) reporting "an unrelated leading capture invalidated type constraints"
+    check tool result ((the build counter "constraint_probes_run" for added) = 0) reporting (added's statistics)
+    write test file main containing ((the test file contents at main) + "@intrinsic(\"discard\", 1 weave 2)\n")
+    set called to the checked build of main in project expecting success true
+    check cached build called printed "weave1"
+
+to [check constraint body dependencies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/constraint_body_dependencies.dl"
+    set source to the test file contents at (fixtures + "/constraint_body_dependencies.dl")
+    write test file main containing source
+    check cached build (the cached build of main in project expecting success true) printed "0\n"
+    write test file main containing (source with "\"return\", 0" replaced by "\"return\", 1")
+    set edited to the checked build of main in project expecting success true
+    check cached build edited printed "1\n"
+    check tool result ((the build counter "constraint_probes_reused" for edited) >= 1) reporting "a punctuation substring created a false type dependency"
+    check tool result ((the build counter "constraint_probes_run" for edited) = 0) reporting (edited's statistics)
+
+to [check constraint query units] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    for each dependentFirst in [false, true]:
+        set main to (root + "/" + (formatted "constraint_query_units_{dependentFirst}.dl"))
+        set dependent to (the string form of "to consume changed {changing type:value}: @intrinsic(\"discard\", value)\n")
+        set independent to (the string form of "to consume stable {stable type:value}: @intrinsic(\"discard\", value)\n")
+        set source to (("changing type means: @intrinsic(\"type\", \"int\", 32)\nstable type means: @intrinsic(\"type\", \"float\", 64)\n" + ((dependent + independent) if dependentFirst, else (independent + dependent))) + "consume changed (@intrinsic(\"cast\", @intrinsic(\"command line argument count\"), changing type))\nconsume stable 1.0\n")
+        write test file main containing source
+        set verified to the checked build of main in project expecting success true
+        for each width in [64, 32]:
+            write test file main containing (source with "\"int\", 32" replaced by (formatted "\"int\", {width}"))
+            set edited to the checked build of main in project expecting success true
+            check tool result ((the build counter "constraint_probes_reused" for edited) = 1) reporting "an earlier changed constraint invalidated an independent later query"
+            check tool result ((the build counter "constraint_values_reused" for edited) = 1) reporting (edited's statistics)
+            check tool result ((the build counter "constraint_expressions_reused" for edited) = 1) reporting (edited's statistics)
+            check tool result ((the build counter "constraint_probes_run" for edited) = 1) reporting (edited's statistics)
+
+to [check constraint signature dependencies] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/constraint_signature_dependencies.dl"
+    set source to the test file contents at (fixtures + "/constraint_signature_dependencies.dl")
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+    write test file main containing (source with "\"type\", \"int\", 32" replaced by "\"type\", \"bool\"")
+    set changed to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_values_reused" for changed) = 0) reporting (changed's statistics)
+
+to [check later pass constraint query] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/later_pass_constraint_query.dl"
+    set source to the test file contents at (fixtures + "/later_pass_constraint_query.dl")
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+    set projection to the payload named "all_function_projection" for build verified
+    set schedule to the JSON member named "constraint_probe_schedule" in projection
+    set passes to the JSON member named "passes" in schedule
+    check tool result ((the JSON number at index 0 in passes) > 1) reporting "Expected a deferred constraint query"
+    free projection
+    write test file main containing (source with "\"int\", 32)\nstable" replaced by "\"int\", 64)\nstable")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_values_reused" for edited) = 2) reporting "a later-pass query lost its independent completed result"
+    check tool result ((the build counter "constraint_probes_reused" for edited) = 2) reporting (edited's statistics)
+    check tool result ((the build counter "constraint_expressions_reused" for edited) = 2) reporting (edited's statistics)
+    check tool result ((the build counter "constraint_probes_run" for edited) = 1) reporting (edited's statistics)
+
+to [check constraint declaration edits] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/constraint_declaration_edits.dl"
+    set source to the test file contents at (fixtures + "/constraint_declaration_edits.dl")
+    write test file main containing source
+    set verified to the checked build of main in project expecting success true
+    set renamed to (source with "edited {changing type:value}: @intrinsic(\"discard\", value)" replaced by "edited {changing type:item}: @intrinsic(\"discard\", item)")
+    write test file main containing renamed
+    set changed to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_run" for changed) = 1) reporting (changed's statistics)
+    check tool result ((the build counter "constraint_values_reused" for changed) = 1) reporting "a parameter rename invalidated an unrelated declaration constraint"
+    set extra to (the string form of "to unused {stable type:unused}: @intrinsic(\"discard\", unused)\n")
+    write test file main containing (renamed with "to consume stable" replaced by (extra + "to consume stable"))
+    set added to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_run" for added) = 1) reporting (added's statistics)
+    check tool result ((the build counter "constraint_values_reused" for added) = 2) reporting "a new query shifted and invalidated existing constraint records"
+    write test file main containing renamed
+    set removed to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_run" for removed) = 0) reporting (removed's statistics)
+    check tool result ((the build flag "type_inference_reused" for removed) or ((the build counter "constraint_values_reused" for removed) = 2)) reporting (removed's statistics)
+    set lines to renamed split at "\n"
+    set kept to the string form of ""
+    for each line in lines:
+        if (line is not empty) and (not (line contains "consume edited")): add (line + "\n") to kept
+    free lines
+    write test file main containing kept
+    set removed to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_run" for removed) = 0) reporting (removed's statistics)
+    check tool result ((the build flag "type_inference_reused" for removed) or ((the build counter "constraint_values_reused" for removed) = 1)) reporting (removed's statistics)
+
+to [check constraint provider membership] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/constraint_provider_membership.dl"
+    set source to the test file contents at (fixtures + "/constraint_provider_membership.dl")
+    for each remove in [false, true]:
+        write test file main containing source
+        set initial to the cached build of main in project expecting success true
+        set changed to ((source with "integer means: @intrinsic(\"type\", \"int\", 32)\n" replaced by "") if remove, else (source + "function [integer]:\n    execute: @intrinsic(\"return\", @intrinsic(\"type\", \"float\", 64))\n"))
+        write test file main containing changed
+        set edited to the checked build of main in project expecting success false
+        check tool result ((the build counter "constraint_values_reused" for edited) = 1) reporting "provider membership changes invalidated an unrelated type query"
+        check tool result ((the build counter "constraint_probes_run" for edited) >= 1) reporting (edited's statistics)
+
+to [check constraint provider visibility] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/constraint_provider_visibility.dl"
+    set helper to root + "/constraint_private_provider.dl"
+    write test file helper containing "to marker: @intrinsic(\"discard\", 0)\n"
+    write test file main containing (the test file contents at (fixtures + "/constraint_provider_visibility.dl.in"))
+    set initial to the cached build of main in project expecting success true
+    write test file helper containing ((the test file contents at helper) + "local function [integer]:\n    execute: @intrinsic(\"return\", @intrinsic(\"type\", \"float\", 64))\n")
+    set edited to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_run" for edited) = 0) reporting (edited's statistics)
+    check tool result ((the build counter "constraint_values_reused" for edited) = 1) reporting "a hidden file-local provider invalidated a query in another file"
+
+to [check unbound constraint argument] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/unbound_constraint_argument.dl"
+    set source to the test file contents at (fixtures + "/unbound_constraint_argument.dl")
+    write test file main containing source
+    set failed to the checked build of main in project expecting success false
+    check tool result ((failed's diagnostics) contains "Unknown variable: missing") reporting "Unbound constraint argument failed"
+    set repeated to the cached build of main in project expecting success false
+    check tool result (the build flag "frontend_reused" for repeated) reporting (repeated's statistics)
+    check equivalent test builds repeated and failed
+    write test file main containing (source + "missing means: 32\n")
+    set fixedValue to the checked build of main in project expecting success true
+
+    set labelCases to ["intrinsic", "helper"]
+    set expressionCases to ["@intrinsic(\"type of\", {missing})", "type for {missing}"]
+    loop caseIndex from 0 to 2:
+        set label to the string form of (the item at caseIndex in labelCases)
+        set expression to the string form of (the item at caseIndex in expressionCases)
+        set main to (root + "/" + (formatted "unbound_explicit_constraint_{label}.dl"))
+        set source to ("type for amount means: @intrinsic(\"type\", \"int\", amount)\nto consume {" + (the string form of expression) + ":value}: @intrinsic(\"discard\", value)\n")
+        for each name in ["missing", "absent"]:
+            write test file main containing (source with "missing" replaced by name)
+            set failed to the checked build of main in project expecting success false
+            check tool result ((failed's diagnostics) contains (formatted "Unknown variable: {name}")) reporting "Unbound constraint argument failed"
+            set repeated to the cached build of main in project expecting success false
+            check tool result (the build flag "frontend_reused" for repeated) reporting (repeated's statistics)
+            check equivalent test builds repeated and failed
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check constraint lookup dependencies in project with fixtures
+check constraint body dependencies in project with fixtures
+check constraint query units in project with fixtures
+check constraint signature dependencies in project with fixtures
+check later pass constraint query in project with fixtures
+check constraint declaration edits in project with fixtures
+check constraint provider membership in project with fixtures
+check constraint provider visibility in project with fixtures
+check unbound constraint argument in project with fixtures
+remove test tree root

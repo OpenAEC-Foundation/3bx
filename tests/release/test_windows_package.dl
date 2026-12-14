@@ -1,0 +1,60 @@
+import ./release_test.dl
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the project directory"
+set project to the argument at 0 in args
+set root to the test directory
+set checkout to root + "/signing checkout"
+set stage to root + "/transferred payload & % !"
+set build to root + "/packaging build"
+set output to root + "/output"
+set unpacked to root + "/unpacked"
+make test directory checkout
+make test directory unpacked
+require successful command (the test result from (the test command for "cmake" in root with "-E", "copy_directory", (project + "/cmake") and (checkout + "/cmake")))
+copy release test file (the string form of "metadata/VERSION") from project to checkout
+copy release test file (the string form of "metadata/WINDOWS_INSTALLER_UPGRADE_CODES") from project to checkout
+
+set names to "bin/dynlex.exe|lib/dynlex/runtime.a|share/dynlex/lib/space & % !.dl" split at "|"
+set contents to "compiler runtime library" split at " "
+set style to the native path style
+check tool result (style succeeded) reporting (style's error message)
+loop index from 0 to (the length of names):
+    set path to stage + "/" + (the item at index in names)
+    set parent to the parent path of path using style's value
+    check tool result (parent succeeded) reporting (parent's error message)
+    create a directory tree at parent's value and set directories to it
+    check tool result (directories succeeded) reporting (directories' error message)
+    write test file path containing (the item at index in contents)
+set command to the test command for "cmake" in root with "-S", (checkout + "/cmake/windows-installer"), "-B", build, "-G", "Ninja", "-DCMAKE_SYSTEM_NAME=Windows", ("-DDYNLEX_WINDOWS_STAGE=" + stage) and "-DDYNLEX_WINDOWS_ARCHITECTURE=arm64"
+require successful command (the test result from command)
+set config to build + "/CPackConfig.cmake"
+set settings to the test file contents at config
+for each expected in ["set(CPACK_WIX_ARCHITECTURE \"arm64\")", "set(CPACK_WIX_SIZEOF_VOID_P \"8\")"]:
+    check tool result (settings contains expected) reporting (formatted "Missing CPack setting {expected}")
+check tool result (not (settings contains "C:/a/dynlex")) reporting "The package configuration contains the runner's checkout path"
+set command to the test command for "cpack" in root with "--config", config, "-G", "TGZ", "-B", output, "-D" and "CPACK_PACKAGE_FILE_NAME=payload"
+require successful command (the test result from command)
+set archive to output + "/payload.tar.gz"
+require successful command (the test result from (the test command for "cmake" in unpacked with "-E", "tar", "xf" and archive))
+set listing to the test result from (the test command for "cmake" in unpacked with "-E", "tar", "tf" and archive)
+require successful command listing
+set lines to listing's standard output split at "\n"
+set found to an empty list of string
+for each line in lines:
+    if line is not empty:
+        set file to the file system entry at (unpacked + "/" + line)
+        check tool result (file lookup succeeded) reporting (file's error message)
+        if file is a regular file:
+            check tool result (line starts with "payload/") reporting line
+            set name to the substring of line from 8 spanning (line's length - 8) bytes
+            check tool result ((names contains name) and (found does not contain name)) reporting line
+            append name to found
+            set index to the index of name in names
+            check tool result ((the test file contents at (unpacked + "/" + line)) = (the item at index in contents)) reporting line
+check tool result ((the length of found) = (the length of names)) reporting (listing's standard output)
+free found
+free lines
+free contents
+free names
+remove test tree root

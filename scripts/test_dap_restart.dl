@@ -1,0 +1,90 @@
+import ./dap_client.dl
+
+to [write debug program] {string:source} [marking] {C string:marker}:
+    set program to formatted "@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"creat\", @intrinsic(\"type\", \"int\", 32), \"{marker}\", 384))\n"
+    add "@intrinsic(\"discard\", @intrinsic(\"call\", \"libc\", \"sleep\", @intrinsic(\"type\", \"int\", 32), 60))\n" to program
+    write test file source containing program
+
+to get [the debug child of] {string:pid}:
+    set deadline to (the monotonic milliseconds) + 5000
+    loop while (the monotonic milliseconds) < deadline:
+        set path to formatted "/proc/{pid}/task/{pid}/children"
+        open the file at path for streaming reads and set stream to it
+        check tool result (stream succeeded) reporting (stream's error message)
+        read up to 1024 bytes from stream and set chunk to it
+        check tool result (chunk succeeded) reporting (chunk's error message)
+        set text to chunk's data trimmed
+        if text is not empty:
+            check tool result (not (text contains " ")) reporting (formatted "Unexpected children of {pid}: {text}")
+            return text
+        sleep for 10 milliseconds
+    check tool result false reporting (formatted "No child of {pid}")
+    return the string form of ""
+
+to [require debug process] {string:pid} [gone]:
+    set entry to the file system entry at ("/proc/" + pid)
+    check tool result (entry was absent) reporting (formatted "Debug process {pid} survived")
+
+to get [the restarted debug program for] {a pointer to a DAP client:client} [under] {string:debugger} [waiting for] {string:marker}:
+    set stopped to the DAP stop for client within 5000 milliseconds
+    set reason to the JSON text named "reason" in (the JSON member named "body" in stopped)
+    check tool result (reason = "breakpoint") reporting (the compact JSON form of stopped)
+    free stopped
+    set pid to the debug child of debugger
+    send DAP request "continue" with (a JSON object containing [JSON number "threadId" is 1]) using client
+    set deadline to (the monotonic milliseconds) + 5000
+    loop while (not (marker is a regular file)) and (the monotonic milliseconds < deadline):
+        sleep for 10 milliseconds
+    check tool result (marker is a regular file) reporting (formatted "Missing {marker}")
+    return pid
+
+set args to the command line arguments
+set compiler to the absolute test executable for (the argument at 0 in args)
+set root to the test directory
+set source to root + "/debug program.dl"
+write debug program source marking "first"
+set command to the test command for compiler in root with "--dap"
+set environment variable "XDG_CACHE_HOME" of command to (root + "/cache")
+set state to the DAP client for command
+set client to the address of state
+set adapter to the string form of (the process identifier of state's wire's child)
+set init to the DAP reply to "initialize" with (a JSON object containing [JSON text "adapterID" is "dynlex"]) using client
+check tool result (the JSON boolean named "supportsRestartRequest" in (the JSON member named "body" in init)) reporting "Restart unsupported"
+free init
+set launch to a JSON object containing [JSON text "program" is source, JSON text "cwd" is root]
+send DAP request "launch" with (a copy of JSON node launch) using client
+set debugger to the debug child of adapter
+set points to the DAP breakpoints for source at 1 on (the string form of "") using client
+check tool result (the JSON boolean named "verified" in (the JSON value at index 0 in points)) reporting "Unverified breakpoint"
+free points
+send DAP request "configurationDone" with (a new JSON value of kind the JSON object kind) using client
+set first to the restarted debug program for client under debugger waiting for (root + "/first")
+write debug program source marking "second"
+set restart to a JSON object containing [JSON child "arguments" is launch]
+send DAP request "restart" with (a copy of JSON node restart) using client
+set second to the restarted debug program for client under debugger waiting for (root + "/second")
+require debug process first gone
+check tool result ((the debug child of adapter) = debugger) reporting "Restart replaced GDB"
+write test file source containing "unmatchable debug restart expression\n"
+set failure to the DAP reply to "restart" with (a copy of JSON node restart) expecting false using client
+check tool result ((the JSON text named "message" in failure) contains "Compilation failed") reporting (the compact JSON form of failure)
+free failure
+require debug process second gone
+write debug program source marking "third"
+send DAP request "restart" with restart using client
+set third to the restarted debug program for client under debugger waiting for (root + "/third")
+send DAP request "disconnect" with (a JSON object containing [JSON flag "terminateDebuggee" is true]) using client
+require debug process third gone
+require debug process debugger gone
+open the directory at root and set listing to it
+check tool result (listing succeeded) reporting (listing's error message)
+set scanning to true
+loop while scanning:
+    read the next directory entry from listing and set entry to it
+    check tool result (entry lookup succeeded) reporting (entry's error message)
+    if entry was absent: set scanning to false
+    else: check tool result (not (entry's name ends with ".debug_bin")) reporting (entry's name)
+wait up to 2000 milliseconds for state's wire's child and set status to it
+check tool result ((status reports completion) and (status's exit code = 0)) reporting "DAP did not exit"
+close DAP client client
+remove test tree root

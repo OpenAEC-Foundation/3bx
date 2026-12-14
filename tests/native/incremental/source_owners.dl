@@ -1,0 +1,4 @@
+to get spare seed:
+    @intrinsic("return", seed)
+to runner: @intrinsic("discard", 0)
+runner

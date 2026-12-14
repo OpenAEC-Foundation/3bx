@@ -1,0 +1,5 @@
+integer means: @intrinsic("type", "int")
+function [advance] {integer:value}:
+    execute:
+        @intrinsic("return", @intrinsic("add", value, 1))
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "%d\n", advance 1))

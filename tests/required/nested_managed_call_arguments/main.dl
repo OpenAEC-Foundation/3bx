@@ -1,0 +1,12 @@
+integer means: @intrinsic("type", "int", 32)
+class:
+    patterns: box
+    members: number as integer
+    retain: @intrinsic("return")
+    release:
+        @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", integer, 1, "release %d\n", the number of @intrinsic("lifecycle value")))
+wrapped value means: @intrinsic("construct", box, value)
+to get combined left with right:
+    @intrinsic("return", wrapped @intrinsic("add", the number of left, the number of right))
+pair left and right means: combined left with right
+@intrinsic("store", held, pair (wrapped 1) and (pair (wrapped 2) and (wrapped 3)))

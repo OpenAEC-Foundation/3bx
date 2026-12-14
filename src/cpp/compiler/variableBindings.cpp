@@ -50,28 +50,44 @@ static Section *visibleExplicitVariableSection(Section *section, const std::stri
 }
 
 static Section *highestImplicitVariableSection(
-	Section *section, const std::string &name,
+	Section *section, const VariableBindingUnit &unit,
 	const std::unordered_map<Section *, VariableReference *> &earliestImplicitSectionReferences
 ) {
 	Section *highest = section;
 	Section *functionScope = enclosingVariableFunctionScope(section);
-	bool declaredGlobalHere = functionDeclaresGlobalName(functionScope, name);
+	bool declaredGlobalHere = functionDeclaresGlobalName(functionScope, unit.name);
 	// Lifecycle bodies can declare locals directly in the function scope.
 	// Include that scope, but do not let its own references escape to a parent.
 	for (Section *ancestor = section; ancestor; ancestor = ancestor->parent) {
 		if (earliestImplicitSectionReferences.contains(ancestor))
 			highest = ancestor;
+		// Implicit replacement locals belong to the expansion. Explicit outer
+		// declarations were resolved separately, and globals share storage.
+		if (ancestor->isFlex && !unit.global)
+			break;
 		if (!declaredGlobalHere && ancestor == functionScope)
 			break;
 	}
 	return highest;
 }
 
+static bool isReplacementReference(const VariableReference *reference) {
+	for (Section *scope = reference->range.section(); scope; scope = scope->parent) {
+		if (scope->isFlex)
+			return true;
+	}
+	return false;
+}
+
 static void materializeVariableGroup(
 	const std::string &name, Section *highestSection, std::vector<VariableReference *> &groupReferences, bool isGlobal,
 	VariableReference *definition
 ) {
-	bool groupIsGlobal = isGlobal && !enclosingVariableFunctionScope(highestSection);
+	// A top-level declaration captured by a replacement can also be read
+	// when that replacement expands inside a separately emitted function.
+	bool captured = !highestSection->parent && !highestSection->dataVariableDeclarations.contains(name) &&
+					std::ranges::any_of(groupReferences, isReplacementReference);
+	bool groupIsGlobal = captured || (isGlobal && !enclosingVariableFunctionScope(highestSection));
 
 	auto existingDefinition = highestSection->variableDefinitions.find(name);
 	if (existingDefinition != highestSection->variableDefinitions.end() && existingDefinition->second != definition) {
@@ -130,7 +146,7 @@ static std::vector<VariableBindingGroup> evaluateBindings(const VariableBindingU
 	}
 	std::unordered_map<Section *, Section *> implicitOwners;
 	for (const auto &[section, _] : earliest)
-		implicitOwners.emplace(section, highestImplicitVariableSection(section, unit.name, earliest));
+		implicitOwners.emplace(section, highestImplicitVariableSection(section, unit, earliest));
 	std::map<Section *, size_t> indices;
 	std::vector<VariableBindingGroup> groups;
 	for (VariableReference *reference : unit.references) {

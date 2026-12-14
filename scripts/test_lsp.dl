@@ -1,0 +1,124 @@
+import ./test_lsp_call_colors.dl
+import ./test_lsp_call_expressions.dl
+import ./test_lsp_completions.dl
+import ./test_lsp_concurrent_stdio.dl
+import ./test_lsp_config.dl
+import ./test_lsp_constant_modifiers.dl
+import ./test_lsp_cursor_commit.dl
+import ./test_lsp_declaration_shorthands.dl
+import ./test_lsp_file_identity.dl
+import ./test_lsp_function_pattern_stage.dl
+import ./test_lsp_hover_instances.dl
+import ./test_lsp_hover_markup.dl
+import ./test_lsp_import_definitions.dl
+import ./test_lsp_import_snapshots.dl
+import ./test_lsp_incremental_comments.dl
+import ./test_lsp_incremental_config.dl
+import ./test_lsp_incremental_matching.dl
+import ./test_lsp_instantiation_labels.dl
+import ./test_lsp_matcher_source_identity.dl
+import ./test_lsp_message_config.dl
+import ./test_lsp_nested_completions.dl
+import ./test_lsp_return_type_quick_fix.dl
+import ./test_lsp_source_reads.dl
+import ./test_lsp_symbols.dl
+import ./test_lsp_tcp_startup.dl
+import ./test_lsp_unicode.dl
+import ./test_lsp_unique_grouping.dl
+
+set args to the command line arguments
+require condition (2 <= args' length <= 3) reporting "Expected the project directory, language server, and an optional test name"
+set project to the argument at 0 in args
+set server to the argument at 1 in args
+set selection to the string form of ""
+if args' length = 3:
+    set selection to the argument at 2 in args
+set ran to false
+if (selection is empty) or (selection = "associativity"):
+    test editor associativity server in project
+    set ran to true
+if (selection is empty) or (selection = "call_colors"):
+    test editor call colors server in project
+    set ran to true
+if (selection is empty) or (selection = "call_expressions"):
+    test editor call expressions server in project
+    set ran to true
+if (selection is empty) or (selection = "completions"):
+    test editor completions server in project
+    set ran to true
+if (selection is empty) or (selection = "concurrent_stdio"):
+    test editor concurrent stdio server in project
+    set ran to true
+if (selection is empty) or (selection = "config"):
+    test editor config server in project
+    set ran to true
+if (selection is empty) or (selection = "constant_modifiers"):
+    test editor constant modifiers server in project
+    set ran to true
+if (selection is empty) or (selection = "cursor_commit"):
+    test editor cursor commit server in project
+    set ran to true
+if (selection is empty) or (selection = "declaration_shorthands"):
+    test editor declaration shorthands server in project
+    set ran to true
+if (selection is empty) or (selection = "file_identity"):
+    test editor file identity server in project
+    set ran to true
+if (selection is empty) or (selection = "function_pattern_stage"):
+    test editor function pattern stage server in project
+    set ran to true
+if (selection is empty) or (selection = "hover_instances"):
+    test editor hover instances server in project
+    set ran to true
+if (selection is empty) or (selection = "hover_markup"):
+    test editor hover markup server in project
+    set ran to true
+if (selection is empty) or (selection = "import_definitions"):
+    test editor file definitions server in project
+    set ran to true
+if (selection is empty) or (selection = "import_snapshots"):
+    test editor import snapshots server in project
+    set ran to true
+if (selection is empty) or (selection = "incremental_comments"):
+    test editor incremental comments with server server
+    set ran to true
+if (selection is empty) or (selection = "incremental_config"):
+    test editor incremental config server in project
+    set ran to true
+if (selection is empty) or (selection = "incremental_matching"):
+    test editor incremental matching server in project
+    set ran to true
+if (selection is empty) or (selection = "instantiation_labels"):
+    test editor instantiation labels server in project
+    set ran to true
+if (selection is empty) or (selection = "matcher_source_identity"):
+    test editor source provider edits with server server checking syntax false
+    set ran to true
+if (selection is empty) or (selection = "message_config"):
+    test editor message config server in project
+    set ran to true
+if (selection is empty) or (selection = "nested_completions"):
+    test editor nested completions server in project
+    set ran to true
+if (selection is empty) or (selection = "parsed_products"):
+    test editor source provider edits with server server checking syntax true
+    set ran to true
+if (selection is empty) or (selection = "return_type_quick_fix"):
+    test editor return conversion server in project
+    set ran to true
+if (selection is empty) or (selection = "source_reads"):
+    test editor source reads server in project
+    set ran to true
+if (selection is empty) or (selection = "symbols"):
+    test editor symbols server in project
+    set ran to true
+if (selection is empty) or (selection = "tcp_startup"):
+    test editor TCP startup server in project
+    set ran to true
+if (selection is empty) or (selection = "unicode"):
+    test editor Unicode server in project
+    set ran to true
+if (selection is empty) or (selection = "unique_grouping"):
+    test editor unique grouping server in project
+    set ran to true
+check tool result ran reporting (formatted "Unknown language-server test {selection}")

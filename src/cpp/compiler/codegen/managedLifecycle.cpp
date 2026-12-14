@@ -164,22 +164,11 @@ bool releaseManagedValue(ParseContext &context, const DataType &type, llvm::Valu
 	return applyManagedLifecycle(context, type, value, false);
 }
 
-Section *currentFunctionLifetimeSection(ParseContext &context) {
-	if (!context.currentCodegenInstantiation)
-		return context.mainSection;
-	requireCompilerInvariant(
-		context.currentCodegenInstantiation->body && context.currentCodegenInstantiation->body->sourceSection,
-		"generated function has no inferred source section"
-	);
-	return context.currentCodegenInstantiation->body->sourceSection;
-}
-
 static void
-registerManagedStorage(ParseContext &context, llvm::Value *address, const DataType &type, Section *ownerSection, bool global) {
+trackManagedStorage(ParseContext &context, llvm::Value *address, const DataType &type, Section *ownerSection, bool global) {
 	requireCompilerInvariant(address != nullptr, "managed storage registration requires an address");
 	requireCompilerInvariant(typeHasManagedLifecycle(type), "unmanaged storage was registered for cleanup");
 	requireCompilerInvariant(findManagedStorage(context, address) == nullptr, "managed storage was registered twice");
-	requireCompilerInvariant(global != static_cast<bool>(ownerSection), "managed storage ownership is inconsistent");
 	auto &builder = static_cast<llvm::IRBuilder<> &>(*context.llvmBuilder);
 	llvm::Value *initializedAddress = nullptr;
 	if (global) {
@@ -202,11 +191,18 @@ registerManagedStorage(ParseContext &context, llvm::Value *address, const DataTy
 }
 
 void registerManagedStorage(ParseContext &context, llvm::Value *address, const DataType &type, Section *ownerSection) {
-	registerManagedStorage(context, address, type, ownerSection, false);
+	requireCompilerInvariant(ownerSection != nullptr, "managed local storage requires an owning section");
+	trackManagedStorage(context, address, type, ownerSection, false);
+}
+
+void registerManagedTemporaryStorage(ParseContext &context, llvm::Value *address, const DataType &type) {
+	// The call releases its arguments after every argument and the call have completed.
+	// An inner expansion of the same source section can finish during argument evaluation.
+	trackManagedStorage(context, address, type, nullptr, false);
 }
 
 void registerManagedGlobalStorage(ParseContext &context, llvm::Value *address, const DataType &type) {
-	registerManagedStorage(context, address, type, nullptr, true);
+	trackManagedStorage(context, address, type, nullptr, true);
 }
 
 void initializeManagedStorage(ParseContext &context, llvm::Value *address, const DataType &type, llvm::Value *ownedValue) {
@@ -254,16 +250,20 @@ bool releaseManagedTemporaryStorage(ParseContext &context, llvm::Value *address)
 	return true;
 }
 
-bool releaseManagedStorageForSection(ParseContext &context, Section *ownerSection) {
+bool releaseManagedStorageForSection(ParseContext &context, Section *ownerSection, size_t firstLocal) {
 	requireCompilerInvariant(ownerSection != nullptr, "managed storage cleanup requires an owning source section");
-	for (size_t index = context.managedLocalStorage.size(); index-- > 0;) {
-		if (context.managedLocalStorage[index].ownerSection == ownerSection &&
-			!releaseInitializedStorage(context, context.managedLocalStorage[index]))
+	// Nested expansions of the same flex share a source section. Only the
+	// current expansion's suffix can end here. Published subjects may live longer.
+	auto &locals = context.managedLocalStorage;
+	requireCompilerInvariant(firstLocal <= locals.size(), "managed section lost enclosing storage");
+	for (size_t index = locals.size(); index-- > firstLocal;) {
+		if (locals[index].ownerSection == ownerSection && !releaseInitializedStorage(context, locals[index]))
 			return false;
 	}
-	std::erase_if(context.managedLocalStorage, [ownerSection](const ParseContext::ManagedStorageState &storage) {
+	auto end = std::remove_if(locals.begin() + firstLocal, locals.end(), [ownerSection](const auto &storage) {
 		return storage.ownerSection == ownerSection;
 	});
+	locals.erase(end, locals.end());
 	return true;
 }
 

@@ -1,0 +1,12 @@
+import ./fixture_tests.dl
+set root to the test directory
+for each defaultLimit in [10, 20]:
+    check tool result ((the compile timeout in root defaulting to defaultLimit) = defaultLimit) reporting "Wrong default budget"
+set path to root + "/compile_timeout_seconds.txt"
+for each text in ["1\n", "60\n", "300\r\n"]:
+    write test file path containing text
+    check tool result ((the compile timeout in root defaulting to 20) = (the decimal integer in (the string form of text))) reporting text
+for each text in ["", "0", "-1", "301", "99999999999999999", "1.5", " 60", "01", "abc", "60\n20"]:
+    write test file path containing text
+    check tool result ((the compile timeout in root defaulting to 20) = 0) reporting (formatted "Accepted '{text}'")
+remove test tree root

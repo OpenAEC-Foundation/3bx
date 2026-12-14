@@ -1,0 +1,235 @@
+import ./inference_cache_test.dl
+
+to [check blocked constraint storage in] {an incremental test project:project}:
+    set main to project's directory + "/blocked_constraint_storage.dl"
+    set names to ["cycle aa", "cycle ab", "cycle ac", "cycle ad"]
+    set source to the string form of ""
+    for each name in names:
+        add ((the string form of name) + " {" + name + " 1:value} means: @intrinsic(\"type\", \"int\", 32)\n") to source
+    add "to unused: @intrinsic(\"discard\", 0)\n" to source
+    write test file main containing source
+    set failed to the checked build of main in project expecting success false
+    set program to the manifest path for build failed
+    set manifest to the cache document at (program with "program-" replaced by "errors-")
+    set state to the JSON member named "constraint_state" in manifest
+    set keys to the JSON member named "payload_keys" in state
+    set key to the JSON text named "all_function_projection" in keys
+    free manifest
+    set prefix to the cache records of kind "payload" for build failed
+    set projection to the structured cache payload at (prefix + key + ".entry")
+    set schedule to the JSON member named "constraint_probe_schedule" in projection
+    set items to the JSON member named "items" in schedule
+    check tool result (items' length = (the length of names)) reporting "Missing blocked constraint probes"
+    set roots to the JSON member named "roots" in schedule
+    set total to 0
+    loop index from 0 to (roots' length):
+        set group to the JSON value at index index in roots
+        add (the number of JSON items in group) to total
+    check tool result (total <= (3 * (the length of names))) reporting "Too many roots for independent blocked probes"
+    free projection
+    write test file main containing (source with "\"discard\", 0" replaced by "\"discard\", 1")
+    set repeated to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_probes_run" for repeated) = 0) reporting (repeated's statistics)
+    write test file main containing (source with "cycle aa {cycle aa 1:value}" replaced by "cycle aa {value}")
+    set repaired to the checked build of main in project expecting success false
+
+to [check partial constraint products] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    for each brokenFirst in [false, true]:
+        set main to (root + "/" + (formatted "partial_constraints_{brokenFirst}.dl"))
+        set healthy to (the string form of "to healthy {good type:value}: @intrinsic(\"discard\", value)\n")
+        set broken to (the string form of "to broken {bad type:value}: @intrinsic(\"discard\", value)\n")
+        set source to (("good type means: @intrinsic(\"type\", \"int\", 32)\nbad type means: 0\n" + ((broken + healthy) if brokenFirst, else (healthy + broken))) + "healthy 1\nto unused: @intrinsic(\"discard\", 0)\n")
+        write test file main containing source
+        set failed to the checked build of main in project expecting success false
+        check tool result ((the build counter "constraint_probes_run" for failed) = (1 if brokenFirst, else 2)) reporting (failed's statistics)
+
+        set edited to (source with "\"discard\", 0" replaced by "\"discard\", 2")
+        write test file main containing edited
+        set repeated to the checked build of main in project expecting success false
+        check tool result ((the build counter "constraint_probes_run" for repeated) = 0) reporting "an unrelated edit repeated a completed or failed constraint query"
+        check tool result ((the build counter "constraint_values_reused" for repeated) = (0 if brokenFirst, else 1)) reporting (repeated's statistics)
+        check tool result ((the build counter "constraint_probes_reused" for repeated) = (1 if brokenFirst, else 2)) reporting (repeated's statistics)
+
+        set fixedSource to (edited with "bad type means: 0" replaced by "bad type means: @intrinsic(\"type\", \"int\", 32)")
+        write test file main containing fixedSource
+        set corrected to the checked build of main in project expecting success true
+        check tool result ((the build counter "constraint_probes_run" for corrected) = (2 if brokenFirst, else 1)) reporting "correcting one query repeated an independent completed constraint"
+        check tool result ((the build counter "constraint_values_reused" for corrected) = (0 if brokenFirst, else 1)) reporting (corrected's statistics)
+
+        write test file main containing edited
+        set brokenAgain to the checked build of main in project expecting success false
+        check tool result ((the build counter "constraint_probes_run" for brokenAgain) = 1) reporting (brokenAgain's statistics)
+        set changedHealthy to (edited with "\"int\", 32" replaced by "\"int\", 64")
+        write test file main containing changedHealthy
+        set stillBroken to the checked build of main in project expecting success false
+        check tool result ((the build counter "constraint_probes_run" for stillBroken) = (0 if brokenFirst, else 1)) reporting (stillBroken's statistics)
+
+to [check partial constraint later pass] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/partial_constraints_later_pass.dl"
+    set source to the test file contents at (fixtures + "/partial_constraint_later_pass.dl")
+    write test file main containing source
+    set failed to the checked build of main in project expecting success false
+    write test file main containing (source with "\"return\", 0" replaced by "\"return\", @intrinsic(\"type\", \"int\", 32)")
+    set corrected to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_values_reused" for corrected) = 3) reporting (corrected's statistics)
+
+    # Only the repaired query probes: it first defers until its provider's
+    # constraint is installed, then succeeds in the second pass.
+    check tool result ((the build counter "constraint_probes_run" for corrected) = 2) reporting (corrected's statistics)
+
+to [check partial constraint context] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set folder to (root + "/partial_constraint_context")
+    make test directory folder
+    set main to folder + "/main.dl"
+    set config to folder + "/config.dl"
+    set source to the test file contents at (fixtures + "/partial_constraint_context.dl")
+    set wording to the test file contents at (fixtures + "/partial_constraint_context_2.dl")
+    write test file main containing source
+    write test file config containing wording
+    set failed to the cached build of main in project expecting success false
+    check tool result ((failed's diagnostics) contains "First constraint wording") reporting "Partial constraint context failed"
+    write test file config containing (wording with "First" replaced by "Second")
+    set changed to the checked build of main in project expecting success false
+    check tool result ((changed's diagnostics) contains "Second constraint wording") reporting "Partial constraint context failed"
+    check tool result (the build flag "frontend_reused" for changed) reporting (changed's statistics)
+    check tool result ((the build counter "constraint_probes_run" for changed) = 0) reporting (changed's statistics)
+    check tool result ((the build counter "objects_built" for changed) = 0) reporting (changed's statistics)
+    check tool result ((the build counter "link_ms" for changed) = 0) reporting (changed's statistics)
+
+    set edited to ("to earlier: @intrinsic(\"discard\", 0)\n" + source)
+    write test file main containing edited
+    set moved to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_probes_run" for moved) = 0) reporting (moved's statistics)
+    check tool result ((moved's diagnostics) contains "Second constraint wording") reporting "Partial constraint context failed"
+
+    write test file main containing (edited + "to invalid {broken:name:extra}: @intrinsic(\"discard\", 1)\n")
+    set earlierFailure to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_probes_run" for earlierFailure) = 0) reporting (earlierFailure's statistics)
+    write test file main containing (edited with "\"discard\", 0" replaced by "\"discard\", 1")
+    set recovered to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_probes_run" for recovered) = 0) reporting "an intervening parse error discarded unaffected constraint products"
+
+to [check partial constraint class] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/partial_constraint_class.dl"
+    set source to the test file contents at (fixtures + "/partial_constraint_class.dl")
+    write test file main containing source
+    set failed to the checked build of main in project expecting success false
+    write test file main containing (source with "\"int\", 32" replaced by "\"int\", 64")
+    set wider to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_probes_run" for wider) = 1) reporting (wider's statistics)
+    check tool result ((the build counter "constraint_probes_reused" for wider) = 1) reporting (wider's statistics)
+    write test file main containing ((the test file contents at main) with "broken type means: 0" replaced by "broken type means: integer")
+    set corrected to the checked build of main in project expecting success true
+    check cached build corrected printed "8\n"
+    check tool result ((the build counter "constraint_probes_run" for corrected) = 1) reporting (corrected's statistics)
+    check tool result ((the build counter "constraint_values_reused" for corrected) = 1) reporting (corrected's statistics)
+    write test file main containing source
+    set brokenAfterNative to the checked build of main in project expecting success false
+    write test file main containing (source with "broken type means: 0" replaced by "broken type means: integer")
+    set narrower to the checked build of main in project expecting success true
+    check cached build narrower printed "4\n"
+
+to [check partial constraint cycle] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/partial_constraint_cycle.dl"
+    set source to the test file contents at (fixtures + "/partial_constraint_cycle.dl")
+    write test file main containing source
+    set failed to the checked build of main in project expecting success false
+    set edited to (source with "\"discard\", 0" replaced by "\"discard\", 1")
+    write test file main containing edited
+    set repeated to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_probes_run" for repeated) = 0) reporting (repeated's statistics)
+
+    # A cycle is established by a complete pass, after every independent
+    # constraint has had its ordinary opportunity to report an error.
+    set independent to (edited + "to broken {0:value}: @intrinsic(\"discard\", value)\n")
+    write test file main containing independent
+    set addedFailure to the checked build of main in project expecting success false
+    write test file main containing (independent with "\"discard\", 1" replaced by "\"discard\", 2")
+    set repeatedFailure to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_probes_run" for repeatedFailure) = 0) reporting (repeatedFailure's statistics)
+
+    # An independent successful query can add another pass. Previously
+    # blocked queries remain blocked until one of their inputs changes.
+    write test file main containing (independent with "{0:value}" replaced by "{@intrinsic(\"type\", \"int\", 32):value}")
+    set addedSuccess to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_probes_run" for addedSuccess) = 1) reporting (addedSuccess's statistics)
+    write test file main containing (edited with "right {left 1:value}" replaced by "right {value}")
+    set corrected to the checked build of main in project expecting success true
+
+to [check partial constraint import] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/partial_constraint_import.dl"
+    set helper to root + "/partial_constraint_provider.dl"
+    write test file helper containing "broken type means: 0\n"
+    write test file main containing (the test file contents at (fixtures + "/partial_constraint_import.dl.in"))
+    set initial to the checked build of main in project expecting success false
+    remove test file helper
+    set missing to the checked build of main in project expecting success false
+    check source diagnostic replay of (the cached build of main in project expecting success false)
+    write test file helper containing "broken type means: 1\n"
+    set edited to the checked build of main in project expecting success false
+    check tool result ((the build counter "constraint_probes_run" for edited) = 1) reporting (edited's statistics)
+    check tool result ((the build counter "constraint_values_reused" for edited) = 1) reporting (edited's statistics)
+    write test file helper containing "broken type means: @intrinsic(\"type\", \"int\", 32)\n"
+    set corrected to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_probes_run" for corrected) = 1) reporting (corrected's statistics)
+    check tool result ((the build counter "constraint_values_reused" for corrected) = 1) reporting (corrected's statistics)
+
+to [check failed constraint frontend] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/failed_constraint_frontend.dl"
+    set source to the test file contents at (fixtures + "/failed_constraint_frontend.dl")
+    write test file main containing source
+    set failed to the checked build of main in project expecting success false
+    set edited to (source with "to edited: @intrinsic(\"discard\", 0)" replaced by "to edited: @intrinsic(\"discard\", 1)")
+    write test file main containing edited
+    set repeated to the checked build of main in project expecting success false
+    check tool result ((the build counter "classification_units_reused" for repeated) > 0) reporting "a constraint failure discarded completed frontend query products"
+    check tool result ((the build counter "constraint_probes_run" for repeated) = 0) reporting (repeated's statistics)
+    write test file main containing (edited with "to stable value: @intrinsic(\"discard\", value)" replaced by "to stable value: @intrinsic(\"discard\", 0)")
+    set reclassified to the checked build of main in project expecting success false
+    write test file main containing ((the test file contents at main) with "to broken {0:value}" replaced by "to broken {integer:value}")
+    set noLongerAParameter to the checked build of main in project expecting success false
+
+to [check constraint diagnostic publication] in {an incremental test project:project} [with] {string:fixtures}:
+    set root to project's directory
+    set main to root + "/constraint_diagnostic_publication.dl"
+    set source to the test file contents at (fixtures + "/constraint_diagnostic_publication.dl")
+    write test file main containing source
+    set initialBuild to the checked build of main in project expecting success true
+    check tool result ((the occurrence count of "Warning:" in output (initialBuild's diagnostics)) = 1) reporting "Constraint diagnostic publication failed"
+    write test file main containing (source with "\"discard\", 0" replaced by "\"discard\", 1")
+    set changed to the checked build of main in project expecting success true
+
+    set first to (the string form of "to first {tested type:value}: @intrinsic(\"discard\", value)\n")
+    set second to (the string form of "to second {tested type:value}: @intrinsic(\"discard\", value)\n")
+    set shared to ((source with "to consume {tested type:value}: @intrinsic(\"discard\", value)\n" replaced by (first + second)) with "consume 1\n" replaced by "second 1\n")
+    set shared to (shared with "@intrinsic(\"discard\", tested type)\n" replaced by "")
+    write test file main containing shared
+    set initialShared to the checked build of main in project expecting success true
+    check tool result ((the occurrence count of "Warning:" in output (initialShared's diagnostics)) = 1) reporting "Constraint diagnostic publication failed"
+    write test file main containing (shared with first replaced by (the string form of ""))
+    set removed to the checked build of main in project expecting success true
+    check tool result ((the build counter "constraint_values_reused" for removed) = 1) reporting (removed's statistics)
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental/edits"
+set compiler to the absolute test executable for (the argument at 1 in args)
+set root to the test directory
+set project to the incremental test project in root for compiler named "main" at "-O0"
+check partial constraint products in project with fixtures
+check partial constraint later pass in project with fixtures
+check partial constraint context in project with fixtures
+check partial constraint class in project with fixtures
+check partial constraint cycle in project with fixtures
+check partial constraint import in project with fixtures
+check failed constraint frontend in project with fixtures
+check constraint diagnostic publication in project with fixtures
+check blocked constraint storage in project
+remove test tree root

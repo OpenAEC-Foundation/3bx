@@ -1,0 +1,11 @@
+integer means: @intrinsic("type", "int")
+to changed message:
+    @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, message))
+exposed function callback:
+    execute:
+        changed "argument"
+to arrange callback:
+    @intrinsic("discard", @intrinsic("call", "libc", "atexit", integer, @intrinsic("function", "callback")))
+to stable: @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "stable"))
+arrange callback
+stable

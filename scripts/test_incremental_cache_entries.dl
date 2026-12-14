@@ -1,0 +1,13 @@
+import ./tool_test.dl
+
+set args to the command line arguments
+if args' length != 1:
+    write "Expected a project directory.\n" to standard error
+    exit the program with status 2
+set project to the argument at 0 in args
+set name to "dynlex_incremental_cache_entry_test.exe" if the build target is Windows, else "dynlex_incremental_cache_entry_test"
+set executable to the absolute test executable for (formatted "{project}/build/{name}")
+set root to the test directory
+set result to the test result from (the test command for executable in project with root)
+remove test tree root
+require successful command result

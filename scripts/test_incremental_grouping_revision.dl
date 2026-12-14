@@ -1,0 +1,48 @@
+import ./tool_test.dl
+
+# The first call publishes a grouping through a speculative caller. The edited
+# second caller requests the same invocation in an ambiguity-checked context.
+set args to the command line arguments
+check tool result (args' length = 1) reporting "Expected the compiler path"
+set compiler to the absolute test executable for (the argument at 0 in args)
+set directory to the test directory
+set main to directory + "/main.dl"
+set program to directory + ("/result.exe" if the build target is Windows, else "/result")
+set definitions to (
+        (the string form of "integer means: @intrinsic(\"type\", \"int\", 32)\n") +
+        "to get wrapped {integer:value}:\n    @intrinsic(\"return\", @intrinsic(\"add\", value, 10))\n" +
+        "to get {integer:value} flipped:\n    @intrinsic(\"return\", @intrinsic(\"multiply\", value, 2))\n" +
+        "to get inner {integer:value}:\n    @intrinsic(\"return\", wrapped value flipped)\n" +
+        "to get primed {integer:value}:\n    @intrinsic(\"return\", wrapped inner value flipped)\n" +
+        "to get measured {integer:value}:\n    @intrinsic(\"return\", RESULT)\n"
+    )
+set show to the string form of "@intrinsic(\"variadic call\", \"libc\", \"printf\", @intrinsic(\"type\", \"nothing\"), 1, \"%d\\n\", CALL @intrinsic(\"command line argument count\"))\n"
+set uses to (show with "CALL" replaced by "primed") + (show with "CALL" replaced by "measured")
+loop level from 0 to 2:
+    set flag to "-O0" if level = 0, else "-O2"
+    set cache to formatted "{directory}/cache-{level}"
+    loop edit from 0 to 4:
+        set addition to edit mod 3
+        set expression to the string form of "inner value"
+        if addition > 0: set expression to formatted "@intrinsic(\"add\", inner value, {addition})"
+        write test file main containing ((definitions with "RESULT" replaced by expression) + uses)
+        set output and diagnostics to the string form of ""
+        loop pass from 0 to 2:
+            set command to the test command for compiler in directory with main, flag, "-o" and program
+            if pass = 0:
+                add "--cache-dir" as an argument to command
+                add cache as an argument to command
+            else:
+                add "--no-incremental" as an argument to command
+            set compiled to the test result from command
+            require successful command compiled
+            set ran to the test result from (the test command for program in directory)
+            check ran exited with 0
+            check ran printed (formatted "60\n{20 + addition}\n")
+            if pass = 0:
+                set output to compiled's standard output
+                set diagnostics to compiled's standard error
+            else:
+                check tool result (compiled's standard output = output) reporting (compiled's standard output)
+                check tool result (compiled's standard error = diagnostics) reporting (compiled's standard error)
+remove test tree directory

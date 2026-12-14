@@ -1,0 +1,214 @@
+import ./tool_test.dl
+import lib/sort.dl
+import lib/path.dl
+import lib/regex.dl
+import lib/json_edit.dl
+
+# Scan identifiers and punctuation separately. Keep the byte positions so
+# member declarations, line starts and constructor qualifiers remain visible.
+to get [identifier start] {integer:code}:
+    return ((65 <= code <= 90) or (97 <= code <= 122)) or (code = 95)
+
+to get [identifier byte] {integer:code}:
+    return (identifier start code) or (48 <= code <= 57)
+
+to get [the source byte at] {integer:position} [in] {string:source}:
+    if (position < 0) or (position >= source's length): return 0
+    return (the character at position in source) as an integer
+
+to get [the next token in] {string:source} [from] {integer:offset}:
+    set cursor to offset
+    loop while (cursor < source's length) and ((the character at cursor in source) is an ASCII whitespace character):
+        increment cursor
+    return cursor
+
+to get [the identifier in] {string:source} [at] {integer:start}:
+    set end to start
+    if identifier start (the source byte at start in source):
+        loop while identifier byte (the source byte at end in source): increment end
+    return the substring of source from start spanning (end - start) bytes
+
+to get [valid camel case] {string:name}:
+    set first to the source byte at 0 in name
+    return (name is not empty) and (not (65 <= first <= 90)) and (not (name contains "_"))
+
+to get [valid Pascal case] {string:name}:
+    set first to the source byte at 0 in name
+    return (name is not empty) and (not (97 <= first <= 122)) and (not (name contains "_"))
+
+to get [the named type after] {string:keyword} [at] {integer:start} [in] {string:source}:
+    set position to the next token in source from start
+    set name to the identifier in source at position
+    if (keyword = "enum") and (name = "class"):
+        set position to the next token in source from (position + name's length)
+        set name to the identifier in source at position
+    set end to the next token in source from (position + name's length)
+    set marker to the source byte at end in source
+    if (marker = 123) or (marker = 58): return name
+    return the string form of ""
+
+to get [basic variable type] {string:word}:
+    for each name in ["int", "bool", "float", "double", "char", "size_t", "ssize_t", "unsigned", "signed", "long", "short", "void"]:
+        if word = name: return true
+    if not (word ends with "_t"): return false
+    return word matches the regular expression described by "^u?int[0-9]+_t$"
+
+to [collect variable after] {string:word} [at] {integer:start} [in] {string:source} [into] {a pointer to a list:names}:
+    set position to the next token in source from start
+    if word = "const":
+        if not (identifier start (the source byte at position in source)): return nothing
+        loop while (identifier byte (the source byte at position in source)) or ((the source byte at position in source) = 58):
+            increment position
+        if (the source byte at position in source) = 60:
+            set close to the index of ">" in source starting at position
+            if close < 0: return nothing
+            set position to close + 1
+        set position to the next token in source from position
+        if not ((the source byte at position in source) is one of 38 and 42): return nothing
+    if (the source byte at position in source) is one of 38 and 42:
+        set position to the next token in source from (position + 1)
+    set name to the identifier in source at position
+    if name is empty: return nothing
+    set end to the next token in source from (position + name's length)
+    set marker to the source byte at end in source
+    if (marker is one of 61, 59, 44, 41 and 93) or ((marker = 91) and (word != "const") and (word != "auto")):
+        append name to names
+
+to get [the signature ending in a body from] {integer:opening} [in] {string:source}:
+    set closing to the index of ")" in source starting at opening
+    if closing < 0: return false
+    set position to the next token in source from (closing + 1)
+    for each modifier in ["const", "override", "noexcept"]:
+        set word to the identifier in source at position
+        if word = modifier:
+            set position to the next token in source from (position + word's length)
+            if (word = "noexcept") and ((the source byte at position in source) = 40):
+                set end to the index of ")" in source starting at position
+                if end < 0: return false
+                set position to the next token in source from (end + 1)
+    return (the source byte at position in source) = 123
+
+to get [function definition] {string:name} [at] {integer:start} [in] {string:source}:
+    if (name = "main") or (name starts with "operator") or (valid camel case name): return false
+    set opening to the next token in source from (start + name's length)
+    if (the source byte at opening in source) != 40: return false
+    if not (the signature ending in a body from opening in source): return false
+    set previous to start - 1
+    set qualified to ((the source byte at previous in source) = 58) and ((the source byte at (previous - 1) in source) = 58)
+    if qualified:
+        set owner to previous - 2
+        loop while identifier byte (the source byte at owner in source): decrement owner
+        set prefix to the identifier in source at (owner + 1)
+        if prefix = name: return false
+    else if not ((the source byte at previous in source) is an ASCII whitespace character):
+        return false
+    set cursor to previous
+    set typed to false
+    loop while cursor >= 0:
+        set code to the source byte at cursor in source
+        if (code = 10) and typed: return true
+        if identifier byte code: set typed to true
+        else if not ((code is an ASCII whitespace character) or (code is one of 60, 62, 58, 44, 42 and 38)): return false
+        decrement cursor
+    return typed
+
+to [add convention violation] {string:detail} [to] {a pointer to a JSON value:violations}:
+    set text to a new JSON value of kind the JSON text kind
+    set text's text to detail
+    add text to the JSON array violations
+
+to [check type names in] {a pointer to a list:names} [as] {C string:category} [reporting to] {a pointer to a JSON value:violations}:
+    for each name in names:
+        if not (valid Pascal case name): add convention violation (formatted "{category} '{name}' should be PascalCase") to violations
+
+to [collect unique names from] {a pointer to a list:names} [into] {a pointer to a list:unique}:
+    for each name in names:
+        if not (unique contains name): append name to unique
+
+to get [the convention violations at] {string:path}:
+    set violations to a new JSON value of kind the JSON array kind
+    read the file at path and set read to it
+    if read failed:
+        add convention violation (formatted "Could not read file: {read's error message}") to violations
+        return violations
+    set source to read's contents
+    set style to the native path style
+    set file to the filename of path using style's value
+    check tool result (file succeeded) reporting (file's error message)
+    set filename to file's value
+    set structures to an empty list of string
+    set classes to an empty list of string
+    set enums to an empty list of string
+    set automatic to an empty list of string
+    set references to an empty list of string
+    set basic to an empty list of string
+    set functions to an empty list of string
+    set namespaces to an empty list of boolean
+    set namespaceBrace to the negative of 1
+    set depth and cursor to 0
+    set lines to 1
+    loop while cursor < source's length:
+        set code to the source byte at cursor in source
+        if identifier start code:
+            set word to the identifier in source at cursor
+            set start to cursor
+            add (word's length) to cursor
+            if word = "namespace":
+                set position to the next token in source from cursor
+                set name to the identifier in source at position
+                if name is not empty: set namespaceBrace to the next token in source from (position + name's length)
+            if (depth = 0) and ((word = "struct") or (word = "class") or (word = "enum")):
+                set name to the named type after word at cursor in source
+                if name is not empty:
+                    if word = "struct": append name to structures
+                    else if word = "class": append name to classes
+                    else: append name to enums
+            if word = "auto": collect variable after word at cursor in source into automatic
+            else if word = "const": collect variable after word at cursor in source into references
+            else if basic variable type word: collect variable after word at cursor in source into basic
+            if function definition word at start in source: append word to functions
+        else:
+            if code = 10: increment lines
+            if code = 123:
+                append (cursor = namespaceBrace) to namespaces
+                if cursor != namespaceBrace: increment depth
+            else if (code = 125) and (not (namespaces is empty)):
+                remove the last item from namespaces and set wasNamespace to it
+                if not wasNamespace: decrement depth
+            increment cursor
+    free namespaces
+    if lines > 1000: add convention violation (formatted "File has {lines} lines (max 1000 allowed)") to violations
+    set stem to the substring of filename from 0 spanning (the suffix offset in filename filename) bytes
+    if not (valid camel case stem): add convention violation (formatted "File name '{filename}' should be camelCase") to violations
+    set types to an empty list of string
+    collect unique names from structures into types
+    collect unique names from classes into types
+    collect unique names from enums into types
+    set count to the length of types
+    set joined to types joined with ", "
+    if (path ends with ".h") or (path ends with ".hpp"):
+        if count > 1: add convention violation (formatted "Header has {count} types (only 1 allowed): {joined}") to violations
+    else if count > 0:
+        add convention violation (formatted "Source file has {count} type definitions (none allowed): {joined}") to violations
+    check type names in structures as "Struct" reporting to violations
+    check type names in classes as "Class" reporting to violations
+    check type names in enums as "Enum" reporting to violations
+    free structures
+    free classes
+    free enums
+    set variables to an empty list of string
+    collect unique names from automatic into variables
+    collect unique names from references into variables
+    collect unique names from basic into variables
+    free automatic
+    free references
+    free basic
+    for each name in variables:
+        if name's length = 1: add convention violation (formatted "Variable '{name}' is too short (use descriptive names)") to violations
+        else if not (valid camel case name): add convention violation (formatted "Variable '{name}' should be camelCase") to violations
+    for each name in functions:
+        if not (types contains name): add convention violation (formatted "Function '{name}' should be camelCase") to violations
+    free variables
+    free types
+    free functions
+    return violations

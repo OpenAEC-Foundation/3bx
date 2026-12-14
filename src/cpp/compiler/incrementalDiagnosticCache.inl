@@ -194,13 +194,19 @@ std::optional<std::string> renderCachedDiagnostics(
 }
 
 void recordSemanticSources(Json &result, RecordingFileSystem &files, const ParseContext &context) {
+	std::set<std::string> previousRunInputs;
+	if (context.mainSourceFile || !result.contains("run_inputs"))
+		result["run_inputs"] = context.runInputPaths;
+	else
+		result.at("run_inputs").get_to(previousRunInputs);
+	const auto &runInputs = context.mainSourceFile ? context.runInputPaths : previousRunInputs;
 	result["comment_prefixes"] =
 		Json{{"builtin", context.builtinSyntax.commentPrefix}, {"project", context.projectSyntax.commentPrefix}};
 	result["configuration_files"] = files.configurationObservations;
 	result["syntax_structure"] =
 		Json::array({context.builtinSyntax.nonMessageIdentity, context.projectSyntax.nonMessageIdentity});
 	for (auto &[path, observation] : result["files"].items()) {
-		if (observation.is_null() || fs::path(path).extension() != ".dl")
+		if (observation.is_null() || fs::path(path).extension() != ".dl" || runInputs.contains(path))
 			continue;
 		lsp::SourceFile *file = files.cachedFile(path);
 		if (!file)

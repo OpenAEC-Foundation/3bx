@@ -1,0 +1,26 @@
+import ./llvm_test.dl
+
+set lines to the unoptimized LLVM lines for the supplied fixture
+set functions to 0
+set inside to false
+set locals, subjects and flags to 0
+loop index from 0 to (the length of lines):
+    set line to the item at index in lines
+    if (line starts with "define internal void @") and (line contains "lifecycle_allocation_probe"):
+        set inside to true
+        increment functions
+        set locals, subjects and flags to 0
+    else if inside:
+        if line starts with "}":
+            check tool result (locals = 1 and subjects = 0 and flags = 1) reporting (formatted "Lifecycle function allocated {locals} locals, {subjects} subjects and {flags} flags")
+            set inside to false
+        else:
+            set instruction to line trimmed
+            if whether LLVM instruction instruction allocates "%temporary" with suffix " = alloca ":
+                increment locals
+            if whether LLVM instruction instruction allocates "%subject" with suffix " = alloca ":
+                increment subjects
+            if whether LLVM instruction instruction allocates "%managed_initialized" with suffix " = alloca i1":
+                increment flags
+free lines
+check tool result (functions = 2 and not inside) reporting (formatted "Expected two probe lifecycle functions, found {functions}")

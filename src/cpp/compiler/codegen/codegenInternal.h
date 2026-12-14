@@ -68,13 +68,13 @@ llvm::Value *generateStringConstant(ParseContext &context, const std::string &va
 bool managedExpressionResultIsOwned(ParseContext &context, Expression *expression);
 bool retainManagedValue(ParseContext &context, const DataType &type, llvm::Value *value);
 bool releaseManagedValue(ParseContext &context, const DataType &type, llvm::Value *value);
-Section *currentFunctionLifetimeSection(ParseContext &context);
 void registerManagedStorage(ParseContext &context, llvm::Value *address, const DataType &type, Section *ownerSection);
+void registerManagedTemporaryStorage(ParseContext &context, llvm::Value *address, const DataType &type);
 void registerManagedGlobalStorage(ParseContext &context, llvm::Value *address, const DataType &type);
 void initializeManagedStorage(ParseContext &context, llvm::Value *address, const DataType &type, llvm::Value *ownedValue);
 bool storeManagedValue(ParseContext &context, llvm::Value *address, const DataType &type, llvm::Value *ownedValue);
 bool releaseManagedTemporaryStorage(ParseContext &context, llvm::Value *address);
-bool releaseManagedStorageForSection(ParseContext &context, Section *ownerSection);
+bool releaseManagedStorageForSection(ParseContext &context, Section *ownerSection, size_t firstLocal);
 bool emitManagedFunctionReturn(ParseContext &context, llvm::Value *value = nullptr);
 bool finalizeManagedFunctionReturn(ParseContext &context);
 bool releaseAllManagedStorage(ParseContext &context);

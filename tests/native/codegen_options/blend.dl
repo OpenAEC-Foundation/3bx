@@ -1,0 +1,5 @@
+import lib/std.dl
+
+exposed function blend {floating-point number:left} with {floating-point number:right}:
+    execute:
+        return left * right + left

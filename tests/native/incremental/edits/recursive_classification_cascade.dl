@@ -1,0 +1,6 @@
+to alpha value:
+    @intrinsic("discard", value)
+    beta value
+to beta value:
+    alpha value
+@intrinsic("discard", 0)

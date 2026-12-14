@@ -1,0 +1,9 @@
+import lib/shader.dl
+
+to get number bounded between zero and one:
+    set result to number
+    clamp result between 0.0 and 1.0
+    return result
+
+set shade to the shader time bounded between zero and one
+set the fragment color with a red channel of 0.0, a green channel of shade, a blue channel of 0.0 and an alpha channel of 1.0

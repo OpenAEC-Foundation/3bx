@@ -1,0 +1,190 @@
+import ./incremental_artifact_test.dl
+import ./cache_eviction_test.dl
+
+to [check product restoration for] {an incremental test project:project} [writing] {string:target} [at] {string:path} [against] {an incremental test build:expected}:
+    set root to project's directory
+    set llvm to project's flags contains "--emit-llvm"
+    for each damaged in [false, true]:
+        if damaged: write test file path containing "damaged output\n"
+        else: remove test tree path
+        set restored to the cached artifact of project writing target
+        set stats to the statistics for test build restored
+        check tool result (the JSON boolean named "frontend_reused" in stats) reporting (restored's statistics)
+        if llvm:
+            check tool result ((the counter "llvm_outputs_restored" in test statistics stats) = 1) reporting (restored's statistics)
+            check tool result ((the counter "codegen_and_link_ms" in test statistics stats) = 0) reporting (restored's statistics)
+        else:
+            for each key in ["objects_built", "link_ms"]:
+                check tool result ((the counter key in test statistics stats) = 0) reporting (restored's statistics)
+            check tool result ((the counter "objects_reused" in test statistics stats) = 1) reporting (restored's statistics)
+        free stats
+        compare emitted artifacts restored and expected for LLVM false
+    set alternate to root + ("/alternate.ll" if llvm, else "/alternate.o")
+    set moved to the cached artifact of project writing alternate
+    compare emitted artifacts moved and expected for LLVM false
+    set stats to the statistics for test build moved
+    if llvm: check tool result (the JSON boolean named "frontend_reused" in stats) reporting (moved's statistics)
+    set reuse to "llvm_outputs_restored" if llvm, else "objects_reused"
+    check tool result ((the counter reuse in test statistics stats) = 1) reporting (moved's statistics)
+    free stats
+    delete cached product using manifest (the manifest path for build expected) for LLVM llvm
+    remove test tree path
+    set rebuilt to the cached artifact of project writing target
+    compare emitted artifacts rebuilt and expected for LLVM false
+    set stats to the statistics for test build rebuilt
+    check tool result (the JSON boolean named "frontend_reused" in stats) reporting (rebuilt's statistics)
+    set built to "llvm_outputs_built" if llvm, else "objects_built"
+    check tool result ((the counter built in test statistics stats) = 1) reporting (rebuilt's statistics)
+    free stats
+    loop index from 0 to 2:
+        set streamed to the cached artifact of project writing "-"
+        compare emitted artifacts streamed and expected for LLVM false
+        if not llvm:
+            set stats to the statistics for test build streamed
+            check tool result ((the counter "objects_reused" in test statistics stats) = 1) reporting (streamed's statistics)
+            free stats
+
+to [check LLVM frontend reuse for] {an incremental test project:project} [writing] {string:path}:
+    set warm to the cached artifact of project writing path
+    set stats to the statistics for test build warm
+    check tool result (the JSON boolean named "frontend_reused" in stats) reporting (warm's statistics)
+    free stats
+
+to [check alternative LLVM modes for] {an incremental test project:project} [writing] {string:path} [from] {an incremental test build:previous}:
+    set root to project's directory
+    check LLVM frontend reuse for project writing path
+    set executable to root + ("/program.exe" if the build target is Windows, else "/program")
+    set command to the test command for (project's compiler) in root with (project's entry), "-O0", "--cache-dir", (root + "/cache"), "--incremental-stats", "-o" and executable
+    set compiled to the test result from command within 120 seconds
+    require successful command compiled
+    set native to the incremental build with errors (compiled's standard error) and product (the string form of "")
+    check tool result ((the manifest path for build native) != (the manifest path for build previous)) reporting "Native output used LLVM cache entry"
+    set executed to the raw test result from (the test command for executable in root) sending (the string form of "A") within 10 seconds
+    require successful command executed
+    check tool result (((executed's standard output) with "\r\n" replaced by "\n") = "69 75\n") reporting (executed's standard output)
+    check LLVM frontend reuse for project writing path
+    set definitions to the incremental test project in root for (project's compiler) named "definitions" at "-O0 --emit-llvm"
+    write test file (definitions' entry) containing "to get identity item:\n    @intrinsic(\"return\", item)\n"
+    set library to definitions
+    set library's flags to library's flags + " --no-main"
+    set standalone to the checked artifact of library writing (root + "/library.ll")
+    set ordinary to the checked artifact of definitions writing (root + "/definitions.ll")
+    check tool result ((the manifest path for build standalone) != (the manifest path for build ordinary)) reporting "Library and executable have identical cache entries"
+    for each expectMain in [false, true]:
+        set product to ordinary if expectMain, else standalone
+        set lines to product's output split at "\n"
+        set found to false
+        for each line in lines:
+            if (line starts with "define ") and (line contains "@main("): set found to true
+        free lines
+        check tool result (found = expectMain) reporting (product's output)
+    check LLVM frontend reuse for project writing path
+
+to [check artifact warnings in] {an incremental test project:project} [using] {string:fixtures} [writing] {string:target}:
+    set root to project's directory
+    set llvm to project's flags contains "--emit-llvm"
+    set flags to project's flags with " --no-main" replaced by ""
+    set warning to the incremental test project in root for (project's compiler) named "warning" at flags
+    write test file (warning's entry) containing (the test file contents at (fixtures + "/product_warning.dl"))
+    set config to root + "/config.dl"
+    set messages to the string form of "dynlex options:\n    messages:\n        explicit parameter ambiguity: \"First warning for {parameter}\"\n"
+    write test file config containing messages
+    set first to the checked artifact of warning writing target
+    check tool result (first's diagnostics contains "First warning for value") reporting (first's diagnostics)
+    set path to target if llvm, else (root + "/warning.o")
+    set timestamp to the product timestamp at path
+    write test file config containing (messages with "First" replaced by "Second")
+    set changed to the checked artifact of warning writing target
+    check tool result (changed's diagnostics contains "Second warning for value") reporting (changed's diagnostics)
+    check tool result (changed's output = first's output) reporting "Warning change altered product"
+    check tool result ((the product timestamp at path) = timestamp) reporting path
+    set stats to the statistics for test build changed
+    check tool result (the JSON boolean named "frontend_reused" in stats) reporting (changed's statistics)
+    if llvm:
+        for each key in ["llvm_outputs_built", "llvm_outputs_restored", "codegen_and_link_ms"]:
+            check tool result ((the counter key in test statistics stats) = 0) reporting (changed's statistics)
+    else:
+        for each key in ["objects_built", "objects_reused"]:
+            check tool result ((the counter key in test statistics stats) = 0) reporting (changed's statistics)
+    free stats
+
+to [check artifact edits in] {an incremental test project:project} [from] {string:fixtures}:
+    set root to project's directory
+    set llvm to project's flags contains "--emit-llvm"
+    set kind to "llvm" if llvm, else "object"
+    set path to root + ("/program.ll" if llvm, else "/main.o")
+    set target to path if llvm, else (the string form of "")
+    set helper to root + ("/helper.dl" if llvm, else "/definitions.dl")
+    set source to the test file contents at (formatted "{fixtures}/{kind}_provider.dl")
+    write test file (project's entry) containing (the test file contents at (formatted "{fixtures}/{kind}_product.dl.in"))
+    write test file helper containing source
+    if not llvm:
+        set fresh to the artifact build of project writing "" cached in (the string form of "") expecting success true
+        set streamed to the artifact build of project writing "-" cached in (the string form of "") expecting success true
+        compare emitted artifacts fresh and streamed for LLVM false
+    set original to the checked artifact of project writing target
+    set built to "llvm_outputs_built" if llvm, else "objects_built"
+    set stats to the statistics for test build original
+    check tool result ((the counter built in test statistics stats) = 1) reporting (original's statistics)
+    if llvm: check tool result ((the counter "objects_built" in test statistics stats) = 0) reporting (original's statistics)
+    free stats
+    set timestamp to the product timestamp at path
+    set warm to the cached artifact of project writing target
+    set stats to the statistics for test build warm
+    check tool result (the JSON boolean named "frontend_reused" in stats) reporting (warm's statistics)
+    set skipped to "codegen_and_link_ms" if llvm, else "objects_built"
+    check tool result ((the counter skipped in test statistics stats) = 0) reporting (warm's statistics)
+    free stats
+    if llvm:
+        write test file helper containing ((the string form of "# Imported-file comment\n") + source)
+        set commented to the checked artifact of project writing target
+        set stats to the statistics for test build commented
+        check tool result (the JSON boolean named "frontend_reused" in stats) reporting (commented's statistics)
+        free stats
+    check tool result ((the product timestamp at path) = timestamp) reporting path
+    set edited to original
+    loop number from 2 through 3:
+        write test file helper containing (source with "item, 1)" replaced by (formatted "item, {number})"))
+        set edited to the checked artifact of project writing target
+        set stats to the statistics for test build edited
+        check tool result ((the counter built in test statistics stats) = 1) reporting (edited's statistics)
+        check tool result ((the counter "functions_ir_reused" in test statistics stats) >= 1) reporting (edited's statistics)
+        if project's flags contains "-O0":
+            check tool result ((the counter "llvm_optimizer_snapshot_bytes" in test statistics stats) = 0) reporting (edited's statistics)
+        else:
+            for each key in ["llvm_optimizer_pipelines_executed", "llvm_optimizer_pipelines_reused"]:
+                check tool result ((the counter key in test statistics stats) > 0) reporting (edited's statistics)
+            set snapshots to the cache files under (root + "/cache/native-v1") starting with "llvm-optimizer-"
+            check tool result ((the length of snapshots) = 1) reporting "Each edit should replace the previous optimizer snapshot"
+            free snapshots
+        if llvm:
+            check tool result ((the counter "source_preparation_files_reused" in test statistics stats) >= 1) reporting (edited's statistics)
+            check tool result ((the counter "objects_built" in test statistics stats) = 0) reporting (edited's statistics)
+        else: check tool result (edited's output != original's output) reporting "Provider change had no effect"
+        free stats
+    if llvm:
+        write test file helper containing "to get base item:\n    missing provider item\n"
+        check product rejection for project writing path
+        write test file helper containing (source with "item, 1)" replaced by "item, 4)")
+        set edited to the checked artifact of project writing target
+    check product restoration for project writing target at path against edited
+    if llvm: check alternative LLVM modes for project writing path from edited
+    check product rejection for project writing (root + "/missing/output")
+    check artifact warnings in project using fixtures writing target
+
+set args to the command line arguments
+require condition (args' length = 2) reporting "Expected the project directory and compiler"
+set fixtures to (the argument at 0 in args) + "/tests/native/incremental"
+set compiler to the absolute test executable for (the argument at 1 in args)
+for each flags in ["-O0 --emit-llvm", "-O1 --emit-llvm", "-O2 --emit-llvm", "-O3 --emit-llvm", "-O0 --emit-object --no-main", "-O2 -g --emit-object --no-main"]:
+    set root to the test directory
+    set project to the incremental test project in root for compiler named "main" at flags
+    check artifact edits in project from fixtures
+    remove test tree root
+set root to the test directory
+set ordering to the incremental test project in root for compiler named "main" at "-O2 --emit-llvm"
+write test file (ordering's entry) containing (the test file contents at (fixtures + "/llvm_ordering.dl"))
+set clean to the artifact build of ordering writing (root + "/clean.ll") cached in (the string form of "") expecting success true
+set cached to the cached artifact of ordering writing (root + "/cached.ll")
+compare emitted artifacts cached and clean for LLVM true
+remove test tree root

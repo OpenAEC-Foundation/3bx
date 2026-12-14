@@ -1,0 +1,30 @@
+# Both tables contain sorted pairs; find the final pair whose key is <= code.
+local function the Unicode property index for {integer:code} in {a pointer to integer:data} containing {integer:count} pairs:
+    execute:
+        set low to 0
+        set high to count
+        loop while low < high:
+            set middle to low + ((high - low) / 2)
+            if (the item at (middle * 2) in data) <= code:
+                set low to middle + 1
+            else:
+                set high to middle
+        return low - 1
+
+to get [the Unicode simple case fold of] {integer:code}:
+    require condition (0 <= code <= 1114111) reporting "A Unicode code point is required"
+    set data to Unicode simple fold data
+    set index to the Unicode property index for code in data containing (Unicode simple fold count) pairs
+    if index >= 0:
+        if (the item at (index * 2) in data) = code:
+            return the item at ((index * 2) + 1) in data
+    return code
+
+# Identifier word characters: letters, marks, numbers, connectors and join controls.
+to get {integer:code} [is a Unicode word character]:
+    require condition (0 <= code <= 1114111) reporting "A Unicode code point is required"
+    set data to Unicode word range data
+    set index to the Unicode property index for code in data containing (Unicode word range count) pairs
+    if index >= 0:
+        return code <= (the item at ((index * 2) + 1) in data)
+    return false

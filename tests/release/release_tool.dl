@@ -1,0 +1,8 @@
+import ../../scripts/tool_test.dl
+
+to get [the release tool named] {C string:name} [built by] {string:compiler} [under] {string:root} [from] {string:project}:
+    set source to formatted "{project}/scripts/{name}.dl"
+    set binary to root + ("/tool.exe" if the build target is Windows, else "/tool.out")
+    set command to the test command for compiler in project with source, "--no-incremental", "-O0", "-o" and binary
+    require successful command (the test result from command)
+    return binary

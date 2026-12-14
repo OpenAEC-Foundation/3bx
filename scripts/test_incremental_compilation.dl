@@ -1,0 +1,78 @@
+import ./incremental_regressions.dl
+import ./incremental_schedule.dl
+import ./incremental_lifecycle.dl
+
+to [check nested LLVM calls in] {string:root} [using] {string:compiler} [from] {string:repository}:
+    set project to the incremental test project in root for compiler named "nested" at "-O2 --emit-llvm"
+    set source to the test file contents at (repository + "/tests/native/incremental/llvm_nested_calls.dl")
+    set path to root + "/nested.ll"
+    write test file (project's entry) containing source
+    set initial to the cached artifact of project writing path
+    write test file (project's entry) containing (source with ", 17)" replaced by ", 19)")
+    set edited to the cached artifact of project writing path
+    set stats to the statistics for test build edited
+    check tool result ((the counter "functions_ir_reused" in test statistics stats) >= 2) reporting (edited's statistics)
+    free stats
+    set fresh to the artifact build of project writing path cached in (the string form of "") expecting success true
+    compare emitted artifacts edited and fresh for LLVM false
+    check tool result (initial's output != edited's output) reporting "The nested call edit had no effect"
+
+to [check integration builds in] {string:root} [using] {string:compiler} [for] {string:repository}:
+    set project to the incremental test project in root for compiler named "main" at ""
+    for each name in ["integration/json_serialization", "integration/string_lifecycle_counts", "integration/managed_array_pointer_lifecycle", "required/recursive_store_reinference", "required/overloaded_type_constraint_inference"]:
+        set project's entry to formatted "{repository}/tests/{name}/main.dl"
+        set reference to the test build of project cached false expecting success true
+        set generated to the test build of project cached true expecting success true
+        check equivalent test builds generated and reference
+        set reused to the test build of project cached true expecting success true
+        check equivalent test builds reused and reference
+        check frontend reuse for reused is true
+        set stats to the statistics for test build reused
+        check idle counters ["link_ms", "objects_built"] in stats
+        free stats
+
+to [check required sequence] {string:role} [in] {string:root} [using] {string:compiler} [for] {string:repository}:
+    set fixtures to repository + "/tests/native/incremental"
+    set project to the incremental test project in root for compiler named "main" at "-O0"
+    # Exercise an explicitly suffixless executable on every platform.
+    set project's product to root + "/program"
+    if role = "--managed":
+        check managed global edits in project from (the test file contents at (fixtures + "/managed_global.dl"))
+    else:
+        check tool result (role = "--lifecycle") reporting role
+        set original to the original build before lifecycle edits in project from (the test file contents at (fixtures + "/two_functions.dl"))
+        set command to the test command for compiler in root with (project's entry), "-O0" and "--no-incremental"
+        require successful command (the test result from command within 120 seconds)
+        set path to root + "/main"
+        if the build target is Windows: add ".exe" to path
+        check tool result (path is a regular file) reporting (formatted "Missing default product {path}")
+
+set args to the command line arguments
+require condition (2 <= args' length <= 4) reporting "Expected the project directory, compiler and mode"
+set repository to the argument at 0 in args
+set compiler to the absolute test executable for (the argument at 1 in args)
+set mode to the string form of ""
+if args' length >= 3: set mode to the argument at 2 in args
+if (mode is empty) or (mode = "--regression-base") or (mode = "--regression-native") or (mode = "--regression-dependencies"):
+    check incremental regressions mode in repository using compiler
+    exit the program with status 0
+if args' length = 4:
+    check required sequence mode in (the argument at 3 in args) using compiler for repository
+    exit the program with status 0
+set root to the test directory
+if mode = "--required":
+    set self to the running executable path
+    check tool result (self succeeded) reporting (self's error message)
+    set passed to required projects passed using (self's value) in root for repository with compiler
+    check nested LLVM calls in root using compiler from repository
+    remove test tree root
+    check tool result passed reporting "Required incremental checks failed"
+    print line "Incremental cold, warm, eviction, edit and managed-global checks passed"
+else if mode = "--integration":
+    check integration builds in root using compiler for repository
+    remove test tree root
+    print line "Incremental native integration builds passed"
+else:
+    check tool result (mode = "--managed") reporting mode
+    check required sequence mode in root using compiler for repository
+    remove test tree root

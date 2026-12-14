@@ -1,0 +1,117 @@
+import ./grouping_test.dl
+
+to [check grouping diagnostics with] {grouping test:test} [for] {string:entry} [source] {a value:contents} [expecting failure] {boolean:invalid}:
+    write test file entry containing contents
+    set output to entry + ".ll"
+    set command to the test command for (test's compiler) in (test's project) with entry, "--emit-llvm", "-o" and output
+    set result to the test result from command
+    if invalid:
+        check result exited with 1
+        check tool result ((the lowercase form of result's standard error) contains "associativ") reporting (result's standard error)
+    else:
+        require successful command result
+        check tool result (not (result's standard error contains "Warning:")) reporting (result's standard error)
+
+set args to the command line arguments
+require condition (args' length = 1) reporting "Expected the compiler"
+set compiler to the absolute test executable for (the argument at 0 in args)
+set root to the test directory
+set test to @intrinsic("construct", a grouping test, compiler, root, root, the string form of "Warning:")
+set prelude to (
+        (the string form of "function left woven right:\n") +
+        "    associativity: {direction}\n" +
+        "    execute:\n" +
+        "        @intrinsic(\"return\", @intrinsic(\"subtract\", left, right))\n" +
+        "\n"
+    )
+set leftward to prelude with "{direction}" replaced by "left"
+set rightward to prelude with "{direction}" replaced by "right"
+set choice to leftward with "left woven right" replaced by "left [woven|braided] right"
+
+check grouping with test named "left" using (leftward + "@intrinsic(\"return\", 9 woven 3 woven 1)\n") expecting status 5 output "" and warnings 0
+check grouping with test named "right" using (rightward + "@intrinsic(\"return\", 9 woven 3 woven 1)\n") expecting status 7 output "" and warnings 0
+check grouping with test named "explicit_right" using (leftward + "@intrinsic(\"return\", 9 woven (3 woven 1))\n") expecting status 7 output "" and warnings 0
+check grouping with test named "explicit_left" using (rightward + "@intrinsic(\"return\", (9 woven 3) woven 1)\n") expecting status 5 output "" and warnings 0
+check grouping with test named "whole_group_left" using (leftward + "@intrinsic(\"return\", (9 woven 3 woven 1))\n") expecting status 5 output "" and warnings 0
+check grouping with test named "whole_group_right" using (rightward + "@intrinsic(\"return\", (9 woven 3 woven 1))\n") expecting status 7 output "" and warnings 0
+check grouping with test named "long" using (leftward + "@intrinsic(\"return\", 100 woven 1 woven 1 woven 1 woven 1 woven 1 woven 1 woven 1 woven 1 woven 1 woven 1 woven 1 woven 1)\n") expecting status 88 output "" and warnings 0
+check grouping with test named "choice" using (choice + "@intrinsic(\"return\", 9 woven 3 braided 1)\n") expecting status 5 output "" and warnings 0
+
+set mixed to (
+        (the string form of "boolean means: @intrinsic(\"type\", \"bool\")\n") +
+        "nothing means: @intrinsic(\"type\", \"nothing\")\n" +
+        "yes means: @intrinsic(\"equal\", 0, 0)\n" +
+        "no means: @intrinsic(\"equal\", 0, 1)\n" +
+        "function {boolean:left} and {boolean:right}:\n" +
+        "    associativity: left\n" +
+        "    replacement:\n" +
+        "        @intrinsic(\"and\", left, right)\n" +
+        "function {nothing:left} and {nothing:right}:\n" +
+        "    replacement:\n" +
+        "        @intrinsic(\"discard\", left)\n" +
+        "        @intrinsic(\"discard\", right)\n" +
+        "function action:\n" +
+        "    replacement:\n" +
+        "        @intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", @intrinsic(\"type\", \"int\"), 1, \"%d\\n\", 7))\n" +
+        "function show value:\n" +
+        "    replacement:\n" +
+        "        @intrinsic(\"discard\", @intrinsic(\"variadic call\", \"libc\", \"printf\", @intrinsic(\"type\", \"int\"), 1, \"%d\\n\", value))\n"
+    )
+check grouping with test named "mixed_overloads" using (mixed + "action and show yes and no\n") expecting status 0 output "7\n0\n" and warnings 0
+check grouping with test named "mixed_explicit" using (mixed + "action and (show (yes and no))\n") expecting status 0 output "7\n0\n" and warnings 0
+check grouping with test named "mixed_long" using (mixed + "action and show yes and yes and yes and yes and yes and yes and yes and yes and yes and yes and yes and yes and no\n") expecting status 0 output "7\n0\n" and warnings 0
+set wrapped to (
+        (the string form of "function doubled value:\n") +
+        "    replacement:\n" +
+        "        @intrinsic(\"add\", value, value)\n" +
+        "@intrinsic(\"return\", 9 woven doubled 3 woven 1)\n"
+    )
+check grouping with test named "prefix_scope_ambiguity" using (leftward + wrapped) expecting status 2 output "" and warnings 1
+set choiceWrapper to (
+        (the string form of "integer means: @intrinsic(\"type\", \"int\")\n") +
+        "function {integer:left} woven {integer:right}:\n" +
+        "    associativity: left\n" +
+        "    execute:\n" +
+        "        @intrinsic(\"return\", @intrinsic(\"subtract\", left, right))\n" +
+        "function [left woven right|wrapped right]:\n" +
+        "    replacement:\n" +
+        "        @intrinsic(\"store\", left, 2)\n" +
+        "        @intrinsic(\"multiply\", left, right)\n" +
+        "@intrinsic(\"return\", 9 woven wrapped 3 woven 1)\n"
+    )
+check grouping with test named "choice_prefix_boundary" using (choiceWrapper) expecting status 2 output "" and warnings 1
+check grouping diagnostics with test for (root + "/invalid_direction.dl") source (prelude with "{direction}" replaced by "up") expecting failure true
+check grouping diagnostics with test for (root + "/invalid_duplicate.dl") source (prelude with "{direction}" replaced by "left, right") expecting failure true
+check grouping diagnostics with test for (root + "/invalid_empty.dl") source (prelude with "{direction}" replaced by "") expecting failure true
+check grouping diagnostics with test for (root + "/invalid_prefix.dl") source (leftward with "left woven right" replaced by "woven right") expecting failure true
+set conflict to (
+        (the string form of "integer means: @intrinsic(\"type\", \"int\")\n") +
+        "floating means: @intrinsic(\"type\", \"float\")\n" +
+        "function {integer:left} woven {integer:right}:\n" +
+        "    associativity: left\n" +
+        "    execute:\n" +
+        "        @intrinsic(\"return\", @intrinsic(\"subtract\", left, right))\n" +
+        "function {floating:left} woven {floating:right}:\n" +
+        "    associativity: right\n" +
+        "    execute:\n" +
+        "        @intrinsic(\"return\", @intrinsic(\"subtract\", left, right))\n"
+    )
+check grouping diagnostics with test for (root + "/invalid_conflict.dl") source conflict expecting failure true
+
+set localRoot to root + "/localized"
+make test directory (localRoot)
+write test file (localRoot + "/config.dl") containing (
+        (the string form of "dynlex options:\n") +
+        "    child sections:\n" +
+        "        associativity: \"grouping\"\n" +
+        "    associativity:\n" +
+        "        left: \"forward\"\n" +
+        "        right: \"backward\"\n"
+    )
+set localized to prelude with "{direction}" replaced by "forward"
+set localized to localized with "associativity:" replaced by "grouping:"
+check grouping diagnostics with test for (localRoot + "/main.dl") source (localized + "@intrinsic(\"return\", 9 woven 3 woven 1)\n") expecting failure false
+check grouping diagnostics with test for (root + "/standard_or.dl") source "import lib/std.dl\n@intrinsic(\"return\", (true or false or true) as an integer)\n" expecting failure false
+check grouping diagnostics with test for (root + "/standard_and.dl") source "import lib/std.dl\n@intrinsic(\"return\", (true and true and false) as an integer)\n" expecting failure false
+check grouping diagnostics with test for (root + "/standard_sum.dl") source "import lib/std.dl\n@intrinsic(\"return\", (1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10) as an integer)\n" expecting failure false
+remove test tree root
