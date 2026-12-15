@@ -1,12 +1,13 @@
 // The browser compiler protocol owns compiler state and artifacts, never UI.
 const base = new URL('./', import.meta.url);
 let compilerPromise, translatorPromise;
+let workspace = {};
 
 async function compiler() {
   compilerPromise ??= (async () => {
     const { default: create } = await import(new URL('dynlex_web.js', base));
     const module = await create({ locateFile: name => new URL(name, base).href });
-    module.ccall('dynlex_web_init');
+    module.ccall('dynlex_web_init_incremental');
     return module;
   })();
   return compilerPromise;
@@ -36,12 +37,30 @@ function checked(module, name, types, values) {
     throw new Error(`${name}: ${JSON.stringify(feedback(module))}`);
 }
 
+function updateWorkspace(module, sources) {
+  const changes = Object.create(null);
+  for (const [name, source] of Object.entries(sources)) {
+    if (typeof source !== 'string') throw new Error('Expected source text');
+    if (source !== workspace[name]) changes[name] = source;
+  }
+  for (const name of Object.keys(workspace)) {
+    if (!Object.hasOwn(sources, name)) changes[name] = null;
+  }
+  if (Object.keys(changes).length)
+    checked(module, 'dynlex_web_update_import_sources', ['string'], [JSON.stringify(changes)]);
+  workspace = sources;
+}
+
 async function handle(type, payload) {
   const module = await compiler();
   if (type === 'initialize') return null;
-  if (type === 'reset') { module.ccall('dynlex_web_init'); return null; }
+  if (type === 'reset') {
+    module.ccall('dynlex_web_init_incremental');
+    workspace = {};
+    return null;
+  }
   if (type === 'project') {
-    checked(module, 'dynlex_web_set_import_sources', ['string'], [JSON.stringify(payload.sources)]);
+    updateWorkspace(module, payload.sources);
     return null;
   }
   if (type === 'language') {
@@ -49,7 +68,7 @@ async function handle(type, payload) {
       ['string'], [JSON.stringify(payload.message)]));
   }
   if (type !== 'compile') throw new Error(`Unknown compiler operation: ${type}`);
-  checked(module, 'dynlex_web_set_import_sources', ['string'], [JSON.stringify(payload.sources)]);
+  updateWorkspace(module, payload.sources);
   checked(module, 'dynlex_web_set_entry_file', ['string'], [payload.entry]);
   const start = performance.now();
   if (payload.target === 'wasm') {

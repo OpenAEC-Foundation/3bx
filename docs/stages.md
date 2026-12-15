@@ -1491,6 +1491,23 @@ group while reusing the other objects. `objects_built`, `objects_reused`,
 `native_functions_lowered`, `optimization_ms`, `native_unit_ms` and `link_ms`
 report the work.
 
+The browser IDE's Run worker starts an in-memory session with
+`dynlex_web_init_incremental`. It sends changed files and deletions to the
+compiler and keeps the latest entry per build mode (ordinary WebAssembly,
+traced WebAssembly, vertex shader and fragment shader). An entry or worker
+reset discards the associated products. The single-build API uses
+`dynlex_web_init` and retains no incremental products.
+
+The worker reuses a successful artifact and diagnostics when all observed
+source and configuration inputs still match, including missing files. An edit
+can reuse parsed syntax and pattern matches through the same checks as editor
+analysis. Type inference and IR generation run on the current program. Identical
+WebAssembly input bitcode skips optimization and linking. Changed bitcode runs
+whole-module optimization and reuses relocatable objects for identical groups.
+Failed edits return diagnostics without exposing the previous artifact. The
+compiler log's `incremental` object records output and module reuse, syntax and
+match hits, and the numbers of objects built and reused.
+
 A complete native result is reusable while every filesystem observation remains identical. Source edits that
 only add, remove or change comments or trailing whitespace also reuse the result when
 debug locations, execution traces and diagnostics cannot become stale. The semantic
@@ -2765,7 +2782,7 @@ Ordinary source edits reconstruct a current-source context and reuse the native
 matcher's positive and failed lookup products through compiler hooks. The same
 candidate, binding, precedence and configuration fingerprints validate those
 results; restored matches bind to the current tree and source ranges. Each profile
-retains only index-selected immutable matcher segments in memory. A failed analysis
+retains the committed match keys and encoded results directly in memory. A failed analysis
 keeps its used queries and the last successful product set, without accumulating
 historical failed queries. The next successful analysis prunes that earlier set.
 Temporary hooks are detached before publishing the context. Source preparation,

@@ -16,6 +16,7 @@
 #include "llvm/IR/Verifier.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/raw_ostream.h"
@@ -188,7 +189,7 @@ bool linkWASMObjects(ParseContext &context, std::span<const std::string> objectP
 	return true;
 }
 
-bool emitWASMModule(ParseContext &context, WASMModuleInput input) {
+bool emitWASMModule(ParseContext &context, WASMModuleInput input, WASMObjectCache *cache) {
 	llvm::SmallString<128> directory;
 	if (std::error_code error = llvm::sys::fs::createUniqueDirectory("dynlex-wasm", directory)) {
 		context.addDiagnostic(
@@ -209,13 +210,47 @@ bool emitWASMModule(ParseContext &context, WASMModuleInput input) {
 	std::vector<std::string> objects;
 	objects.reserve(partitions.size());
 	ModulePartitionCloneWork work;
+	WASMObjectCache next;
 	for (const WASMObjectPartition &partition : partitions) {
 		llvm::SmallString<128> path = directory;
 		llvm::sys::path::append(path, std::to_string(objects.size()) + ".o");
 		objects.push_back(path.str().str());
 		auto part = cloneWASMObjectPartition(*module, partition, work);
+		std::string key;
+		if (cache) {
+			// The compiler, target and flags are fixed for the profile. Hash after
+			// optimization and partitioning, including all referenced declarations.
+			key = stableIdentityDigest(serializeCachedModule(*part));
+			if (auto found = cache->objects.find(key); found != cache->objects.end()) {
+				std::error_code error;
+				llvm::raw_fd_ostream output(objects.back(), error);
+				if (error)
+					throw std::system_error(error, "cannot create cached WebAssembly object");
+				output << found->second;
+				output.close();
+				if (output.has_error()) {
+					error = output.error();
+					output.clear_error();
+					throw std::system_error(error, "cannot write cached WebAssembly object");
+				}
+				next.objects.emplace(key, found->second);
+				++next.reused;
+				continue;
+			}
+		}
 		if (!emitWASMObject(context, *part, objects.back()))
 			return false;
+		if (cache) {
+			auto bytes = llvm::MemoryBuffer::getFile(objects.back());
+			if (!bytes)
+				throw std::system_error(bytes.getError(), "cannot read emitted WebAssembly object");
+			next.objects.emplace(std::move(key), (*bytes)->getBuffer().str());
+			++next.built;
+		}
 	}
-	return linkWASMObjects(context, objects);
+	if (!linkWASMObjects(context, objects))
+		return false;
+	if (cache)
+		*cache = std::move(next);
+	return true;
 }

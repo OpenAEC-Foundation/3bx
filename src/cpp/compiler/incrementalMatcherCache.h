@@ -16,7 +16,7 @@
 struct ParseContext;
 struct PatternReference;
 struct PatternTreeNode;
-// Caches pointer-free matcher results across native compiler invocations.
+// Caches pointer-free matcher results across compiler invocations.
 // The key includes active candidate signatures, because a newly added overload can
 // change a match even when the call never used that overload before.
 class IncrementalMatcherCache {
@@ -24,6 +24,13 @@ class IncrementalMatcherCache {
 	using Json = nlohmann::json;
 	using LoadSegment = std::function<std::optional<std::string>(std::string_view)>;
 	IncrementalMatcherCache(ParseContext &context, std::string_view previous, LoadSegment loadSegment);
+	// In-process workers need neither disk segments nor a serialized index.
+	struct MemorySnapshot {
+		std::vector<std::pair<std::string, std::string>> entries;
+		size_t bytes = 0;
+	};
+	IncrementalMatcherCache(ParseContext &context, const MemorySnapshot *previous);
+	MemorySnapshot takeMemorySnapshot() &&;
 	std::optional<PatternMatch *> reuse(PatternReference *reference, MatchOptions options, MatchDependencies *dependencies);
 	PatternMatch *restoreBodyMatch(PatternReference &reference, std::string_view key);
 	void
