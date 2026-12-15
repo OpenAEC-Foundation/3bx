@@ -49,3 +49,20 @@ checkout with the application as the working directory (use the script's absolut
 path). The script also supports list, update, remove, restore and catalog.
 `DYNLEX_LIBRARY_CATALOG` selects a catalog for the command-line script;
 `dynlex.libraries.catalog` configures the VS Code catalog.
+
+## Paths relative to native source files
+
+Use a compile-time string to locate a file beside a native library.
+
+```dl
+the bundled marker path means: @intrinsic("source relative path", "data/marker.txt")
+```
+
+The compiler embeds an absolute C string in the executable. The base directory
+is the directory of the file that contains the intrinsic, even when another
+file imports and calls the definition. Inline command-line source uses the
+working directory at compilation. The compiler normalizes `.` and `..` and
+rejects empty strings, rooted paths and embedded NUL bytes.
+
+The intrinsic only constructs a path. You can create or replace the file
+after compilation. Moving the executable leaves the embedded path unchanged.

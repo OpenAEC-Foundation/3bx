@@ -1,4 +1,5 @@
 import ./incremental_artifact_test.dl
+import ./cache_eviction_test.dl
 
 to [check product restoration for] {an incremental test project:project} [writing] {string:target} [at] {string:path} [against] {an incremental test build:expected}:
     set root to project's directory
@@ -148,6 +149,14 @@ to [check artifact edits in] {an incremental test project:project} [from] {strin
         set stats to the statistics for test build edited
         check tool result ((the counter built in test statistics stats) = 1) reporting (edited's statistics)
         check tool result ((the counter "functions_ir_reused" in test statistics stats) >= 1) reporting (edited's statistics)
+        if project's flags contains "-O0":
+            check tool result ((the counter "llvm_optimizer_snapshot_bytes" in test statistics stats) = 0) reporting (edited's statistics)
+        else:
+            for each key in ["llvm_optimizer_pipelines_executed", "llvm_optimizer_pipelines_reused"]:
+                check tool result ((the counter key in test statistics stats) > 0) reporting (edited's statistics)
+            set snapshots to the cache files under (root + "/cache/native-v1") starting with "llvm-optimizer-"
+            check tool result ((the length of snapshots) = 1) reporting "Each edit should replace the previous optimizer snapshot"
+            free snapshots
         if llvm:
             check tool result ((the counter "source_preparation_files_reused" in test statistics stats) >= 1) reporting (edited's statistics)
             check tool result ((the counter "objects_built" in test statistics stats) = 0) reporting (edited's statistics)
@@ -167,7 +176,7 @@ set args to the command line arguments
 require condition (args' length = 2) reporting "Expected the project directory and compiler"
 set fixtures to (the argument at 0 in args) + "/tests/native/incremental"
 set compiler to the absolute test executable for (the argument at 1 in args)
-for each flags in ["-O0 --emit-llvm", "-O0 --emit-object --no-main", "-O2 -g --emit-object --no-main"]:
+for each flags in ["-O0 --emit-llvm", "-O1 --emit-llvm", "-O2 --emit-llvm", "-O3 --emit-llvm", "-O0 --emit-object --no-main", "-O2 -g --emit-object --no-main"]:
     set root to the test directory
     set project to the incremental test project in root for compiler named "main" at flags
     check artifact edits in project from fixtures

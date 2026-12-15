@@ -203,6 +203,9 @@ struct BuildStatistics {
 	double irGenerationMilliseconds = 0;
 	double generatedIRSnapshotMilliseconds = 0;
 	double optimizationMilliseconds = 0;
+	LLVMOptimizerReplayWork llvmOptimizer;
+	size_t llvmOptimizerSnapshotBytes = 0;
+	double llvmOptimizerLoadMilliseconds = 0, llvmOptimizerStoreMilliseconds = 0;
 	double snapshotMilliseconds = 0;
 	double cacheWriteMilliseconds = 0;
 	double partitionMilliseconds = 0;

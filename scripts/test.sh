@@ -206,7 +206,7 @@ run_auxiliary_test() {
     local test_name="$1"
     local test_suite=integration
     case "$test_name" in
-    elf_binary_guard|dl_file_discovery|fixture_compile_budget|fixture_runner|process_runner_contracts|required_focus|suite_groups|diagnostic_expectations|process_error_mode|timeout_process_tree_build|dependency_installer|runtime_feature_macros|embedded_directory|project_version|llvm_toolchain|build_arguments|entrypoint_checker|numeric_literals|class_layout|compiler_identity|storage_scope_index|incremental_compilation|incremental_required_schedule|incremental_cache_entries|data_declaration_cache|data_declaration_schedule|cache_codec|import_root_consistency|pattern_precedence|associative_grouping|compiler_stack|nested_timeout|timeout_output|project_package_imports|project_package_manager|benchmark_staging|dap_restart)
+    elf_binary_guard|dl_file_discovery|fixture_compile_budget|fixture_runner|process_runner_contracts|required_focus|suite_groups|diagnostic_expectations|process_error_mode|timeout_process_tree_build|dependency_installer|runtime_feature_macros|embedded_directory|project_version|llvm_toolchain|build_arguments|entrypoint_checker|numeric_literals|class_layout|llvm_optimizer|compiler_identity|storage_scope_index|incremental_compilation|incremental_required_schedule|incremental_cache_entries|data_declaration_cache|data_declaration_schedule|cache_codec|import_root_consistency|pattern_precedence|associative_grouping|compiler_stack|nested_timeout|timeout_output|project_package_imports|project_package_manager|benchmark_staging|dap_restart)
         test_suite=required ;;
     incremental_regression_base|incremental_regression_dependencies|incremental_regression_native)
         test_suite=compiler-regressions ;;
@@ -318,6 +318,7 @@ run_auxiliary_test "project_version" 10 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_proje
 run_auxiliary_test "entrypoint_checker" 60 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_entrypoint_checker.dl" -- "$COMPILER"
 run_auxiliary_test "numeric_literals" 30 "$PROJECT_DIR/build/dynlex_numeric_literal_test$native_suffix"
 run_auxiliary_test "class_layout" 30 "$PROJECT_DIR/build/dynlex_class_layout_test$native_suffix"
+run_auxiliary_test "llvm_optimizer" 10 "$PROJECT_DIR/build/dynlex_llvm_optimizer_test$native_suffix"
 run_auxiliary_test "compiler_identity" 10 "$PROJECT_DIR/build/dynlex_compiler_identity_test$native_suffix"
 run_auxiliary_test "storage_scope_index" 10 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_storage_scope_index.dl" -- "$PROJECT_DIR" "$COMPILER"
 run_auxiliary_test "incremental_module_partition" 30 "${RUN_TOOL[@]}" "$SCRIPT_DIR/native_test.dl" -- "$PROJECT_DIR" dynlex_incremental_module_partition_test 1

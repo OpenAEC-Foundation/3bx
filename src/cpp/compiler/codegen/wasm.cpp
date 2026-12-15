@@ -62,26 +62,13 @@ WASMModuleInput prepareWASMModule(ParseContext &context) {
 	return {context.llvmModule->getModuleIdentifier(), serializeCachedModule(*context.llvmModule)};
 }
 
-static std::unique_ptr<llvm::Module>
+std::unique_ptr<llvm::Module>
 readWASMModule(llvm::LLVMContext &llvmContext, const std::string &identifier, std::string_view generatedIR) {
 	// The serialized IR is the optimizer input on both clean and incremental builds.
-	// Reading it also resets LLVM's in-memory value naming and use-list order.
+	// Both paths restore the same naming counters and use-list order.
 	auto module = parseCachedModule(generatedIR, llvmContext);
 	module->setModuleIdentifier(identifier);
-	return module;
-}
-
-static void optimizeWASMModule(ParseContext &context, llvm::Module &module) {
-	consumeDebugIRProducts(module);
-	if (context.options.optimizationLevel)
-		optimizeLLVMModule(context, module);
-}
-
-std::unique_ptr<llvm::Module> optimizeWASMModule(
-	ParseContext &context, llvm::LLVMContext &llvmContext, const std::string &identifier, std::string_view generatedIR
-) {
-	auto module = readWASMModule(llvmContext, identifier, generatedIR);
-	optimizeWASMModule(context, *module);
+	consumeDebugIRProducts(*module);
 	return module;
 }
 
@@ -217,7 +204,8 @@ bool emitWASMModule(ParseContext &context, WASMModuleInput input, WASMObjectCach
 	llvm::LLVMContext llvmContext;
 	auto module = readWASMModule(llvmContext, input.identifier, input.bitcode);
 	input = {};
-	optimizeWASMModule(context, *module);
+	if (context.options.optimizationLevel)
+		optimizeLLVMModule(context, *module);
 	const auto partitions = prepareWASMObjectPartitions(*module);
 	std::vector<std::string> objects;
 	objects.reserve(partitions.size());

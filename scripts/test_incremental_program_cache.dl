@@ -3,13 +3,17 @@ import ./executable_headers.dl
 
 to [check cached bitcode at] {string:path}:
     set image to @intrinsic("construct", an executable image, path, the cache entry bytes at path)
-    set offset to 0 as a 64 bit integer
+    check tool result ((the little endian field of 4 bytes at (0 as a 64 bit integer) in image) = 1380535364) reporting "Missing DLIR header"
+    check tool result ((the little endian field of 4 bytes at (4 as a 64 bit integer) in image) = 1) reporting "Unexpected DLIR version"
+    set count to the little endian field of 4 bytes at (12 as a 64 bit integer) in image
+    set offset to 16 + (4 * count)
     # Mach-O wraps the raw LLVM stream in a five-word little-endian header.
     if (the little endian field of 4 bytes at offset in image) = 186106078:
-        set version to the little endian field of 4 bytes at (4 as a 64 bit integer) in image
-        set offset to the little endian field of 4 bytes at (8 as a 64 bit integer) in image
-        set size to the little endian field of 4 bytes at (12 as a 64 bit integer) in image
-        check tool result ((version = 0) and (offset >= 20) and (size >= 4) and ((offset + size) <= image's bytes' length)) reporting path
+        set version to the little endian field of 4 bytes at (offset + 4) in image
+        set start to the little endian field of 4 bytes at (offset + 8) in image
+        set size to the little endian field of 4 bytes at (offset + 12) in image
+        add start to offset
+        check tool result ((version = 0) and (start >= 20) and (size >= 4) and ((offset + size) <= image's bytes' length)) reporting path
     check tool result ((the little endian field of 4 bytes at offset in image) = 3737142082) reporting "Missing LLVM bitcode magic"
 
 to [check retained dependency closure for] {an incremental test build:build}:

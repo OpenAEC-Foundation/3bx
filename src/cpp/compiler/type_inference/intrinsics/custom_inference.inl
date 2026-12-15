@@ -109,6 +109,10 @@ void ExpressionInferenceSupport::inferCustomIntrinsic(IntrinsicKind kind) {
 		inferSizeOfIntrinsic();
 		return;
 	}
+	if (kind == IntrinsicKind::SourceRelativePath) {
+		inferSourceRelativePathIntrinsic();
+		return;
+	}
 	if (kind == IntrinsicKind::BuildInfo) {
 		inferBuildInfoIntrinsic();
 		return;

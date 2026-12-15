@@ -75,6 +75,7 @@ struct ExpressionInferenceSupport {
 	[[gnu::noinline]] void inferSelectIntrinsic();
 	[[gnu::noinline]] void inferSizeOfIntrinsic();
 	[[gnu::noinline]] void inferBuildInfoIntrinsic();
+	[[gnu::noinline]] void inferSourceRelativePathIntrinsic();
 	[[gnu::noinline]] void inferTargetIsIntrinsic();
 	[[gnu::noinline]] void inferShaderStageIsIntrinsic();
 	[[gnu::noinline]] void inferArrayIntrinsic();

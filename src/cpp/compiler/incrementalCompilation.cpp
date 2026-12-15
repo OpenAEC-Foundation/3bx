@@ -302,6 +302,7 @@ std::string renderModule(const llvm::Module &module) {
 #include "incrementalInferenceIdentities.inl"
 #include "incrementalOptimizationInputs.inl"
 #include "incrementalOptimization.inl"
+#include "incrementalLLVMOptimization.inl"
 #include "incrementalLLVMArtifact.inl"
 #include "incrementalOptimizedNativeUnits.inl"
 #include "incrementalInferenceValues.inl"

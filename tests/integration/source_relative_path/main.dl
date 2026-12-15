@@ -1,0 +1,5 @@
+import lib/filesystem.dl
+import ./bundle/location.dl
+
+read the file at the bundled marker path and set reading to it
+print the contents of reading

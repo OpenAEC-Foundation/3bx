@@ -2,6 +2,28 @@ import ./incremental_regressions.dl
 import ./incremental_schedule.dl
 import ./incremental_lifecycle.dl
 
+to [check nested LLVM calls in] {string:root} [using] {string:compiler} [from] {string:repository}:
+    set project to the incremental test project in root for compiler named "nested" at "-O2 --emit-llvm"
+    set source to the test file contents at (repository + "/tests/native/incremental/llvm_nested_calls.dl")
+    set path to root + "/nested.ll"
+    write test file (project's entry) containing source
+    set initial to the cached artifact of project writing path
+    write test file (project's entry) containing (source with "42" replaced by "43")
+    set unchanged to the cached artifact of project writing path
+    set unchangedStats to the statistics for test build unchanged
+    check tool result ((the counter "functions_ir_reused" in test statistics unchangedStats) >= 2) reporting (unchanged's statistics)
+    check idle counters ["llvm_outputs_built", "llvm_optimizer_pipelines_executed", "llvm_optimizer_pipelines_reused"] in unchangedStats
+    free unchangedStats
+    check tool result (initial's output = unchanged's output) reporting "Discarded value changed LLVM text"
+    write test file (project's entry) containing (source with ", 17)" replaced by ", 19)")
+    set edited to the cached artifact of project writing path
+    set stats to the statistics for test build edited
+    check tool result ((the counter "functions_ir_reused" in test statistics stats) >= 2) reporting (edited's statistics)
+    free stats
+    set fresh to the artifact build of project writing path cached in (the string form of "") expecting success true
+    compare emitted artifacts edited and fresh for LLVM false
+    check tool result (initial's output != edited's output) reporting "The nested call edit had no effect"
+
 to [check integration builds in] {string:root} [using] {string:compiler} [for] {string:repository}:
     set project to the incremental test project in root for compiler named "main" at ""
     for each name in ["integration/json_serialization", "integration/string_lifecycle_counts", "integration/managed_array_pointer_lifecycle", "required/recursive_store_reinference", "required/overloaded_type_constraint_inference"]:
@@ -49,6 +71,7 @@ if mode = "--required":
     set self to the running executable path
     check tool result (self succeeded) reporting (self's error message)
     set passed to required projects passed using (self's value) in root for repository with compiler
+    check nested LLVM calls in root using compiler from repository
     remove test tree root
     check tool result passed reporting "Required incremental checks failed"
     print line "Incremental cold, warm, eviction, edit and managed-global checks passed"

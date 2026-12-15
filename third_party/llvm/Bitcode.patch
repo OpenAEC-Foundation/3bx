@@ -1,0 +1,779 @@
+diff --git a/llvm/include/llvm/Bitcode/BitcodeWriter.h b/llvm/include/llvm/Bitcode/BitcodeWriter.h
+index d88e261f8c..fe4ee751a8 100644
+--- a/llvm/include/llvm/Bitcode/BitcodeWriter.h
++++ b/llvm/include/llvm/Bitcode/BitcodeWriter.h
+@@ -44,6 +44,14 @@ class BitcodeWriter {
+   std::vector<Module *> Mods;
+ 
+ public:
++  enum class RegistryMode {
++    /// Preserve the current context's registered names and IDs.
++    All,
++    /// Encode referenced names in stable name order, independently of unrelated
++    /// context registrations. Builtin synchronization scope IDs remain fixed.
++    Referenced
++  };
++
+   /// Create a BitcodeWriter that writes to Buffer.
+   LLVM_ABI BitcodeWriter(SmallVectorImpl<char> &Buffer);
+   LLVM_ABI BitcodeWriter(raw_ostream &FS);
+@@ -91,6 +99,14 @@ public:
+                             bool GenerateHash = false,
+                             ModuleHash *ModHash = nullptr);
+ 
++  /// Write a module with an explicit selection of context registry names.
++  /// All other contents and the requested use-list order are preserved.
++  LLVM_ABI void writeModule(const Module &M, RegistryMode Registries,
++                            bool ShouldPreserveUseListOrder = false,
++                            const ModuleSummaryIndex *Index = nullptr,
++                            bool GenerateHash = false,
++                            ModuleHash *ModHash = nullptr);
++
+   /// Write the specified thin link bitcode file (i.e., the minimized bitcode
+   /// file) to the buffer specified at construction time. The thin link
+   /// bitcode file is used for thin link, and it only contains the necessary
+diff --git a/llvm/lib/Bitcode/Reader/BitcodeReader.cpp b/llvm/lib/Bitcode/Reader/BitcodeReader.cpp
+index 87ae36afb4..8ce0d85f65 100644
+--- a/llvm/lib/Bitcode/Reader/BitcodeReader.cpp
++++ b/llvm/lib/Bitcode/Reader/BitcodeReader.cpp
+@@ -581,6 +581,9 @@ public:
+ class BitcodeReader : public BitcodeReaderBase, public GVMaterializer {
+   LLVMContext &Context;
+   Module *TheModule = nullptr;
++  // Module-header inputs and their overrides are resolved once, including
++  // when function materialization resumes parsing the remaining module bits.
++  bool ResolvedDataLayout = false;
+   // Next offset to start scanning for lazy parsing of function bodies.
+   uint64_t NextUnreadBit = 0;
+   // Last function offset found in the VST.
+@@ -4552,7 +4555,8 @@ Error BitcodeReader::parseGlobalIndirectSymbolRecord(
+ Error BitcodeReader::parseModule(uint64_t ResumeBit,
+                                  bool ShouldLazyLoadMetadata,
+                                  ParserCallbacks Callbacks) {
+-  this->ValueTypeCallback = std::move(Callbacks.ValueType);
++  if (!ResumeBit)
++    this->ValueTypeCallback = std::move(Callbacks.ValueType);
+   if (ResumeBit) {
+     if (Error JumpFailed = Stream.JumpToBit(ResumeBit))
+       return JumpFailed;
+@@ -4563,7 +4567,6 @@ Error BitcodeReader::parseModule(uint64_t ResumeBit,
+ 
+   // Parts of bitcode parsing depend on the datalayout.  Make sure we
+   // finalize the datalayout before we run any of that code.
+-  bool ResolvedDataLayout = false;
+   // In order to support importing modules with illegal data layout strings,
+   // delay parsing the data layout string until after upgrades and overrides
+   // have been applied, allowing to fix illegal data layout strings.
+diff --git a/llvm/lib/Bitcode/Writer/BitcodeWriter.cpp b/llvm/lib/Bitcode/Writer/BitcodeWriter.cpp
+index f4857461ca..3620214568 100644
+--- a/llvm/lib/Bitcode/Writer/BitcodeWriter.cpp
++++ b/llvm/lib/Bitcode/Writer/BitcodeWriter.cpp
+@@ -11,6 +11,7 @@
+ //===----------------------------------------------------------------------===//
+ 
+ #include "llvm/Bitcode/BitcodeWriter.h"
++#include "ModuleBitcodeRegistries.h"
+ #include "ValueEnumerator.h"
+ #include "llvm/ADT/APFloat.h"
+ #include "llvm/ADT/APInt.h"
+@@ -192,6 +193,9 @@ protected:
+   /// The Module to write to bitcode.
+   const Module &M;
+ 
++  /// File-local name IDs for explicitly requested module-local encoding.
++  std::optional<ModuleBitcodeRegistries> Registries;
++
+   /// Enumerates ids for all values in the module.
+   ValueEnumerator VE;
+ 
+@@ -213,14 +217,20 @@ protected:
+ public:
+   /// Constructs a ModuleBitcodeWriterBase object for the given Module,
+   /// writing to the provided \p Buffer.
+-  ModuleBitcodeWriterBase(const Module &M, StringTableBuilder &StrtabBuilder,
+-                          BitstreamWriter &Stream,
+-                          bool ShouldPreserveUseListOrder,
+-                          const ModuleSummaryIndex *Index)
++  ModuleBitcodeWriterBase(
++      const Module &M, StringTableBuilder &StrtabBuilder,
++      BitstreamWriter &Stream, bool ShouldPreserveUseListOrder,
++      const ModuleSummaryIndex *Index,
++      BitcodeWriter::RegistryMode Mode = BitcodeWriter::RegistryMode::All)
+       : BitcodeWriterBase(Stream, StrtabBuilder), M(M),
+-        VE(M, PreserveBitcodeUseListOrder.getNumOccurrences()
+-                  ? PreserveBitcodeUseListOrder
+-                  : ShouldPreserveUseListOrder),
++        Registries(Mode == BitcodeWriter::RegistryMode::Referenced
++                       ? std::make_optional<ModuleBitcodeRegistries>(M)
++                       : std::nullopt),
++        VE(M,
++           PreserveBitcodeUseListOrder.getNumOccurrences()
++               ? PreserveBitcodeUseListOrder
++               : ShouldPreserveUseListOrder,
++           Registries ? &*Registries : nullptr),
+         Index(Index) {
+     // Assign ValueIds to any callee values in the index that came from
+     // indirect call profiles and were recorded as a GUID not a Value*
+@@ -307,12 +317,14 @@ class ModuleBitcodeWriter : public ModuleBitcodeWriterBase {
+ public:
+   /// Constructs a ModuleBitcodeWriter object for the given Module,
+   /// writing to the provided \p Buffer.
+-  ModuleBitcodeWriter(const Module &M, StringTableBuilder &StrtabBuilder,
+-                      BitstreamWriter &Stream, bool ShouldPreserveUseListOrder,
+-                      const ModuleSummaryIndex *Index, bool GenerateHash,
+-                      ModuleHash *ModHash = nullptr)
++  ModuleBitcodeWriter(
++      const Module &M, StringTableBuilder &StrtabBuilder,
++      BitstreamWriter &Stream, bool ShouldPreserveUseListOrder,
++      const ModuleSummaryIndex *Index, bool GenerateHash,
++      ModuleHash *ModHash = nullptr,
++      BitcodeWriter::RegistryMode Mode = BitcodeWriter::RegistryMode::All)
+       : ModuleBitcodeWriterBase(M, StrtabBuilder, Stream,
+-                                ShouldPreserveUseListOrder, Index),
++                                ShouldPreserveUseListOrder, Index, Mode),
+         GenerateHash(GenerateHash), ModHash(ModHash),
+         BitcodeStartBit(Stream.GetCurrentBitNo()) {}
+ 
+@@ -440,7 +452,7 @@ private:
+                        SmallVectorImpl<uint64_t> &Vals);
+   void writeInstruction(const Instruction &I, unsigned InstID,
+                         SmallVectorImpl<unsigned> &Vals);
+-  void writeFunctionLevelValueSymbolTable(const ValueSymbolTable &VST);
++  void writeFunctionLevelValueSymbolTable(const Function &F);
+   void writeGlobalValueSymbolTable(
+       DenseMap<const Function *, uint64_t> &FunctionToBitcodeIndex);
+   void writeUseList(UseListOrder &&Order);
+@@ -451,8 +463,12 @@ private:
+   void writeBlockInfo();
+   void writeModuleHash(StringRef View);
+ 
++  unsigned getEncodedKindID(unsigned ID) const {
++    return Registries ? Registries->Kinds.encode(ID) : ID;
++  }
++
+   unsigned getEncodedSyncScopeID(SyncScope::ID SSID) {
+-    return unsigned(SSID);
++    return Registries ? Registries->Scopes.encode(SSID) : unsigned(SSID);
+   }
+ 
+   unsigned getEncodedAlign(MaybeAlign Alignment) { return encode(Alignment); }
+@@ -2739,8 +2755,10 @@ void ModuleBitcodeWriter::pushGlobalMetadataAttachment(
+   // [n x [id, mdnode]]
+   SmallVector<std::pair<unsigned, MDNode *>, 4> MDs;
+   GO.getAllMetadata(MDs);
++  if (Registries)
++    Registries->orderAttachments(MDs);
+   for (const auto &I : MDs) {
+-    Record.push_back(I.first);
++    Record.push_back(getEncodedKindID(I.first));
+     Record.push_back(VE.getMetadataID(I.second));
+   }
+ }
+@@ -2763,6 +2781,8 @@ void ModuleBitcodeWriter::writeFunctionMetadataAttachment(const Function &F) {
+     for (const Instruction &I : BB) {
+       MDs.clear();
+       I.getAllMetadataOtherThanDebugLoc(MDs);
++      if (Registries)
++        Registries->orderAttachments(MDs);
+ 
+       // If no metadata, ignore instruction.
+       if (MDs.empty()) continue;
+@@ -2770,7 +2790,7 @@ void ModuleBitcodeWriter::writeFunctionMetadataAttachment(const Function &F) {
+       Record.push_back(VE.getInstructionID(&I));
+ 
+       for (const auto &[ID, MD] : MDs) {
+-        Record.push_back(ID);
++        Record.push_back(getEncodedKindID(ID));
+         Record.push_back(VE.getMetadataID(MD));
+       }
+       Stream.EmitRecord(bitc::METADATA_ATTACHMENT, Record, 0);
+@@ -2786,7 +2806,11 @@ void ModuleBitcodeWriter::writeModuleMetadataKinds() {
+   // Write metadata kinds
+   // METADATA_KIND - [n x [id, name]]
+   SmallVector<StringRef, 8> Names;
+-  M.getMDKindNames(Names);
++  if (Registries)
++    Names.assign(Registries->Kinds.Names.begin(),
++                 Registries->Kinds.Names.end());
++  else
++    M.getMDKindNames(Names);
+ 
+   if (Names.empty()) return;
+ 
+@@ -2812,7 +2836,11 @@ void ModuleBitcodeWriter::writeOperandBundleTags() {
+   // OPERAND_BUNDLE_TAG - [strchr x N]
+ 
+   SmallVector<StringRef, 8> Tags;
+-  M.getOperandBundleTags(Tags);
++  if (Registries)
++    Tags.assign(Registries->Bundles.Names.begin(),
++                Registries->Bundles.Names.end());
++  else
++    M.getOperandBundleTags(Tags);
+ 
+   if (Tags.empty())
+     return;
+@@ -2833,7 +2861,11 @@ void ModuleBitcodeWriter::writeOperandBundleTags() {
+ 
+ void ModuleBitcodeWriter::writeSyncScopeNames() {
+   SmallVector<StringRef, 8> SSNs;
+-  M.getContext().getSyncScopeNames(SSNs);
++  if (Registries)
++    SSNs.assign(Registries->Scopes.Names.begin(),
++                Registries->Scopes.Names.end());
++  else
++    M.getContext().getSyncScopeNames(SSNs);
+   if (SSNs.empty())
+     return;
+ 
+@@ -3177,7 +3209,8 @@ void ModuleBitcodeWriter::writeOperandBundles(const CallBase &CS,
+ 
+   for (unsigned i = 0, e = CS.getNumOperandBundles(); i != e; ++i) {
+     const auto &Bundle = CS.getOperandBundleAt(i);
+-    Record.push_back(C.getOperandBundleTagID(Bundle.getTagName()));
++    unsigned ID = C.getOperandBundleTagID(Bundle.getTagName());
++    Record.push_back(Registries ? Registries->Bundles.encode(ID) : ID);
+ 
+     for (auto &Input : Bundle.Inputs)
+       pushValueOrMetadata(Input, InstID, Record);
+@@ -3715,9 +3748,9 @@ void ModuleBitcodeWriter::writeGlobalValueSymbolTable(
+ }
+ 
+ /// Emit names for arguments, instructions and basic blocks in a function.
+-void ModuleBitcodeWriter::writeFunctionLevelValueSymbolTable(
+-    const ValueSymbolTable &VST) {
+-  if (VST.empty())
++void ModuleBitcodeWriter::writeFunctionLevelValueSymbolTable(const Function &F) {
++  const auto *VST = F.getValueSymbolTable();
++  if (!VST || VST->empty())
+     return;
+ 
+   Stream.EnterSubblock(bitc::VALUE_SYMTAB_BLOCK_ID, 4);
+@@ -3726,17 +3759,21 @@ void ModuleBitcodeWriter::writeFunctionLevelValueSymbolTable(
+   // FIXME: We know if the type names can use 7-bit ascii.
+   SmallVector<uint64_t, 64> NameVals;
+ 
+-  for (const ValueName &Name : VST) {
++  // The symbol table's bucket order depends on when names were inserted.
++  // Emit names in IR order so a cloned function has identical bitcode.
++  auto WriteName = [&](const Value &V) {
++    if (!V.hasName())
++      return;
+     // Figure out the encoding to use for the name.
+-    StringEncoding Bits = getStringEncoding(Name.getKey());
++    StringEncoding Bits = getStringEncoding(V.getName());
+ 
+     unsigned AbbrevToUse = VST_ENTRY_8_ABBREV;
+-    NameVals.push_back(VE.getValueID(Name.getValue()));
++    NameVals.push_back(VE.getValueID(&V));
+ 
+     // VST_CODE_ENTRY:   [valueid, namechar x N]
+     // VST_CODE_BBENTRY: [bbid, namechar x N]
+     unsigned Code;
+-    if (isa<BasicBlock>(Name.getValue())) {
++    if (isa<BasicBlock>(V)) {
+       Code = bitc::VST_CODE_BBENTRY;
+       if (Bits == SE_Char6)
+         AbbrevToUse = VST_BBENTRY_6_ABBREV;
+@@ -3748,12 +3785,19 @@ void ModuleBitcodeWriter::writeFunctionLevelValueSymbolTable(
+         AbbrevToUse = VST_ENTRY_7_ABBREV;
+     }
+ 
+-    for (const auto P : Name.getKey())
++    for (const auto P : V.getName())
+       NameVals.push_back((unsigned char)P);
+ 
+     // Emit the finished record.
+     Stream.EmitRecord(Code, NameVals, AbbrevToUse);
+     NameVals.clear();
++  };
++  for (const Argument &A : F.args())
++    WriteName(A);
++  for (const BasicBlock &BB : F) {
++    WriteName(BB);
++    for (const Instruction &I : BB)
++      WriteName(I);
+   }
+ 
+   Stream.ExitBlock();
+@@ -3963,8 +4007,7 @@ void ModuleBitcodeWriter::writeFunction(
+   }
+ 
+   // Emit names for all the instructions etc.
+-  if (auto *Symtab = F.getValueSymbolTable())
+-    writeFunctionLevelValueSymbolTable(*Symtab);
++  writeFunctionLevelValueSymbolTable(F);
+ 
+   if (NeedsMetadataAttachment)
+     writeFunctionMetadataAttachment(F);
+@@ -5631,6 +5674,14 @@ void BitcodeWriter::writeModule(const Module &M,
+                                 bool ShouldPreserveUseListOrder,
+                                 const ModuleSummaryIndex *Index,
+                                 bool GenerateHash, ModuleHash *ModHash) {
++  writeModule(M, RegistryMode::All, ShouldPreserveUseListOrder, Index,
++              GenerateHash, ModHash);
++}
++
++void BitcodeWriter::writeModule(const Module &M, RegistryMode Registries,
++                                bool ShouldPreserveUseListOrder,
++                                const ModuleSummaryIndex *Index,
++                                bool GenerateHash, ModuleHash *ModHash) {
+   assert(!WroteStrtab);
+ 
+   // The Mods vector is used by irsymtab::build, which requires non-const
+@@ -5642,7 +5693,7 @@ void BitcodeWriter::writeModule(const Module &M,
+ 
+   ModuleBitcodeWriter ModuleWriter(M, StrtabBuilder, *Stream,
+                                    ShouldPreserveUseListOrder, Index,
+-                                   GenerateHash, ModHash);
++                                   GenerateHash, ModHash, Registries);
+   ModuleWriter.write();
+ }
+ 
+diff --git a/llvm/lib/Bitcode/Writer/ModuleBitcodeRegistries.h b/llvm/lib/Bitcode/Writer/ModuleBitcodeRegistries.h
+new file mode 100644
+index 0000000000..3888ad1ff3
+--- /dev/null
++++ b/llvm/lib/Bitcode/Writer/ModuleBitcodeRegistries.h
+@@ -0,0 +1,100 @@
++//===- ModuleBitcodeRegistries.h - Module-local context names -----*- C++
++//-*-===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIB_BITCODE_WRITER_MODULEBITCODEREGISTRIES_H
++#define LLVM_LIB_BITCODE_WRITER_MODULEBITCODEREGISTRIES_H
++
++#include "llvm/ADT/SmallBitVector.h"
++#include "llvm/ADT/SmallVector.h"
++#include "llvm/IR/GlobalIFunc.h"
++#include "llvm/IR/Instructions.h"
++#include "llvm/IR/Module.h"
++
++namespace llvm {
++
++/// Encode context names using only the current module's references. The reader
++/// maps these file-local IDs back to its own context's registered names.
++struct ModuleBitcodeRegistries {
++  struct Table {
++    SmallVector<StringRef, 64> Names;
++    SmallVector<unsigned, 64> EncodedIDs;
++
++    void project(const SmallBitVector &Used, unsigned Reserved = 0) {
++      SmallVector<unsigned, 64> Order;
++      for (unsigned ID : Used.set_bits())
++        Order.push_back(ID);
++      llvm::sort(drop_begin(Order, Reserved),
++                 [&](unsigned A, unsigned B) { return Names[A] < Names[B]; });
++      EncodedIDs.assign(Names.size(), ~0u);
++      SmallVector<StringRef, 64> Selected;
++      for (unsigned ID : Order) {
++        EncodedIDs[ID] = Selected.size();
++        Selected.push_back(Names[ID]);
++      }
++      Names = std::move(Selected);
++    }
++
++    unsigned encode(unsigned ID) const {
++      assert(ID < EncodedIDs.size() && EncodedIDs[ID] != ~0u &&
++             "Registry name was not collected from the current module");
++      return EncodedIDs[ID];
++    }
++  };
++
++  Table Kinds, Bundles, Scopes;
++
++  explicit ModuleBitcodeRegistries(const Module &M) {
++    M.getMDKindNames(Kinds.Names);
++    M.getOperandBundleTags(Bundles.Names);
++    M.getContext().getSyncScopeNames(Scopes.Names);
++    SmallBitVector UsedKinds(Kinds.Names.size());
++    SmallBitVector UsedBundles(Bundles.Names.size());
++    SmallBitVector UsedScopes(Scopes.Names.size());
++    // Bitcode readers interpret these two slots as fixed ABI values.
++    UsedScopes.set(SyncScope::SingleThread).set(SyncScope::System);
++
++    SmallVector<std::pair<unsigned, MDNode *>, 4> Attachments;
++    auto MarkAttachments = [&] {
++      for (const auto &[Kind, Node] : Attachments)
++        UsedKinds.set(Kind);
++      Attachments.clear();
++    };
++    for (const GlobalObject &Global :
++         concat<const GlobalObject>(M.global_objects(), M.ifuncs())) {
++      Global.getAllMetadata(Attachments);
++      MarkAttachments();
++    }
++    for (const Function &F : M)
++      for (const BasicBlock &BB : F)
++        for (const Instruction &I : BB) {
++          I.getAllMetadataOtherThanDebugLoc(Attachments);
++          MarkAttachments();
++          if (const auto *Call = dyn_cast<CallBase>(&I))
++            for (unsigned Index = 0; Index != Call->getNumOperandBundles();
++                 ++Index)
++              UsedBundles.set(Call->getOperandBundleAt(Index).getTagID());
++          if (auto Scope = getAtomicSyncScopeID(&I))
++            UsedScopes.set(*Scope);
++        }
++    Kinds.project(UsedKinds);
++    Bundles.project(UsedBundles);
++    Scopes.project(UsedScopes, 2);
++  }
++
++  void orderAttachments(
++      SmallVectorImpl<std::pair<unsigned, MDNode *>> &Attachments) const {
++    llvm::sort(Attachments, [&](const auto &A, const auto &B) {
++      return Kinds.encode(A.first) < Kinds.encode(B.first);
++    });
++  }
++};
++
++} // namespace llvm
++
++#endif // LLVM_LIB_BITCODE_WRITER_MODULEBITCODEREGISTRIES_H
+diff --git a/llvm/lib/Bitcode/Writer/ValueEnumerator.cpp b/llvm/lib/Bitcode/Writer/ValueEnumerator.cpp
+index 2a1ad62c28..388ee76c0a 100644
+--- a/llvm/lib/Bitcode/Writer/ValueEnumerator.cpp
++++ b/llvm/lib/Bitcode/Writer/ValueEnumerator.cpp
+@@ -11,6 +11,7 @@
+ //===----------------------------------------------------------------------===//
+ 
+ #include "ValueEnumerator.h"
++#include "ModuleBitcodeRegistries.h"
+ #include "llvm/ADT/SmallVector.h"
+ #include "llvm/Config/llvm-config.h"
+ #include "llvm/IR/Argument.h"
+@@ -341,7 +342,8 @@ static bool isIntOrIntVectorValue(const std::pair<const Value*, unsigned> &V) {
+ }
+ 
+ ValueEnumerator::ValueEnumerator(const Module &M,
+-                                 bool ShouldPreserveUseListOrder)
++                                 bool ShouldPreserveUseListOrder,
++                                 const ModuleBitcodeRegistries *Registries)
+     : ShouldPreserveUseListOrder(ShouldPreserveUseListOrder) {
+   if (ShouldPreserveUseListOrder)
+     UseListOrders = predictUseListOrder(M);
+@@ -410,6 +412,8 @@ ValueEnumerator::ValueEnumerator(const Module &M,
+   for (const GlobalVariable &GV : M.globals()) {
+     MDs.clear();
+     GV.getAllMetadata(MDs);
++    if (Registries)
++      Registries->orderAttachments(MDs);
+     for (const auto &I : MDs)
+       // FIXME: Pass GV to EnumerateMetadata and arrange for the bitcode writer
+       // to write metadata to the global variable's own metadata block
+@@ -425,6 +429,8 @@ ValueEnumerator::ValueEnumerator(const Module &M,
+     // Enumerate metadata attached to this function.
+     MDs.clear();
+     F.getAllMetadata(MDs);
++    if (Registries)
++      Registries->orderAttachments(MDs);
+     for (const auto &I : MDs)
+       EnumerateMetadata(F.isDeclaration() ? nullptr : &F, I.second);
+ 
+@@ -489,6 +495,8 @@ ValueEnumerator::ValueEnumerator(const Module &M,
+         // Enumerate metadata attached with this instruction.
+         MDs.clear();
+         I.getAllMetadataOtherThanDebugLoc(MDs);
++        if (Registries)
++          Registries->orderAttachments(MDs);
+         for (const auto &MD : MDs)
+           EnumerateMetadata(&F, MD.second);
+ 
+@@ -502,6 +510,8 @@ ValueEnumerator::ValueEnumerator(const Module &M,
+   for (const GlobalIFunc &GIF : M.ifuncs()) {
+     MDs.clear();
+     GIF.getAllMetadata(MDs);
++    if (Registries)
++      Registries->orderAttachments(MDs);
+     for (const auto &I : MDs)
+       EnumerateMetadata(nullptr, I.second);
+   }
+diff --git a/llvm/lib/Bitcode/Writer/ValueEnumerator.h b/llvm/lib/Bitcode/Writer/ValueEnumerator.h
+index 8348d6728a..4bd956819f 100644
+--- a/llvm/lib/Bitcode/Writer/ValueEnumerator.h
++++ b/llvm/lib/Bitcode/Writer/ValueEnumerator.h
+@@ -25,6 +25,8 @@
+ 
+ namespace llvm {
+ 
++struct ModuleBitcodeRegistries;
++
+ class BasicBlock;
+ class Comdat;
+ class DIArgList;
+@@ -138,7 +140,8 @@ private:
+   unsigned FirstInstID;
+ 
+ public:
+-  ValueEnumerator(const Module &M, bool ShouldPreserveUseListOrder);
++  ValueEnumerator(const Module &M, bool ShouldPreserveUseListOrder,
++                  const ModuleBitcodeRegistries *Registries = nullptr);
+   ValueEnumerator(const ValueEnumerator &) = delete;
+   ValueEnumerator &operator=(const ValueEnumerator &) = delete;
+ 
+diff --git a/llvm/unittests/Bitcode/BitReaderTest.cpp b/llvm/unittests/Bitcode/BitReaderTest.cpp
+index 85f5f645e6..4ca8f11766 100644
+--- a/llvm/unittests/Bitcode/BitReaderTest.cpp
++++ b/llvm/unittests/Bitcode/BitReaderTest.cpp
+@@ -60,6 +60,39 @@ static std::unique_ptr<Module> getLazyModuleFromAssembly(LLVMContext &Context,
+   return std::move(ModuleOrErr.get());
+ }
+ 
++TEST(BitReaderTest, PreserveDataLayoutOverrideWhenMaterializingFunctions) {
++  SmallString<1024> Mem;
++  LLVMContext SourceContext;
++  writeModuleToBuffer(parseAssembly(SourceContext, R"(
++    target triple = "x86_64-unknown-linux-gnu"
++    target datalayout = "e-p:64:64"
++    define void @first() { ret void }
++    define void @second() { ret void }
++  )"),
++                      Mem);
++
++  for (bool Lazy : {false, true}) {
++    LLVMContext Context;
++    unsigned LayoutReads = 0;
++    ParserCallbacks Callbacks;
++    Callbacks.DataLayout = [&](StringRef, StringRef) {
++      ++LayoutReads;
++      return std::optional<std::string>("e-p:64:64");
++    };
++    MemoryBufferRef Buffer(Mem.str(), "layout override");
++    auto Parsed =
++        Lazy ? getLazyBitcodeModule(Buffer, Context, false, false, Callbacks)
++             : parseBitcodeFile(Buffer, Context, Callbacks);
++    ASSERT_TRUE(bool(Parsed));
++    auto &M = *Parsed.get();
++    EXPECT_EQ(M.getDataLayoutStr(), "e-p:64:64");
++    if (auto Err = M.materializeAll())
++      FAIL() << toString(std::move(Err));
++    EXPECT_EQ(M.getDataLayoutStr(), "e-p:64:64");
++    EXPECT_EQ(LayoutReads, 1u);
++  }
++}
++
+ // Tests that lazy evaluation can parse functions out of order.
+ TEST(BitReaderTest, MaterializeFunctionsOutOfOrder) {
+   SmallString<1024> Mem;
+diff --git a/llvm/unittests/Bitcode/BitcodeRegistryTest.cpp b/llvm/unittests/Bitcode/BitcodeRegistryTest.cpp
+new file mode 100644
+index 0000000000..12ff03c737
+--- /dev/null
++++ b/llvm/unittests/Bitcode/BitcodeRegistryTest.cpp
+@@ -0,0 +1,199 @@
++//===- BitcodeRegistryTest.cpp - Module-local registry encoding tests
++//-------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#include "llvm/AsmParser/Parser.h"
++#include "llvm/Bitcode/BitcodeReader.h"
++#include "llvm/Bitcode/BitcodeWriter.h"
++#include "llvm/IR/Constants.h"
++#include "llvm/IR/GlobalIFunc.h"
++#include "llvm/IR/Instructions.h"
++#include "llvm/IR/LLVMContext.h"
++#include "llvm/IR/Module.h"
++#include "llvm/IR/Verifier.h"
++#include "llvm/Support/SourceMgr.h"
++#include "gtest/gtest.h"
++
++using namespace llvm;
++
++namespace {
++
++const char *Source = R"(
++@memory = global i32 0, !global.reader !0, !another.global !1
++@zero = global double 0.0
++declare void @touch()
++define i32 @reader() !function.reader !2 !another.function !3 {
++  %x = load atomic i32, ptr @memory syncscope("reader.scope") acquire, align 4, !load.reader !4, !another.load !5
++  call void @touch() [ "reader.bundle"(i32 %x), "writer.bundle"(i32 %x) ]
++  store atomic i32 %x, ptr @memory syncscope("writer.scope") release, align 4
++  fence syncscope("singlethread") seq_cst
++  fence seq_cst
++  ret i32 %x
++}
++define i32 @uses(i32 %arg) {
++  %a = add i32 %arg, 1
++  %b = add i32 %arg, %a
++  %c = add i32 %arg, %b
++  ret i32 %c
++}
++!0 = !{i32 1}
++!1 = !{i32 2}
++!2 = !{i32 3}
++!3 = !{i32 4}
++!4 = !{i32 5}
++!5 = !{i32 6}
++)";
++
++std::unique_ptr<Module> parse(StringRef Text, LLVMContext &Context) {
++  SMDiagnostic Error;
++  auto M = parseAssemblyString(Text, Error, Context);
++  EXPECT_TRUE(M) << Error.getMessage().str();
++  return M;
++}
++
++std::string encode(const Module &M) {
++  SmallVector<char, 0> Buffer;
++  BitcodeWriter Writer(Buffer);
++  Writer.writeModule(M, BitcodeWriter::RegistryMode::Referenced, true);
++  Writer.writeStrtab();
++  return std::string(Buffer.begin(), Buffer.end());
++}
++
++TEST(BitcodeRegistryTest, UnrelatedContextNamesDoNotChangeModule) {
++  LLVMContext Context;
++  auto M = parse(Source, Context);
++  ASSERT_TRUE(M);
++  const auto Before = encode(*M);
++  Context.getMDKindID("unrelated.kind");
++  Context.getOrInsertBundleTag("unrelated.bundle");
++  Context.getOrInsertSyncScopeID("unrelated.scope");
++  EXPECT_EQ(Before, encode(*M));
++}
++
++TEST(BitcodeRegistryTest, RegistrationOrderDoesNotChangeModule) {
++  LLVMContext FirstContext, SecondContext;
++  for (StringRef Name : {"load.reader", "global.reader", "function.reader",
++                         "another.load", "another.global", "another.function"})
++    FirstContext.getMDKindID(Name);
++  FirstContext.getOrInsertBundleTag("writer.bundle");
++  FirstContext.getOrInsertBundleTag("reader.bundle");
++  FirstContext.getOrInsertSyncScopeID("writer.scope");
++  FirstContext.getOrInsertSyncScopeID("reader.scope");
++  for (StringRef Name : {"another.function", "another.global", "another.load",
++                         "function.reader", "global.reader", "load.reader"})
++    SecondContext.getMDKindID(Name);
++  SecondContext.getOrInsertBundleTag("reader.bundle");
++  SecondContext.getOrInsertBundleTag("writer.bundle");
++  SecondContext.getOrInsertSyncScopeID("reader.scope");
++  SecondContext.getOrInsertSyncScopeID("writer.scope");
++  SecondContext.getOrInsertBundleTag("unused.bundle");
++  SecondContext.getOrInsertSyncScopeID("unused.scope");
++  auto First = parse(Source, FirstContext);
++  auto Second = parse(Source, SecondContext);
++  ASSERT_TRUE(First);
++  ASSERT_TRUE(Second);
++  EXPECT_EQ(encode(*First), encode(*Second));
++}
++
++TEST(BitcodeRegistryTest, ReferencedNamesRemainInputs) {
++  LLVMContext Context;
++  auto M = parse(Source, Context);
++  ASSERT_TRUE(M);
++  const auto Before = encode(*M);
++  for (StringRef Name :
++       {"global.reader", "function.reader", "load.reader", "another.global",
++        "another.function", "another.load", "reader.bundle", "reader.scope",
++        "writer.bundle", "writer.scope"}) {
++    std::string Changed = Source;
++    Changed.replace(Changed.find(Name), Name.size(), "changed.name");
++    LLVMContext OtherContext;
++    auto Other = parse(Changed, OtherContext);
++    ASSERT_TRUE(Other);
++    EXPECT_NE(Before, encode(*Other)) << Name.str();
++  }
++}
++
++TEST(BitcodeRegistryTest, SignedZeroRemainsAnInput) {
++  LLVMContext Context;
++  auto M = parse(Source, Context);
++  ASSERT_TRUE(M);
++  const auto Before = encode(*M);
++  M->getNamedGlobal("zero")->setInitializer(
++      ConstantFP::getNegativeZero(Type::getDoubleTy(Context)));
++  EXPECT_NE(Before, encode(*M));
++}
++
++TEST(BitcodeRegistryTest, RoundTripPreservesModuleAndUseListOrder) {
++  LLVMContext Context;
++  auto M = parse(Source, Context);
++  ASSERT_TRUE(M);
++  M->getFunction("uses")->getArg(0)->reverseUseList();
++  std::vector<std::string> Users;
++  for (const auto *User : M->getFunction("uses")->getArg(0)->users())
++    Users.push_back(User->getName().str());
++  const auto Bytes = encode(*M);
++  LLVMContext RestoredContext;
++  auto Parsed =
++      parseBitcodeFile(MemoryBufferRef(Bytes, "module"), RestoredContext);
++  ASSERT_TRUE(bool(Parsed)) << toString(Parsed.takeError());
++  auto &Restored = **Parsed;
++  EXPECT_FALSE(verifyModule(Restored, &errs()));
++  EXPECT_TRUE(Restored.getNamedGlobal("memory")->getMetadata("global.reader"));
++  auto *Reader = Restored.getFunction("reader");
++  EXPECT_TRUE(Reader->getMetadata("function.reader"));
++  auto *Load = cast<LoadInst>(&Reader->getEntryBlock().front());
++  EXPECT_TRUE(Load->getMetadata("load.reader"));
++  SmallVector<StringRef> Scopes;
++  RestoredContext.getSyncScopeNames(Scopes);
++  EXPECT_EQ(Scopes[Load->getSyncScopeID()], "reader.scope");
++  auto *Call = cast<CallInst>(Load->getNextNode());
++  EXPECT_EQ(Call->getOperandBundleAt(0).getTagName(), "reader.bundle");
++  EXPECT_EQ(Call->getOperandBundleAt(1).getTagName(), "writer.bundle");
++  auto *Store = cast<StoreInst>(Call->getNextNode());
++  EXPECT_EQ(Scopes[Store->getSyncScopeID()], "writer.scope");
++  auto *LocalFence = cast<FenceInst>(Store->getNextNode());
++  auto *SystemFence = cast<FenceInst>(LocalFence->getNextNode());
++  EXPECT_EQ(LocalFence->getSyncScopeID(), SyncScope::SingleThread);
++  EXPECT_EQ(SystemFence->getSyncScopeID(), SyncScope::System);
++  std::vector<std::string> RestoredUsers;
++  for (const auto *User : Restored.getFunction("uses")->getArg(0)->users())
++    RestoredUsers.push_back(User->getName().str());
++  EXPECT_EQ(Users, RestoredUsers);
++}
++
++TEST(BitcodeRegistryTest, EmptyModuleRoundTrip) {
++  LLVMContext Context, RestoredContext;
++  Module M("empty", Context);
++  auto Bytes = encode(M);
++  auto Parsed =
++      parseBitcodeFile(MemoryBufferRef(Bytes, "empty"), RestoredContext);
++  ASSERT_TRUE(bool(Parsed)) << toString(Parsed.takeError());
++  EXPECT_FALSE(verifyModule(**Parsed, &errs()));
++  EXPECT_EQ(Bytes, encode(**Parsed));
++}
++
++TEST(BitcodeRegistryTest, IndirectFunctionMetadataRoundTrip) {
++  LLVMContext Context, RestoredContext;
++  auto M = parse(R"(
++    @indirect = ifunc void (), ptr @resolve, !ifunc.reader !0
++    define void @target() { ret void }
++    define ptr @resolve() { ret ptr @target }
++    !0 = !{i32 1}
++  )",
++                 Context);
++  ASSERT_TRUE(M);
++  auto Bytes = encode(*M);
++  auto Parsed =
++      parseBitcodeFile(MemoryBufferRef(Bytes, "ifunc"), RestoredContext);
++  ASSERT_TRUE(bool(Parsed)) << toString(Parsed.takeError());
++  EXPECT_FALSE(verifyModule(**Parsed, &errs()));
++  EXPECT_TRUE(
++      (*Parsed)->getNamedIFunc("indirect")->getMetadata("ifunc.reader"));
++}
++
++} // namespace
+diff --git a/llvm/unittests/Bitcode/CMakeLists.txt b/llvm/unittests/Bitcode/CMakeLists.txt
+index e329e98226..1223ab5f04 100644
+--- a/llvm/unittests/Bitcode/CMakeLists.txt
++++ b/llvm/unittests/Bitcode/CMakeLists.txt
+@@ -8,5 +8,6 @@ set(LLVM_LINK_COMPONENTS
+ 
+ add_llvm_unittest(BitcodeTests
+   BitReaderTest.cpp
++  BitcodeRegistryTest.cpp
+   DataLayoutUpgradeTest.cpp
+   )

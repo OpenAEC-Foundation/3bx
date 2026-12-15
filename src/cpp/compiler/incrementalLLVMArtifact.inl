@@ -11,11 +11,13 @@ void initializeOutputTarget(ParseContext &context) {
 		throw std::runtime_error(error);
 }
 
-void optimizeWholeModuleOutput(ParseContext &context, BuildStatistics &statistics) {
+void optimizeWholeModuleOutput(
+	ParseContext &context, const fs::path &directory, const std::string &environment, BuildStatistics &statistics
+) {
 	if (!context.options.optimizationLevel)
 		return;
 	const auto start = Clock::now();
-	optimizeLLVMModule(context, *context.llvmModule);
+	optimizeCachedLLVMModule(context, *context.llvmModule, directory, environment, statistics);
 	statistics.optimizationMilliseconds += elapsedMilliseconds(start);
 }
 
@@ -29,7 +31,7 @@ bool buildLLVMArtifact(
 		statistics.llvmOutputsRestored++;
 		return writeLLVMOutput(context, *text);
 	}
-	optimizeWholeModuleOutput(context, statistics);
+	optimizeWholeModuleOutput(context, directory, compilerIdentity + options.dump(), statistics);
 	std::string text = renderLLVMOutput(*context.llvmModule);
 	if (!writeLLVMOutput(context, text))
 		return false;

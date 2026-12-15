@@ -4,7 +4,7 @@ to [check required suite routing in] {string:project} [with] {string:runner} [us
     set stubs to the test file contents at (project + "/tests/native/suite/routing.sh")
     set routing to the test runner block beginning with "run_auxiliary_test() {\n" ending before "\n}\n" in runner
     set script to stubs + routing + "\n}\nsuite=$1; shift\nfor name; do run_auxiliary_test \"$name\" 10 true; done\n"
-    set names to (the string form of "numeric_literals class_layout compiler_identity dap_restart storage_scope_index fixture_runner process_runner_contracts incremental_compilation incremental_required_schedule incremental_cache_entries pattern_precedence associative_grouping compiler_stack timeout_output benchmark_staging incremental_regression_base incremental_regression_dependencies incremental_regression_native incremental_compilation_integration") split at " "
+    set names to (the string form of "numeric_literals class_layout llvm_optimizer compiler_identity dap_restart storage_scope_index fixture_runner process_runner_contracts incremental_compilation incremental_required_schedule incremental_cache_entries pattern_precedence associative_grouping compiler_stack timeout_output benchmark_staging incremental_regression_base incremental_regression_dependencies incremental_regression_native incremental_compilation_integration") split at " "
     for each suite in ["required", "integration", "compiler-regressions"]:
         set command to the test command for shell in project with "-c", script, "suite-policy" and suite
         set expected to an empty list of string

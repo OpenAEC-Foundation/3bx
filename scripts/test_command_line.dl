@@ -14,6 +14,11 @@ to [check source execution with] {string:compiler}:
     set result to the test result from (the test command for compiler in root with "print line 4")
     check result exited with 0
     check result printed "4\n"
+    set result to the test result from (the test command for compiler in root with "print line @intrinsic(\"source relative path\", \"data/../marker.txt\")")
+    check result exited with 0
+    set normalized to result's standard output with "\\" replaced by "/"
+    set directory to root with "\\" replaced by "/"
+    check tool result (normalized = (formatted "{directory}/marker.txt\n")) reporting normalized
     set result to the test result from (the test command for compiler in root with "--", "print", "line" and "5")
     check result exited with 0
     check result printed "5\n"

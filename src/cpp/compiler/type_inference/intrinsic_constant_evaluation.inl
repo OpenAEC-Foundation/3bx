@@ -1,7 +1,24 @@
+#include "codeLine.h"
 #include "compileTimeFloatingValue.h"
 #include "function_inference_float_evaluation.inl"
+#include "sourceFile.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APSInt.h"
+#include <filesystem>
+
+static std::optional<std::string> resolveSourceRelativePath(const Range &range, std::string_view spelling) {
+	if (spelling.empty() || spelling.find('\0') != std::string_view::npos)
+		return std::nullopt;
+	const std::filesystem::path relative(spelling);
+	if (relative.has_root_path())
+		return std::nullopt;
+
+	const auto *source = range.sourceStart().sourceFile;
+	requireCompilerInvariant(source != nullptr, "source relative path has no authored source");
+	// Inline commands have a virtual filename relative to the invocation directory.
+	const auto definingFile = std::filesystem::absolute(source->canonicalPath);
+	return (definingFile.parent_path() / relative).lexically_normal().string();
+}
 
 static CompileTimePointer normalizeCompileTimePointer(std::uint64_t address, const ParseContext &context) {
 	requireCompilerInvariant(context.llvmModule != nullptr, "constant pointer evaluation requires the target layout");
@@ -57,6 +74,13 @@ static CompileTimeValue evaluatePureIntrinsicCompileTimeValue(
 			"validated argument pack extraction lost its compile-time operands"
 		);
 		return pack->elements[static_cast<size_t>(*index)];
+	}
+	if (kind == IntrinsicKind::SourceRelativePath) {
+		CompileTimeValue value = readArgumentValue(requireArgument(1, expr->intrinsicName));
+		if (const auto *spelling = std::get_if<std::string>(&value))
+			if (auto path = resolveSourceRelativePath(expr->range, *spelling))
+				return std::move(*path);
+		return {};
 	}
 	if (kind == IntrinsicKind::BuildInfo) {
 		CompileTimeValue keyValue = readArgumentValue(requireArgument(1, expr->intrinsicName));

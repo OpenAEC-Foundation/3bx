@@ -1,7 +1,7 @@
 import ../tests/release/release_test.dl
 
 the pinned test LLVM revision means: "5bd80996805552ae907c6e7d8190f27a3983b706"
-the pinned test LLVM marker means: (the string form of the pinned test LLVM revision) + ":2:"
+the pinned test LLVM marker means: (the string form of the pinned test LLVM revision) + ":4:"
 
 to get [the LLVM contract command] {C string:name} [in] {string:root} [from] {string:project} [using] {string:shell}:
     set command to the test command for shell in root with (project + "/tests/native/toolchain/probe.sh"), name and (project + "/scripts/llvm_toolchain.sh")
@@ -142,6 +142,10 @@ to [check LLVM backend selection in] {string:root} [from] {string:project} [usin
     free lines
 
 to [check LLVM linker profiles in] {string:root} [from] {string:project} [using] {string:shell}:
+    set prepared to the verified release output of (the LLVM contract command "patches" in root from project using shell)
+    check tool result (prepared = "original\npatched") reporting prepared
+    set selected to the verified release output of (the LLVM contract command "select-lld" in root from project using shell)
+    check tool result (selected = "selected") reporting selected
     set prefix to the string form of the pinned test LLVM marker
     set markers to the verified release output of (the LLVM contract command "windows-crt" in root from project using shell)
     check tool result (markers = (formatted "{prefix}native:static-msvc-crt\n{prefix}web\n-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded")) reporting markers

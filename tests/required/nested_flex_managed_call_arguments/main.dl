@@ -1,0 +1,19 @@
+integer means: @intrinsic("type", "int")
+
+class:
+    patterns:
+        token
+    members:
+        payload as integer
+    retain:
+        @intrinsic("return")
+    release:
+        @intrinsic("discard", @intrinsic("call", "libc", "puts", integer, "released"))
+
+to get read {token:item} with {integer:value}:
+    @intrinsic("discard", item)
+    @intrinsic("return", value)
+
+wrap value means: read (@intrinsic("construct", token, 1)) with value
+
+@intrinsic("return", wrap (wrap 0))

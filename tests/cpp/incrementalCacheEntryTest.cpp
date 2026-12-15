@@ -88,6 +88,20 @@ void verifyEvictionHeadroom(const fs::path &directory) {
 	expect(cache.trim().entriesScanned == 0, "A write within eviction headroom rescanned the directory");
 }
 
+void verifyOptimizerArtifactBudget(const fs::path &directory) {
+	IncrementalCacheDirectory cache(directory);
+	const fs::path product = directory / ("llvm-optimizer-" + std::string(64, 'a') + ".entry");
+	const fs::path newer = directory / ("llvm-output-" + std::string(64, 'b') + ".entry");
+	createSparseEntry(product, 512 * 1024 * 1024, std::chrono::hours(1));
+	writeEntry(newer, "current output");
+	const auto work = cache.trim();
+	expect(work.entriesScanned == 2, "Optimizer products escaped cache accounting");
+	expect(
+		work.entriesRemoved == 1 && !fs::exists(product) && fs::exists(newer),
+		"Optimizer products escaped eviction or removed the newer output first"
+	);
+}
+
 int verifyEntries(int argc, char **argv) {
 	expect(argc == 2, "Pass a private test directory");
 	const fs::path directory = argv[1];
@@ -162,6 +176,7 @@ int verifyEntries(int argc, char **argv) {
 	fs::remove(path);
 	verifyCacheBudget(directory / "accounting");
 	verifyEvictionHeadroom(directory / "headroom");
+	verifyOptimizerArtifactBudget(directory / "optimizer");
 	std::cout << "Retained cache payloads survive eviction and atomic replacement; integrity checks remain explicit.\n";
 	return 0;
 }

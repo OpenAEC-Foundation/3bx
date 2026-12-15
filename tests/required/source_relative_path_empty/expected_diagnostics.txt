@@ -1,0 +1,3 @@
+tests/required/source_relative_path_empty/main.dl:58-60: Error: Intrinsic 'source relative path' argument 1 must be a nonempty relative path without NUL bytes
+  note: while inferring intrinsic 'source relative path' in '@intrinsic("source relative path", "")' with arguments [a pointer to a byte] -> an unresolved value tests/required/source_relative_path_empty/main.dl:23-61
+  note: while inferring intrinsic 'discard' in '@intrinsic("discard", @intrinsic("source relative path", ""))' with arguments [an unresolved value] -> an unresolved value tests/required/source_relative_path_empty/main.dl:1-62

@@ -74,42 +74,20 @@ static void applyTargetFunctionAttributes(ParseContext &context) {
 	}
 }
 
-static llvm::OptimizationLevel optimizationLevel(const ParseContext::Options &options) {
-	switch (options.optimizationLevel) {
-	case 1:
-		return llvm::OptimizationLevel::O1;
-	case 2:
-		return llvm::OptimizationLevel::O2;
-	case 3:
-		return llvm::OptimizationLevel::O3;
-	}
-	crashCompilerBug("invalid IR optimization level");
+static LLVMOptimizerSettings optimizerSettings(const ParseContext &context, bool prepareThinLTO) {
+	return {
+		context.options.optimizationLevel, prepareThinLTO, context.options.loopVectorization, context.options.slpVectorization,
+		context.options.loopUnrolling
+	};
 }
 
 void optimizeLLVMModule(ParseContext &context, llvm::Module &module, bool prepareThinLTO) {
-	llvm::LoopAnalysisManager lam;
-	llvm::FunctionAnalysisManager fam;
-	llvm::CGSCCAnalysisManager cgam;
-	llvm::ModuleAnalysisManager mam;
+	runLLVMOptimizerPipeline(module, context.targetMachine.get(), optimizerSettings(context, prepareThinLTO));
+}
 
-	llvm::PipelineTuningOptions pipelineTuningOptions;
-	if (context.options.loopVectorization)
-		pipelineTuningOptions.LoopVectorization = *context.options.loopVectorization;
-	if (context.options.slpVectorization)
-		pipelineTuningOptions.SLPVectorization = *context.options.slpVectorization;
-	if (context.options.loopUnrolling)
-		pipelineTuningOptions.LoopUnrolling = *context.options.loopUnrolling;
-	llvm::PassBuilder pb(context.targetMachine.get(), pipelineTuningOptions);
-	pb.registerModuleAnalyses(mam);
-	pb.registerCGSCCAnalyses(cgam);
-	pb.registerFunctionAnalyses(fam);
-	pb.registerLoopAnalyses(lam);
-	pb.crossRegisterProxies(lam, fam, cgam, mam);
-
-	llvm::OptimizationLevel level = optimizationLevel(context.options);
-	llvm::ModulePassManager mpm =
-		prepareThinLTO ? pb.buildThinLTOPreLinkDefaultPipeline(level) : pb.buildPerModuleDefaultPipeline(level);
-	mpm.run(module, mam);
+LLVMOptimizerReplayProduct
+optimizeLLVMModule(ParseContext &context, llvm::Module &module, const LLVMOptimizerReplayInput &reuse, bool prepareThinLTO) {
+	return runLLVMOptimizerPipeline(module, context.targetMachine.get(), optimizerSettings(context, prepareThinLTO), &reuse);
 }
 
 bool generateCode(ParseContext &context, const std::function<bool(ParseContext &)> &outputEmitter) {

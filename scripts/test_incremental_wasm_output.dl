@@ -113,12 +113,17 @@ to [check optimized Wasm objects using] {an incremental test project:project} [f
     set source to the test file contents at (fixtures + "/wasm_optimized.dl")
     write test file (project's entry) containing source
     set original to the Wasm build of project writing (the string form of "") cached true expecting success true
+    set cold to the statistics for test build original
+    check tool result ((the counter "llvm_optimizer_pipelines_executed" in test statistics cold) > 0) reporting (original's statistics)
+    check tool result ((the counter "llvm_optimizer_pipelines_reused" in test statistics cold) = 0) reporting (original's statistics)
+    free cold
     write test file (project's entry) containing (source with "\"return\", 41" replaced by "\"return\", 42")
     set edited to the checked Wasm build of project writing "" expecting success true
     check tool result (edited's output != original's output) reporting "Editing main produced identical WebAssembly"
     set stats to the statistics for test build edited
     check tool result ((the counter "functions_ir_reused" in test statistics stats) > 0) reporting (edited's statistics)
-    for each key in ["objects_built", "objects_reused", "native_functions_lowered"]:
+    check tool result ((the counter "llvm_optimizer_pipelines_reused" in test statistics stats) > 0) reporting (edited's statistics)
+    for each key in ["objects_built", "objects_reused", "native_functions_lowered", "llvm_optimizer_pipelines_executed"]:
         check tool result ((the counter key in test statistics stats) = 1) reporting (edited's statistics)
     free stats
 
@@ -126,14 +131,17 @@ set args to the command line arguments
 require condition (args' length = 2) reporting "Expected the project directory and compiler"
 set fixtures to (the argument at 0 in args) + "/tests/native/incremental"
 set compiler to the absolute test executable for (the argument at 1 in args)
-for each flags in ["-O0", "-O2 -g", "-O2"]:
+for each flags in ["-O0", "-O2 -g"]:
     set root to the test directory
     make test directory (root + "/clean")
     set project to the incremental test project in root for compiler named "main" at flags
-    if (the string form of flags) = "-O2":
-        check optimized Wasm objects using project from fixtures
-    else:
-        check cached Wasm objects in project from fixtures
-        set warning to the incremental test project in root for compiler named "warning" at flags
-        check Wasm warning edits using warning from fixtures
+    check cached Wasm objects in project from fixtures
+    set warning to the incremental test project in root for compiler named "warning" at flags
+    check Wasm warning edits using warning from fixtures
+    remove test tree root
+for each flags in ["-O1", "-O2", "-O3", "-O2 -g"]:
+    set root to the test directory
+    make test directory (root + "/clean")
+    set project to the incremental test project in root for compiler named "main" at flags
+    check optimized Wasm objects using project from fixtures
     remove test tree root

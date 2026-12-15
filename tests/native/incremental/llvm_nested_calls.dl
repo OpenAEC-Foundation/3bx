@@ -1,0 +1,16 @@
+byte means: @intrinsic("type", "int", 8)
+text means: @intrinsic("add pointer depth", byte)
+flex section while condition:
+    replacement: @intrinsic("loop while", condition)
+to get length of {text:input}:
+    @intrinsic("store", index, 0)
+    while @intrinsic("not equal", @intrinsic("dereference", @intrinsic("add", input, index)), 0):
+        @intrinsic("store", index, @intrinsic("add", index, 1))
+    @intrinsic("return", index)
+to get collected {text:input}:
+    @intrinsic("store", length0, length of (@intrinsic("add", input, 0)))
+    @intrinsic("store", length1, length of (@intrinsic("add", input, 1)))
+    @intrinsic("return", @intrinsic("add", length0, length1))
+@intrinsic("store", input, @intrinsic("call", "libc", "getenv", text, "PATH"))
+@intrinsic("discard", 42)
+@intrinsic("return", @intrinsic("add", collected input, 17))

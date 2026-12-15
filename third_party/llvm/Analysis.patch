@@ -1,0 +1,909 @@
+diff --git a/llvm/include/llvm/Analysis/AliasAnalysis.h b/llvm/include/llvm/Analysis/AliasAnalysis.h
+index 4fbe8ea7b8..0d4b50aa97 100644
+--- a/llvm/include/llvm/Analysis/AliasAnalysis.h
++++ b/llvm/include/llvm/Analysis/AliasAnalysis.h
+@@ -335,6 +335,11 @@ public:
+   /// analyses become invalid.
+   void addAADependencyID(AnalysisKey *ID) { AADeps.push_back(ID); }
+ 
++  /// The ordered analysis dependencies and number of registered providers.
++  /// These queries do not evaluate or invalidate any provider.
++  ArrayRef<AnalysisKey *> getDependencyIDs() const { return AADeps; }
++  size_t getProviderCount() const { return AAs.size(); }
++
+   /// Handle invalidation events in the new pass manager.
+   ///
+   /// The aggregation is invalidated if any of the underlying analyses is
+diff --git a/llvm/include/llvm/Analysis/AssumptionCache.h b/llvm/include/llvm/Analysis/AssumptionCache.h
+index c8aefc626b..75c3e00376 100644
+--- a/llvm/include/llvm/Analysis/AssumptionCache.h
++++ b/llvm/include/llvm/Analysis/AssumptionCache.h
+@@ -106,6 +106,26 @@ private:
+   LLVM_ABI void scanFunction();
+ 
+ public:
++  /// Already indexed assumptions, including null slots left by deletion.
++  /// A snapshot owns weak handles, but does not own the referenced IR.
++  struct CachedState {
++    struct AffectedValue {
++      WeakVH Subject;
++      SmallVector<ResultElem, 1> Facts;
++    };
++    bool Scanned = false;
++    SmallVector<WeakVH, 4> Assumptions;
++    SmallVector<AffectedValue, 8> AffectedValues;
++  };
++
++  /// Observe the existing cache without triggering a function scan.
++  LLVM_ABI CachedState getCachedState() const;
++
++  /// Replace cached state after its values have been mapped to this function.
++  /// Subjects must be live. Null assumption slots are retained, and affected
++  /// values regain the cache's ordinary deletion and replacement callbacks.
++  LLVM_ABI void restoreCachedState(CachedState State);
++
+   /// Construct an AssumptionCache from a function by scanning all of
+   /// its instructions.
+   AssumptionCache(Function &F, TargetTransformInfo *TTI = nullptr)
+diff --git a/llvm/include/llvm/Analysis/BranchProbabilityInfo.h b/llvm/include/llvm/Analysis/BranchProbabilityInfo.h
+index e9e254c6c4..150cdfddea 100644
+--- a/llvm/include/llvm/Analysis/BranchProbabilityInfo.h
++++ b/llvm/include/llvm/Analysis/BranchProbabilityInfo.h
+@@ -122,6 +122,12 @@ public:
+ 
+   LLVM_ABI void print(raw_ostream &OS) const;
+ 
++  /// Whether probabilities were explicitly recorded for this block. Equal
++  /// numeric probabilities alone do not distinguish cached and default edges.
++  bool hasExplicitEdgeProbabilities(const BasicBlock *BB) const {
++    return !getEdges(BB).empty();
++  }
++
+   /// Get an edge's probability, relative to other out-edges of the Src.
+   ///
+   /// This routine provides access to the fractional probability between zero
+diff --git a/llvm/include/llvm/Analysis/GlobalsModRef.h b/llvm/include/llvm/Analysis/GlobalsModRef.h
+index 108135e15a..ea7164606f 100644
+--- a/llvm/include/llvm/Analysis/GlobalsModRef.h
++++ b/llvm/include/llvm/Analysis/GlobalsModRef.h
+@@ -73,6 +73,9 @@ class GlobalsAAResult : public AAResultBase {
+   /// could perform to the memory utilization here if this becomes a problem.
+   std::list<DeletionCallbackHandle> Handles;
+ 
++  // Globally unique across construction/recomputation, updated on deletion.
++  uint64_t StateRevision;
++
+   explicit GlobalsAAResult(
+       const DataLayout &DL,
+       std::function<const TargetLibraryInfo &(Function &F)> GetTLI);
+@@ -80,6 +83,33 @@ class GlobalsAAResult : public AAResultBase {
+   friend struct RecomputeGlobalsAAPass;
+ 
+ public:
++  enum class QueryKind { MemoryEffects, Alias, ModRef };
++
++  struct FunctionState {
++    const Function *FunctionValue;
++    ModRefInfo Effects;
++    bool MayReadAnyGlobal;
++    SmallVector<std::pair<const GlobalValue *, ModRefInfo>, 4> Globals;
++  };
++
++  /// Facts already computed by this result, without evaluating queries.
++  /// Referenced IR is borrowed; callers must normalize identities themselves.
++  /// Containers have unspecified order. SCC numbers only identify equality.
++  struct CachedState {
++    std::string DataLayout;
++    bool UnknownFunctionsWithLocalLinkage;
++    SmallVector<const GlobalValue *, 8> NonAddressTakenGlobals, IndirectGlobals;
++    SmallVector<std::pair<const Value *, const GlobalValue *>, 8> Allocations;
++    SmallVector<FunctionState, 8> Functions;
++    SmallVector<std::pair<const Function *, unsigned>, 8> SCCs;
++  };
++
++  LLVM_ABI CachedState getCachedState() const;
++
++  /// Revision of owned facts, not of externally referenced IR or data layout.
++  /// A move transfers the revision; deletion and recomputation change it.
++  uint64_t getStateRevision() const { return StateRevision; }
++
+   LLVM_ABI GlobalsAAResult(GlobalsAAResult &&Arg);
+   LLVM_ABI ~GlobalsAAResult();
+ 
+diff --git a/llvm/include/llvm/Analysis/ProfileSummaryInfo.h b/llvm/include/llvm/Analysis/ProfileSummaryInfo.h
+index 02c4127290..d49bd119e0 100644
+--- a/llvm/include/llvm/Analysis/ProfileSummaryInfo.h
++++ b/llvm/include/llvm/Analysis/ProfileSummaryInfo.h
+@@ -61,6 +61,21 @@ private:
+   mutable DenseMap<int, uint64_t> ThresholdCache;
+ 
+ public:
++  /// A read-only view of already computed state. Taking the view does not
++  /// refresh the summary or populate lazy threshold caches. The view is valid
++  /// until this analysis is mutated or destroyed.
++  struct CachedState {
++    const ProfileSummary *Summary;
++    std::optional<uint64_t> HotCountThreshold, ColdCountThreshold;
++    std::optional<bool> HasHugeWorkingSetSize, HasLargeWorkingSetSize;
++    const DenseMap<int, uint64_t> &Thresholds;
++  };
++
++  CachedState getCachedState() const {
++    return {Summary.get(), HotCountThreshold, ColdCountThreshold,
++            HasHugeWorkingSetSize, HasLargeWorkingSetSize, ThresholdCache};
++  }
++
+   ProfileSummaryInfo(const Module &M) : M(&M) { refresh(); }
+   ProfileSummaryInfo(ProfileSummaryInfo &&Arg) = default;
+ 
+diff --git a/llvm/include/llvm/Analysis/TargetLibraryInfo.h b/llvm/include/llvm/Analysis/TargetLibraryInfo.h
+index 629b126db1..ad23ffb3dc 100644
+--- a/llvm/include/llvm/Analysis/TargetLibraryInfo.h
++++ b/llvm/include/llvm/Analysis/TargetLibraryInfo.h
+@@ -354,6 +354,11 @@ public:
+   /// Disables all builtins.
+   ///
+   /// This can be used for options like -fno-builtin.
++  /// Per-function overrides, independently of the target's library defaults.
++  const std::bitset<NumLibFuncs> &getUnavailableFunctionOverrides() const {
++    return OverrideAsUnavailable;
++  }
++
+   [[maybe_unused]] void disableAllFunctions() { OverrideAsUnavailable.set(); }
+ 
+   /// Forces a function to be marked as unavailable.
+diff --git a/llvm/include/llvm/Analysis/TypeBasedAliasAnalysis.h b/llvm/include/llvm/Analysis/TypeBasedAliasAnalysis.h
+index 515aabd5cc..4347ee7495 100644
+--- a/llvm/include/llvm/Analysis/TypeBasedAliasAnalysis.h
++++ b/llvm/include/llvm/Analysis/TypeBasedAliasAnalysis.h
+@@ -36,6 +36,8 @@ class TypeBasedAAResult : public AAResultBase {
+   bool UsingTypeSanitizer;
+ 
+ public:
++  bool isUsingTypeSanitizer() const { return UsingTypeSanitizer; }
++
+   TypeBasedAAResult(bool UsingTypeSanitizer)
+       : UsingTypeSanitizer(UsingTypeSanitizer) {}
+ 
+diff --git a/llvm/lib/Analysis/AssumptionCache.cpp b/llvm/lib/Analysis/AssumptionCache.cpp
+index 7fe00c6e22..7e5a8b23f4 100644
+--- a/llvm/lib/Analysis/AssumptionCache.cpp
++++ b/llvm/lib/Analysis/AssumptionCache.cpp
+@@ -52,6 +52,31 @@ AssumptionCache::getOrInsertAffectedValues(Value *V) {
+   return AffectedValues[AffectedValueCallbackVH(V, this)];
+ }
+ 
++AssumptionCache::CachedState AssumptionCache::getCachedState() const {
++  CachedState State;
++  State.Scanned = Scanned;
++  State.Assumptions = AssumeHandles;
++  for (const auto &Entry : AffectedValues)
++    State.AffectedValues.push_back({static_cast<Value *>(Entry.first),
++                                    Entry.second});
++  return State;
++}
++
++void AssumptionCache::restoreCachedState(CachedState State) {
++  assert((State.Scanned || (State.Assumptions.empty() &&
++                           State.AffectedValues.empty())) &&
++         "Unscanned assumption cache cannot contain indexed facts");
++  clear();
++  Scanned = State.Scanned;
++  AssumeHandles = std::move(State.Assumptions);
++  for (auto &Entry : State.AffectedValues) {
++    assert(Entry.Subject && "Cannot restore a deleted affected value");
++    auto &Facts = getOrInsertAffectedValues(Entry.Subject);
++    assert(Facts.empty() && "Duplicate affected value in cached state");
++    Facts = std::move(Entry.Facts);
++  }
++}
++
+ void AssumptionCache::findValuesAffectedByOperandBundle(
+     OperandBundleUse Bundle, function_ref<void(Value *)> InsertAffected) {
+   auto AddAffectedVal = [&](Value *V) {
+diff --git a/llvm/lib/Analysis/GlobalsModRef.cpp b/llvm/lib/Analysis/GlobalsModRef.cpp
+index 1a0ae25b2b..f061e69841 100644
+--- a/llvm/lib/Analysis/GlobalsModRef.cpp
++++ b/llvm/lib/Analysis/GlobalsModRef.cpp
+@@ -23,6 +23,8 @@
+ #include "llvm/Analysis/ValueTracking.h"
+ #include "llvm/IR/Constants.h"
+ #include "llvm/IR/InstIterator.h"
++#include "llvm/IR/IRDependencyObserver.h"
++#include <atomic>
+ #include "llvm/IR/Instructions.h"
+ #include "llvm/IR/Module.h"
+ #include "llvm/IR/PassManager.h"
+@@ -55,159 +57,35 @@ STATISTIC(NumIndirectGlobalVars, "Number of indirect global objects");
+ static cl::opt<bool> EnableUnsafeGlobalsModRefAliasResults(
+     "enable-unsafe-globalsmodref-alias-results", cl::init(false), cl::Hidden);
+ 
+-/// The mod/ref information collected for a particular function.
+-///
+-/// We collect information about mod/ref behavior of a function here, both in
+-/// general and as pertains to specific globals. We only have this detailed
+-/// information when we know *something* useful about the behavior. If we
+-/// saturate to fully general mod/ref, we remove the info for the function.
+-class GlobalsAAResult::FunctionInfo {
+-  typedef SmallDenseMap<const GlobalValue *, ModRefInfo, 16> GlobalInfoMapType;
+-
+-  /// Build a wrapper struct that has 8-byte alignment. All heap allocations
+-  /// should provide this much alignment at least, but this makes it clear we
+-  /// specifically rely on this amount of alignment.
+-  struct alignas(8) AlignedMap {
+-    AlignedMap() = default;
+-    AlignedMap(const AlignedMap &Arg) = default;
+-    GlobalInfoMapType Map;
+-  };
+-
+-  /// Pointer traits for our aligned map.
+-  struct AlignedMapPointerTraits {
+-    static inline void *getAsVoidPointer(AlignedMap *P) { return P; }
+-    static inline AlignedMap *getFromVoidPointer(void *P) {
+-      return (AlignedMap *)P;
+-    }
+-    static constexpr int NumLowBitsAvailable = 3;
+-    static_assert(alignof(AlignedMap) >= (1 << NumLowBitsAvailable),
+-                  "AlignedMap insufficiently aligned to have enough low bits.");
+-  };
+-
+-  /// The bit that flags that this function may read any global. This is
+-  /// chosen to mix together with ModRefInfo bits.
+-  /// FIXME: This assumes ModRefInfo lattice will remain 4 bits!
+-  /// FunctionInfo.getModRefInfo() masks out everything except ModRef so
+-  /// this remains correct.
+-  enum { MayReadAnyGlobal = 4 };
+-
+-  /// Checks to document the invariants of the bit packing here.
+-  static_assert((MayReadAnyGlobal & static_cast<int>(ModRefInfo::ModRef)) == 0,
+-                "ModRef and the MayReadAnyGlobal flag bits overlap.");
+-  static_assert(((MayReadAnyGlobal | static_cast<int>(ModRefInfo::ModRef)) >>
+-                 AlignedMapPointerTraits::NumLowBitsAvailable) == 0,
+-                "Insufficient low bits to store our flag and ModRef info.");
+-
+-public:
+-  FunctionInfo() = default;
+-  ~FunctionInfo() {
+-    delete Info.getPointer();
+-  }
+-  // Spell out the copy ond move constructors and assignment operators to get
+-  // deep copy semantics and correct move semantics in the face of the
+-  // pointer-int pair.
+-  FunctionInfo(const FunctionInfo &Arg)
+-      : Info(nullptr, Arg.Info.getInt()) {
+-    if (const auto *ArgPtr = Arg.Info.getPointer())
+-      Info.setPointer(new AlignedMap(*ArgPtr));
+-  }
+-  FunctionInfo(FunctionInfo &&Arg)
+-      : Info(Arg.Info.getPointer(), Arg.Info.getInt()) {
+-    Arg.Info.setPointerAndInt(nullptr, 0);
+-  }
+-  FunctionInfo &operator=(const FunctionInfo &RHS) {
+-    delete Info.getPointer();
+-    Info.setPointerAndInt(nullptr, RHS.Info.getInt());
+-    if (const auto *RHSPtr = RHS.Info.getPointer())
+-      Info.setPointer(new AlignedMap(*RHSPtr));
+-    return *this;
+-  }
+-  FunctionInfo &operator=(FunctionInfo &&RHS) {
+-    delete Info.getPointer();
+-    Info.setPointerAndInt(RHS.Info.getPointer(), RHS.Info.getInt());
+-    RHS.Info.setPointerAndInt(nullptr, 0);
+-    return *this;
+-  }
+-
+-  /// This method clears MayReadAnyGlobal bit added by GlobalsAAResult to return
+-  /// the corresponding ModRefInfo.
+-  ModRefInfo globalClearMayReadAnyGlobal(int I) const {
+-    return ModRefInfo(I & static_cast<int>(ModRefInfo::ModRef));
+-  }
+-
+-  /// Returns the \c ModRefInfo info for this function.
+-  ModRefInfo getModRefInfo() const {
+-    return globalClearMayReadAnyGlobal(Info.getInt());
+-  }
++#include "GlobalsModRefFunctionInfo.h"
+ 
+-  /// Adds new \c ModRefInfo for this function to its state.
+-  void addModRefInfo(ModRefInfo NewMRI) {
+-    Info.setInt(Info.getInt() | static_cast<int>(NewMRI));
+-  }
+-
+-  /// Returns whether this function may read any global variable, and we don't
+-  /// know which global.
+-  bool mayReadAnyGlobal() const { return Info.getInt() & MayReadAnyGlobal; }
+-
+-  /// Sets this function as potentially reading from any global.
+-  void setMayReadAnyGlobal() { Info.setInt(Info.getInt() | MayReadAnyGlobal); }
+-
+-  /// Returns the \c ModRefInfo info for this function w.r.t. a particular
+-  /// global, which may be more precise than the general information above.
+-  ModRefInfo getModRefInfoForGlobal(const GlobalValue &GV) const {
+-    ModRefInfo GlobalMRI =
+-        mayReadAnyGlobal() ? ModRefInfo::Ref : ModRefInfo::NoModRef;
+-    if (AlignedMap *P = Info.getPointer()) {
+-      auto I = P->Map.find(&GV);
+-      if (I != P->Map.end())
+-        GlobalMRI |= I->second;
+-    }
+-    return GlobalMRI;
+-  }
+-
+-  /// Add mod/ref info from another function into ours, saturating towards
+-  /// ModRef.
+-  void addFunctionInfo(const FunctionInfo &FI) {
+-    addModRefInfo(FI.getModRefInfo());
+-
+-    if (FI.mayReadAnyGlobal())
+-      setMayReadAnyGlobal();
+-
+-    if (AlignedMap *P = FI.Info.getPointer())
+-      for (const auto &G : P->Map)
+-        addModRefInfoForGlobal(*G.first, G.second);
+-  }
+-
+-  void addModRefInfoForGlobal(const GlobalValue &GV, ModRefInfo NewMRI) {
+-    AlignedMap *P = Info.getPointer();
+-    if (!P) {
+-      P = new AlignedMap();
+-      Info.setPointer(P);
+-    }
+-    auto &GlobalMRI = P->Map[&GV];
+-    GlobalMRI |= NewMRI;
+-  }
+-
+-  /// Clear a global's ModRef info. Should be used when a global is being
+-  /// deleted.
+-  void eraseModRefInfoForGlobal(const GlobalValue &GV) {
+-    if (AlignedMap *P = Info.getPointer())
+-      P->Map.erase(&GV);
+-  }
++static uint64_t nextGlobalsAARevision() {
++  static std::atomic<uint64_t> Next{0};
++  return Next.fetch_add(1, std::memory_order_relaxed) + 1;
++}
+ 
+-private:
+-  /// All of the information is encoded into a single pointer, with a three bit
+-  /// integer in the low three bits. The high bit provides a flag for when this
+-  /// function may read any global. The low two bits are the ModRefInfo. And
+-  /// the pointer, when non-null, points to a map from GlobalValue to
+-  /// ModRefInfo specific to that GlobalValue.
+-  PointerIntPair<AlignedMap *, 3, unsigned, AlignedMapPointerTraits> Info;
+-};
++GlobalsAAResult::CachedState GlobalsAAResult::getCachedState() const {
++  CachedState State;
++  State.DataLayout = DL.getStringRepresentation();
++  State.UnknownFunctionsWithLocalLinkage = UnknownFunctionsWithLocalLinkage;
++  State.NonAddressTakenGlobals.append(NonAddressTakenGlobals.begin(),
++                                      NonAddressTakenGlobals.end());
++  State.IndirectGlobals.append(IndirectGlobals.begin(), IndirectGlobals.end());
++  State.Allocations.append(AllocsForIndirectGlobals.begin(),
++                           AllocsForIndirectGlobals.end());
++  for (const auto &Entry : FunctionInfos)
++    State.Functions.push_back(Entry.second.getCachedState(Entry.first));
++  State.SCCs.append(FunctionToSCCMap.begin(), FunctionToSCCMap.end());
++  return State;
++}
+ 
+ void GlobalsAAResult::DeletionCallbackHandle::deleted() {
++  GAR->StateRevision = nextGlobalsAARevision();
+   Value *V = getValPtr();
+-  if (auto *F = dyn_cast<Function>(V))
++  if (auto *F = dyn_cast<Function>(V)) {
+     GAR->FunctionInfos.erase(F);
++    GAR->FunctionToSCCMap.erase(F);
++  }
+ 
+   if (GlobalValue *GV = dyn_cast<GlobalValue>(V)) {
+     if (GAR->NonAddressTakenGlobals.erase(GV)) {
+@@ -236,6 +114,9 @@ void GlobalsAAResult::DeletionCallbackHandle::deleted() {
+ }
+ 
+ MemoryEffects GlobalsAAResult::getMemoryEffects(const Function *F) {
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.analysisRead(GlobalsAA::ID(), this, unsigned(QueryKind::MemoryEffects));
++  });
+   if (FunctionInfo *FI = getFunctionInfo(F))
+     return MemoryEffects(FI->getModRefInfo());
+ 
+@@ -834,6 +715,9 @@ bool GlobalsAAResult::invalidate(Module &, const PreservedAnalyses &PA,
+ AliasResult GlobalsAAResult::alias(const MemoryLocation &LocA,
+                                    const MemoryLocation &LocB,
+                                    AAQueryInfo &AAQI, const Instruction *CtxI) {
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.analysisRead(GlobalsAA::ID(), this, unsigned(QueryKind::Alias));
++  });
+   // Get the base object these pointers point to.
+   const Value *UV1 =
+       getUnderlyingObject(LocA.Ptr->stripPointerCastsForAliasAnalysis());
+@@ -948,6 +832,9 @@ ModRefInfo GlobalsAAResult::getModRefInfoForArgument(const CallBase *Call,
+ ModRefInfo GlobalsAAResult::getModRefInfo(const CallBase *Call,
+                                           const MemoryLocation &Loc,
+                                           AAQueryInfo &AAQI) {
++  detail::observeIR([&](IRDependencyObserver &Observer) {
++    Observer.analysisRead(GlobalsAA::ID(), this, unsigned(QueryKind::ModRef));
++  });
+   ModRefInfo Known = ModRefInfo::ModRef;
+ 
+   // If we are asking for mod/ref info of a direct call with a pointer to a
+@@ -969,15 +856,19 @@ ModRefInfo GlobalsAAResult::getModRefInfo(const CallBase *Call,
+ GlobalsAAResult::GlobalsAAResult(
+     const DataLayout &DL,
+     std::function<const TargetLibraryInfo &(Function &F)> GetTLI)
+-    : DL(DL), GetTLI(std::move(GetTLI)) {}
++    : DL(DL), GetTLI(std::move(GetTLI)),
++      StateRevision(nextGlobalsAARevision()) {}
+ 
+ GlobalsAAResult::GlobalsAAResult(GlobalsAAResult &&Arg)
+     : AAResultBase(std::move(Arg)), DL(Arg.DL), GetTLI(std::move(Arg.GetTLI)),
+       NonAddressTakenGlobals(std::move(Arg.NonAddressTakenGlobals)),
++      UnknownFunctionsWithLocalLinkage(Arg.UnknownFunctionsWithLocalLinkage),
+       IndirectGlobals(std::move(Arg.IndirectGlobals)),
+       AllocsForIndirectGlobals(std::move(Arg.AllocsForIndirectGlobals)),
+       FunctionInfos(std::move(Arg.FunctionInfos)),
+-      Handles(std::move(Arg.Handles)) {
++      FunctionToSCCMap(std::move(Arg.FunctionToSCCMap)),
++      Handles(std::move(Arg.Handles)), StateRevision(Arg.StateRevision) {
++  Arg.StateRevision = nextGlobalsAARevision();
+   // Update the parent for each DeletionCallbackHandle.
+   for (auto &H : Handles) {
+     assert(H.GAR == &Arg);
+@@ -1019,6 +910,7 @@ GlobalsAAResult GlobalsAA::run(Module &M, ModuleAnalysisManager &AM) {
+ PreservedAnalyses RecomputeGlobalsAAPass::run(Module &M,
+                                               ModuleAnalysisManager &AM) {
+   if (auto *G = AM.getCachedResult<GlobalsAA>(M)) {
++    G->StateRevision = nextGlobalsAARevision();
+     auto &CG = AM.getResult<CallGraphAnalysis>(M);
+     G->NonAddressTakenGlobals.clear();
+     G->UnknownFunctionsWithLocalLinkage = false;
+diff --git a/llvm/lib/Analysis/GlobalsModRefFunctionInfo.h b/llvm/lib/Analysis/GlobalsModRefFunctionInfo.h
+new file mode 100644
+index 0000000000..a00664011c
+--- /dev/null
++++ b/llvm/lib/Analysis/GlobalsModRefFunctionInfo.h
+@@ -0,0 +1,160 @@
++//===- GlobalsModRefFunctionInfo.h - Internal global memory facts -----------===//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++
++/// The mod/ref information collected for a particular function.
++///
++/// We collect information about mod/ref behavior of a function here, both in
++/// general and as pertains to specific globals. We only have this detailed
++/// information when we know *something* useful about the behavior. If we
++/// saturate to fully general mod/ref, we remove the info for the function.
++class GlobalsAAResult::FunctionInfo {
++  typedef SmallDenseMap<const GlobalValue *, ModRefInfo, 16> GlobalInfoMapType;
++
++  /// Build a wrapper struct that has 8-byte alignment. All heap allocations
++  /// should provide this much alignment at least, but this makes it clear we
++  /// specifically rely on this amount of alignment.
++  struct alignas(8) AlignedMap {
++    AlignedMap() = default;
++    AlignedMap(const AlignedMap &Arg) = default;
++    GlobalInfoMapType Map;
++  };
++
++  /// Pointer traits for our aligned map.
++  struct AlignedMapPointerTraits {
++    static inline void *getAsVoidPointer(AlignedMap *P) { return P; }
++    static inline AlignedMap *getFromVoidPointer(void *P) {
++      return (AlignedMap *)P;
++    }
++    static constexpr int NumLowBitsAvailable = 3;
++    static_assert(alignof(AlignedMap) >= (1 << NumLowBitsAvailable),
++                  "AlignedMap insufficiently aligned to have enough low bits.");
++  };
++
++  /// The bit that flags that this function may read any global. This is
++  /// chosen to mix together with ModRefInfo bits.
++  /// FIXME: This assumes ModRefInfo lattice will remain 4 bits!
++  /// FunctionInfo.getModRefInfo() masks out everything except ModRef so
++  /// this remains correct.
++  enum { MayReadAnyGlobal = 4 };
++
++  /// Checks to document the invariants of the bit packing here.
++  static_assert((MayReadAnyGlobal & static_cast<int>(ModRefInfo::ModRef)) == 0,
++                "ModRef and the MayReadAnyGlobal flag bits overlap.");
++  static_assert(((MayReadAnyGlobal | static_cast<int>(ModRefInfo::ModRef)) >>
++                 AlignedMapPointerTraits::NumLowBitsAvailable) == 0,
++                "Insufficient low bits to store our flag and ModRef info.");
++
++public:
++  FunctionInfo() = default;
++  ~FunctionInfo() {
++    delete Info.getPointer();
++  }
++  // Spell out the copy ond move constructors and assignment operators to get
++  // deep copy semantics and correct move semantics in the face of the
++  // pointer-int pair.
++  FunctionInfo(const FunctionInfo &Arg)
++      : Info(nullptr, Arg.Info.getInt()) {
++    if (const auto *ArgPtr = Arg.Info.getPointer())
++      Info.setPointer(new AlignedMap(*ArgPtr));
++  }
++  FunctionInfo(FunctionInfo &&Arg)
++      : Info(Arg.Info.getPointer(), Arg.Info.getInt()) {
++    Arg.Info.setPointerAndInt(nullptr, 0);
++  }
++  FunctionInfo &operator=(const FunctionInfo &RHS) {
++    delete Info.getPointer();
++    Info.setPointerAndInt(nullptr, RHS.Info.getInt());
++    if (const auto *RHSPtr = RHS.Info.getPointer())
++      Info.setPointer(new AlignedMap(*RHSPtr));
++    return *this;
++  }
++  FunctionInfo &operator=(FunctionInfo &&RHS) {
++    delete Info.getPointer();
++    Info.setPointerAndInt(RHS.Info.getPointer(), RHS.Info.getInt());
++    RHS.Info.setPointerAndInt(nullptr, 0);
++    return *this;
++  }
++
++  /// This method clears MayReadAnyGlobal bit added by GlobalsAAResult to return
++  /// the corresponding ModRefInfo.
++  ModRefInfo globalClearMayReadAnyGlobal(int I) const {
++    return ModRefInfo(I & static_cast<int>(ModRefInfo::ModRef));
++  }
++
++  /// Returns the \c ModRefInfo info for this function.
++  ModRefInfo getModRefInfo() const {
++    return globalClearMayReadAnyGlobal(Info.getInt());
++  }
++
++  /// Adds new \c ModRefInfo for this function to its state.
++  void addModRefInfo(ModRefInfo NewMRI) {
++    Info.setInt(Info.getInt() | static_cast<int>(NewMRI));
++  }
++
++  /// Returns whether this function may read any global variable, and we don't
++  /// know which global.
++  bool mayReadAnyGlobal() const { return Info.getInt() & MayReadAnyGlobal; }
++
++  /// Sets this function as potentially reading from any global.
++  void setMayReadAnyGlobal() { Info.setInt(Info.getInt() | MayReadAnyGlobal); }
++
++  /// Returns the \c ModRefInfo info for this function w.r.t. a particular
++  /// global, which may be more precise than the general information above.
++  ModRefInfo getModRefInfoForGlobal(const GlobalValue &GV) const {
++    ModRefInfo GlobalMRI =
++        mayReadAnyGlobal() ? ModRefInfo::Ref : ModRefInfo::NoModRef;
++    if (AlignedMap *P = Info.getPointer()) {
++      auto I = P->Map.find(&GV);
++      if (I != P->Map.end())
++        GlobalMRI |= I->second;
++    }
++    return GlobalMRI;
++  }
++
++  /// Add mod/ref info from another function into ours, saturating towards
++  /// ModRef.
++  void addFunctionInfo(const FunctionInfo &FI) {
++    addModRefInfo(FI.getModRefInfo());
++
++    if (FI.mayReadAnyGlobal())
++      setMayReadAnyGlobal();
++
++    if (AlignedMap *P = FI.Info.getPointer())
++      for (const auto &G : P->Map)
++        addModRefInfoForGlobal(*G.first, G.second);
++  }
++
++  void addModRefInfoForGlobal(const GlobalValue &GV, ModRefInfo NewMRI) {
++    AlignedMap *P = Info.getPointer();
++    if (!P) {
++      P = new AlignedMap();
++      Info.setPointer(P);
++    }
++    auto &GlobalMRI = P->Map[&GV];
++    GlobalMRI |= NewMRI;
++  }
++
++  /// Clear a global's ModRef info. Should be used when a global is being
++  /// deleted.
++  void eraseModRefInfoForGlobal(const GlobalValue &GV) {
++    if (AlignedMap *P = Info.getPointer())
++      P->Map.erase(&GV);
++  }
++
++  FunctionState getCachedState(const Function *F) const {
++    FunctionState State{F, getModRefInfo(), mayReadAnyGlobal(), {}};
++    if (const auto *P = Info.getPointer())
++      for (const auto &Entry : P->Map)
++        State.Globals.emplace_back(Entry.first, Entry.second);
++    return State;
++  }
++
++private:
++  /// All of the information is encoded into a single pointer, with a three bit
++  /// integer in the low three bits. The high bit provides a flag for when this
++  /// function may read any global. The low two bits are the ModRefInfo. And
++  /// the pointer, when non-null, points to a map from GlobalValue to
++  /// ModRefInfo specific to that GlobalValue.
++  PointerIntPair<AlignedMap *, 3, unsigned, AlignedMapPointerTraits> Info;
++};
+diff --git a/llvm/unittests/Analysis/CMakeLists.txt b/llvm/unittests/Analysis/CMakeLists.txt
+index 50bf4539e7..d8b09dc609 100644
+--- a/llvm/unittests/Analysis/CMakeLists.txt
++++ b/llvm/unittests/Analysis/CMakeLists.txt
+@@ -20,6 +20,7 @@ set(ANALYSIS_TEST_SOURCES
+   BlockFrequencyInfoTest.cpp
+   BranchProbabilityInfoTest.cpp
+   CallGraphTest.cpp
++  CachedAnalysisStateTest.cpp
+   CaptureTrackingTest.cpp
+   CFGTest.cpp
+   CGSCCPassManagerTest.cpp
+diff --git a/llvm/unittests/Analysis/CachedAnalysisStateTest.cpp b/llvm/unittests/Analysis/CachedAnalysisStateTest.cpp
+new file mode 100644
+index 0000000000..3a9a591899
+--- /dev/null
++++ b/llvm/unittests/Analysis/CachedAnalysisStateTest.cpp
+@@ -0,0 +1,266 @@
++//===- CachedAnalysisStateTest.cpp - Non-evaluating analysis snapshots -------===//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++
++#include "llvm/Analysis/AliasAnalysis.h"
++#include "llvm/Analysis/AssumptionCache.h"
++#include "llvm/Analysis/BranchProbabilityInfo.h"
++#include "llvm/Analysis/CallGraph.h"
++#include "llvm/Analysis/GlobalsModRef.h"
++#include "llvm/Analysis/LoopInfo.h"
++#include "llvm/IR/Dominators.h"
++#include "llvm/Analysis/ProfileSummaryInfo.h"
++#include "llvm/Analysis/TargetLibraryInfo.h"
++#include "llvm/Analysis/TypeBasedAliasAnalysis.h"
++#include "llvm/AsmParser/Parser.h"
++#include "llvm/IR/IRBuilder.h"
++#include "llvm/IR/IRDependencyObserver.h"
++#include "llvm/IR/IntrinsicInst.h"
++#include "llvm/IR/PassInstrumentation.h"
++#include "llvm/Support/SourceMgr.h"
++#include "gtest/gtest.h"
++using namespace llvm;
++
++namespace {
++std::unique_ptr<Module> parse(LLVMContext &C, StringRef IR) {
++  SMDiagnostic Error;
++  auto M = parseAssemblyString(IR, Error, C);
++  EXPECT_TRUE(M) << Error.getMessage().str();
++  return M;
++}
++
++TEST(CachedAnalysisState, AssumptionsRemainLazy) {
++  LLVMContext C;
++  auto M = parse(C, "declare void @llvm.assume(i1)\n"
++                    "define void @f(i1 %x) { call void @llvm.assume(i1 %x) ret void }");
++  AssumptionCache AC(*M->getFunction("f"));
++  auto Lazy = AC.getCachedState();
++  EXPECT_FALSE(Lazy.Scanned);
++  EXPECT_TRUE(Lazy.Assumptions.empty());
++  EXPECT_TRUE(Lazy.AffectedValues.empty());
++  AC.restoreCachedState(std::move(Lazy));
++  EXPECT_FALSE(AC.getCachedState().Scanned);
++  EXPECT_EQ(AC.assumptions().size(), 1u);
++  EXPECT_TRUE(AC.getCachedState().Scanned);
++}
++
++TEST(CachedAnalysisState, AssumptionsRestoreNullSlotsAndCallbacks) {
++  LLVMContext C;
++  auto M = parse(C, R"(
++    declare void @llvm.assume(i1)
++    define void @f(ptr %x, ptr %y) {
++      call void @llvm.assume(i1 true) ["nonnull"(ptr %x)]
++      call void @llvm.assume(i1 true)
++      ret void
++    }
++  )");
++  auto &F = *M->getFunction("f");
++  auto *Live = cast<AssumeInst>(&F.getEntryBlock().front());
++  auto *Deleted = Live->getNextNode();
++  AssumptionCache AC(F);
++  ASSERT_EQ(AC.assumptions().size(), 2u);
++  Deleted->eraseFromParent();
++  auto Saved = AC.getCachedState();
++  ASSERT_EQ(Saved.Assumptions.size(), 2u);
++  EXPECT_EQ(Saved.Assumptions[1], nullptr);
++  AC.clear();
++  AC.restoreCachedState(std::move(Saved));
++  ASSERT_EQ(AC.assumptionsFor(F.getArg(0)).size(), 1u);
++  F.getArg(0)->replaceAllUsesWith(F.getArg(1));
++  EXPECT_TRUE(AC.assumptionsFor(F.getArg(0)).empty());
++  ASSERT_EQ(AC.assumptionsFor(F.getArg(1)).size(), 1u);
++  EXPECT_EQ(AC.assumptionsFor(F.getArg(1))[0].Assume, Live);
++  Live->eraseFromParent();
++  EXPECT_EQ(AC.assumptions()[0], nullptr);
++  EXPECT_EQ(AC.assumptionsFor(F.getArg(1))[0].Assume, nullptr);
++}
++
++TEST(CachedAnalysisState, ProfileSnapshotDoesNotPopulateThresholds) {
++  LLVMContext C;
++  Module M("profile", C);
++  ProfileSummaryInfo PSI(M);
++  auto State = PSI.getCachedState();
++  EXPECT_EQ(State.Summary, nullptr);
++  EXPECT_FALSE(State.HotCountThreshold);
++  EXPECT_FALSE(State.ColdCountThreshold);
++  EXPECT_FALSE(State.HasHugeWorkingSetSize);
++  EXPECT_FALSE(State.HasLargeWorkingSetSize);
++  EXPECT_TRUE(State.Thresholds.empty());
++  EXPECT_TRUE(PSI.getCachedState().Thresholds.empty());
++}
++
++TEST(CachedAnalysisState, ProfileSnapshotRetainsPopulatedThresholds) {
++  LLVMContext C;
++  Module M("profile", C);
++  auto Summary = std::make_unique<ProfileSummary>(
++      ProfileSummary::PSK_Instr,
++      SummaryEntryVector{{990000, 20, 2}, {999999, 1, 10}},
++      100, 50, 40, 50, 10, 2);
++  M.setProfileSummary(Summary->getMD(C), ProfileSummary::PSK_Instr);
++  ProfileSummaryInfo PSI(M);
++  auto Initial = PSI.getCachedState();
++  ASSERT_NE(Initial.Summary, nullptr);
++  EXPECT_EQ(Initial.Summary->getNumCounts(), 10u);
++  EXPECT_EQ(Initial.Summary->getDetailedSummary().size(), 2u);
++  EXPECT_TRUE(Initial.HotCountThreshold);
++  EXPECT_TRUE(Initial.ColdCountThreshold);
++  EXPECT_TRUE(Initial.HasHugeWorkingSetSize.has_value());
++  EXPECT_TRUE(Initial.HasLargeWorkingSetSize.has_value());
++  EXPECT_TRUE(Initial.Thresholds.empty());
++  EXPECT_TRUE(PSI.isHotCountNthPercentile(990000, 20));
++  auto Populated = PSI.getCachedState();
++  ASSERT_EQ(Populated.Thresholds.size(), 1u);
++  EXPECT_EQ(Populated.Thresholds.lookup(990000), 20u);
++}
++
++TEST(CachedAnalysisState, ExplicitProbabilitiesDifferFromDefaults) {
++  LLVMContext C;
++  auto M = parse(C, "define void @f(i1 %x) { entry: br i1 %x, label %a, label %b\n"
++                    "a: ret void\nb: ret void }");
++  auto *BB = &M->getFunction("f")->getEntryBlock();
++  DominatorTree DT(*BB->getParent());
++  LoopInfo LI(DT);
++  BranchProbabilityInfo BPI(*BB->getParent(), LI);
++  BPI.eraseBlock(BB);
++  EXPECT_FALSE(BPI.hasExplicitEdgeProbabilities(BB));
++  const auto Default = BPI.getEdgeProbability(BB, 0u);
++  SmallVector<BranchProbability, 2> Probabilities{Default, Default};
++  BPI.setEdgeProbability(BB, Probabilities);
++  EXPECT_TRUE(BPI.hasExplicitEdgeProbabilities(BB));
++  EXPECT_EQ(BPI.getEdgeProbability(BB, 0u), Default);
++}
++
++TEST(CachedAnalysisState, AliasProvidersAndLibraryOverrides) {
++  TargetLibraryInfoImpl Impl(Triple("x86_64-unknown-linux-gnu"));
++  TargetLibraryInfo TLI(Impl);
++  AAResults AA(TLI);
++  TypeBasedAAResult TBAA(false), Sanitized(true);
++  AA.addAAResult(TBAA);
++  AA.addAADependencyID(TypeBasedAA::ID());
++  EXPECT_EQ(AA.getProviderCount(), 1u);
++  ASSERT_EQ(AA.getDependencyIDs().size(), 1u);
++  EXPECT_EQ(AA.getDependencyIDs()[0], TypeBasedAA::ID());
++  EXPECT_FALSE(TBAA.isUsingTypeSanitizer());
++  EXPECT_TRUE(Sanitized.isUsingTypeSanitizer());
++  EXPECT_TRUE(TLI.getUnavailableFunctionOverrides().none());
++  TLI.setUnavailable(LibFunc_puts);
++  EXPECT_TRUE(TLI.getUnavailableFunctionOverrides()[LibFunc_puts]);
++}
++
++TEST(CachedAnalysisState, GlobalsMovePreservesFactsAndRevision) {
++  LLVMContext C;
++  auto M = parse(C, R"(
++    @callback = global ptr @f
++    @g = internal global i32 0
++    define internal void @f() { store i32 1, ptr @g ret void }
++  )");
++  TargetLibraryInfoImpl Impl(Triple("x86_64-unknown-linux-gnu"));
++  TargetLibraryInfo TLI(Impl);
++  CallGraph CG(*M);
++  auto AA = GlobalsAAResult::analyzeModule(*M, [&](Function &) -> const TargetLibraryInfo & { return TLI; }, CG);
++  auto Before = AA.getCachedState();
++  ASSERT_TRUE(Before.UnknownFunctionsWithLocalLinkage);
++  ASSERT_FALSE(Before.SCCs.empty());
++  auto Revision = AA.getStateRevision();
++  GlobalsAAResult Moved(std::move(AA));
++  auto After = Moved.getCachedState();
++  EXPECT_EQ(Moved.getStateRevision(), Revision);
++  EXPECT_NE(AA.getStateRevision(), Revision);
++  EXPECT_EQ(Before.UnknownFunctionsWithLocalLinkage, After.UnknownFunctionsWithLocalLinkage);
++  EXPECT_EQ(Before.SCCs.size(), After.SCCs.size());
++  EXPECT_EQ(Before.Functions.size(), After.Functions.size());
++  M->getGlobalVariable("callback")->setInitializer(ConstantPointerNull::get(PointerType::getUnqual(C)));
++  M->getFunction("f")->eraseFromParent();
++  EXPECT_NE(Moved.getStateRevision(), Revision);
++  EXPECT_TRUE(Moved.getCachedState().SCCs.empty());
++}
++
++TEST(CachedAnalysisState, GlobalsMovePreservesModRefAnswers) {
++  LLVMContext C;
++  auto M = parse(C, R"(
++    @callback = global ptr @f
++    @g = internal global i32 0
++    define internal void @f() { store i32 1, ptr @g ret void }
++    define void @h() { ret void }
++    define void @caller() { call void @h() ret void }
++  )");
++  TargetLibraryInfoImpl Impl(Triple("x86_64-unknown-linux-gnu"));
++  TargetLibraryInfo TLI(Impl);
++  CallGraph CG(*M);
++  AAResults Combined(TLI);
++  SimpleAAQueryInfo Query(Combined);
++  auto AA = GlobalsAAResult::analyzeModule(*M, [&](Function &) -> const TargetLibraryInfo & { return TLI; }, CG);
++  auto *Call = cast<CallBase>(&M->getFunction("caller")->getEntryBlock().front());
++  MemoryLocation Location(M->getNamedGlobal("g"), LocationSize::precise(4));
++  auto Before = AA.getModRefInfo(Call, Location, Query);
++  EXPECT_EQ(Before, ModRefInfo::ModRef);
++  GlobalsAAResult Moved(std::move(AA));
++  EXPECT_EQ(Moved.getModRefInfo(Call, Location, Query), Before);
++}
++
++TEST(CachedAnalysisState, GlobalsTracksDeletionWithoutFunctionFacts) {
++  LLVMContext C;
++  auto M = parse(C, "declare void @external()\n");
++  TargetLibraryInfoImpl Impl(Triple("x86_64-unknown-linux-gnu"));
++  TargetLibraryInfo TLI(Impl);
++  CallGraph CG(*M);
++  auto AA = GlobalsAAResult::analyzeModule(*M, [&](Function &) -> const TargetLibraryInfo & { return TLI; }, CG);
++  ASSERT_EQ(AA.getCachedState().SCCs.size(), 1u);
++  auto Revision = AA.getStateRevision();
++  M->getFunction("external")->eraseFromParent();
++  EXPECT_TRUE(AA.getCachedState().SCCs.empty());
++  EXPECT_NE(AA.getStateRevision(), Revision);
++}
++
++TEST(CachedAnalysisState, GlobalsRecomputationChangesRevision) {
++  LLVMContext C;
++  auto M = parse(C, "define i32 @f() { ret i32 0 }");
++  FunctionAnalysisManager FAM;
++  ModuleAnalysisManager MAM;
++  FAM.registerPass([] { return PassInstrumentationAnalysis(); });
++  FAM.registerPass([] { return TargetLibraryAnalysis(); });
++  MAM.registerPass([] { return PassInstrumentationAnalysis(); });
++  MAM.registerPass([] { return CallGraphAnalysis(); });
++  MAM.registerPass([] { return GlobalsAA(); });
++  MAM.registerPass([&] { return FunctionAnalysisManagerModuleProxy(FAM); });
++  auto &AA = MAM.getResult<GlobalsAA>(*M);
++  const auto Revision = AA.getStateRevision();
++  RecomputeGlobalsAAPass().run(*M, MAM);
++  EXPECT_NE(AA.getStateRevision(), Revision);
++  EXPECT_EQ(AA.getMemoryEffects(M->getFunction("f")), MemoryEffects::none());
++}
++
++TEST(CachedAnalysisState, GlobalsQueriesUseScopedObserver) {
++  LLVMContext C;
++  auto M = parse(C, "define void @f() { ret void }");
++  TargetLibraryInfoImpl Impl(Triple("x86_64-unknown-linux-gnu"));
++  TargetLibraryInfo TLI(Impl);
++  CallGraph CG(*M);
++  auto AA = GlobalsAAResult::analyzeModule(*M, [&](Function &) -> const TargetLibraryInfo & { return TLI; }, CG);
++  struct Observer : IRDependencyObserver {
++    unsigned Reads = 0;
++    const void *Expected;
++    explicit Observer(const void *Expected) : Expected(Expected) {}
++    void analysisRead(const AnalysisKey *Key, const void *Result, unsigned Category) override {
++      EXPECT_EQ(Key, GlobalsAA::ID());
++      EXPECT_EQ(Result, Expected);
++      EXPECT_LT(Category, 3u);
++      EXPECT_EQ(IRDependencyObserver::getCurrent(), nullptr);
++      ++Reads;
++    }
++  } Observer(&AA);
++  {
++    ScopedIRDependencyObservation Scope(&Observer);
++    EXPECT_EQ(AA.getMemoryEffects(M->getFunction("f")), MemoryEffects::none());
++    AAResults Combined(TLI);
++    SimpleAAQueryInfo Query(Combined);
++    auto *P = ConstantPointerNull::get(PointerType::getUnqual(C));
++    MemoryLocation Location(P, LocationSize::precise(1));
++    AA.alias(Location, Location, Query, nullptr);
++    IRBuilder<> Builder(&*M->getFunction("f")->getEntryBlock().begin());
++    auto *Call = Builder.CreateCall(M->getFunction("f"));
++    AA.getModRefInfo(Call, Location, Query);
++  }
++  EXPECT_EQ(Observer.Reads, 3u);
++}
++} // namespace

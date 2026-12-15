@@ -53,6 +53,49 @@ case "$test_case" in
         dynlex_llvm_marker_contents web
         dynlex_native_llvm_cmake_arguments
         ;;
+    patches)
+        export DYNLEX_LLVM_CACHE_DIR="$PWD/patch-fixture"
+        . "$1"
+        mkdir -p "$DYNLEX_LLVM_CACHE_DIR"
+        cd "$DYNLEX_LLVM_CACHE_DIR"
+        DYNLEX_LLVM_PROJECT_DIR="$PWD"
+        mkdir -p source/{llvm/test,cmake,libc,third-party} third_party/llvm
+        printf 'original\n' >source/llvm/input
+        printf '%s\n' '--- a/llvm/input' '+++ b/llvm/input' '@@ -1 +1 @@' '-original' '+patched' >third_party/llvm/IR.patch
+        prepare() {
+            dynlex_prepare_llvm_profile "$DYNLEX_LLVM_NATIVE_BUILD_DIR" "$DYNLEX_LLVM_NATIVE_INSTALL_DIR" native
+        }
+        prepare
+        touch native/build/compiled
+        prepare
+        test -f native/build/compiled
+        DYNLEX_LLVM_TOOLCHAIN_SCHEMA=changed
+        prepare
+        test ! -f native/build/compiled
+        test ! -d native/build/source/llvm/test
+        cat source/llvm/input native/build/source/llvm/input
+        ;;
+    select-lld)
+        . "$1"
+        mkdir -p selection/{old,new}/lib/cmake/lld
+        cd selection
+        for install in old new; do
+            dynlex_llvm_marker_contents native >"$install/.dynlex-lld-toolchain"
+            printf 'set(LLD_INCLUDE_DIRS "%s")\n' "$install" >"$install/lib/cmake/lld/LLDConfig.cmake"
+        done
+        {
+            echo 'cmake_minimum_required(VERSION 3.25)'
+            echo 'project(LldSelection NONE)'
+            echo 'set(DYNLEX_LLVM_INSTALL_DIR "${CMAKE_SOURCE_DIR}/new")'
+            printf 'set(DYNLEX_EXPECTED_LLVM_TOOLCHAIN_ID "%s")\n' "$(dynlex_llvm_marker_contents native)"
+            sed -n '/^set(DYNLEX_LLD_TOOLCHAIN_MARKER /,/^include_directories(SYSTEM .*LLD_INCLUDE_DIRS/p' "$DYNLEX_LLVM_PROJECT_DIR/CMakeLists.txt"
+            echo 'if(NOT LLD_INCLUDE_DIRS STREQUAL "new")'
+            echo '    message(FATAL_ERROR "Stale linker headers")'
+            echo 'endif()'
+        } >CMakeLists.txt
+        cmake -S . -B build -G Ninja -DLLD_DIR="$PWD/old/lib/cmake/lld" >&2
+        echo selected
+        ;;
     lld)
         . "$1"
         dynlex_prepare_llvm_source() { :; }

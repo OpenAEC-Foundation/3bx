@@ -440,6 +440,8 @@ resolveKnownExpressionType(Expression *expr, const BindingFrameStack &bindingFra
 				if (valueType.isConcrete() && valueType.isRuntimeValueType())
 					return {DataType::Kind::Int, 8};
 			}
+		} else if (kind == IntrinsicKind::SourceRelativePath) {
+			return {DataType::Kind::Int, 1, 1};
 		} else if (kind == IntrinsicKind::BuildInfo) {
 			Expression *keyExpr =
 				resolveInferenceBindingLayers(resolved->arguments[1], effectiveBindingFrameStack, inferenceContext).expression;
