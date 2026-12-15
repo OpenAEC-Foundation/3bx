@@ -10,7 +10,7 @@ passed=11; failed=7; skipped=9; test_output="parent"; failures=(parent)
 
 case "$scenario" in
 schedule)
-    suite=required; PROJECT_DIR=$TEST_OUTPUT_DIR; COMPILER=unused; RUN_TOOL=(unused)
+    suite=required; PROJECT_DIR=$TEST_OUTPUT_DIR; COMPILER=unused; RUN_TOOL=(unused); native_suffix=""
     run_auxiliary_test() {
         "$worker" --worker "$TEST_OUTPUT_DIR" plan "$1" || return
         passed=$((passed+1))
@@ -92,16 +92,17 @@ statuses)
     printf '%s/%s/%s\n' "$passed" "$failed" "$skipped"
     printf 'failure:%s\n' "${failures[@]}"
     ;;
-fixture-error|cache-error|toolchain-error)
+fixture-error|cache-error|toolchain-error|compiler-error)
     crashed() { return 17; }
     completed() { passed=2; test_output="completed output"; }
     passed=0; failed=0; skipped=0; test_output=""; failures=()
     fixture_workers=()
-    fixture_job=completed; cache_job=completed; toolchain_job=completed
+    fixture_job=completed; cache_job=completed; toolchain_job=completed; compiler_job=completed
     case "$scenario" in
         fixture-error) fixture_job=crashed ;;
         cache-error) cache_job=crashed ;;
         toolchain-error) toolchain_job=crashed ;;
+        compiler-error) compiler_job=crashed ;;
     esac
     start_test_group fixture_0 "$fixture_job"
     fixture_workers+=("$test_group_worker")
@@ -115,6 +116,8 @@ fixture-error|cache-error|toolchain-error)
     toolchain_worker=$test_group_worker
     start_test_group data_declarations "$cache_job"
     data_declarations_worker=$test_group_worker
+    start_test_group compiler "$compiler_job"
+    compiler_worker=$test_group_worker
     status=0
     collect_required_tests || status=$?
     printf '%s/%s/%s\n' "$status" "$passed" "$test_output"

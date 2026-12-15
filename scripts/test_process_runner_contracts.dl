@@ -25,7 +25,7 @@ if args' length > 0:
         require condition (args' length = 4) reporting "Wrong argument count"
         require condition ((the argument at 1 in args) = "one two") reporting "First argument"
         require condition ((the argument at 2 in args) is empty) reporting "Second argument"
-        require condition ((the argument at 3 in args) = "é") reporting "Third argument"
+        require condition ((the argument at 3 in args) = "é東京") reporting "UTF-8 argument changed in transit"
         require condition ((the test file contents at (the string form of "sentinel")) = "working") reporting "Wrong directory"
         set value to the environment variable named "RUNNER_VALUE"
         require condition (value's value = "some value") reporting "Environment"
@@ -51,7 +51,7 @@ make test directory (root + "/working")
 write test file (root + "/working/sentinel") containing "working"
 make test directory (root + "/fixtures")
 set fixture to root + "/fixtures"
-write test file (fixture + "/arguments.txt") containing "one two\n\né\r\n"
+write test file (fixture + "/arguments.txt") containing "one two\n\né東京\r\n"
 write test file (fixture + "/standard_input.bytes") containing "00 ff*2 0a"
 write test file (fixture + "/working_directory.txt") containing "working\r\n"
 write test file (fixture + "/environment.txt") containing "RUNNER_VALUE=some value\n"

@@ -9,6 +9,8 @@ include(GNUInstallDirs)
 include(cmake/CompilerAllocator.cmake)
 
 if(WIN32)
+    enable_language(RC)
+    set(DYNLEX_UTF8_MANIFEST "${CMAKE_SOURCE_DIR}/metadata/windows-utf8.manifest")
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     set(DYNLEX_WINDOWS_TARGET_VERSION 0x0A00)
     add_compile_definitions(
@@ -454,9 +456,19 @@ if(NOT EMSCRIPTEN)
             DEPENDS ${DYNLEX_WINDOWS_RUNTIME_OBJECTS}
             VERBATIM
         )
+        # Generated programs use the same UTF-8 argument encoding as the compiler.
+        set(DYNLEX_WINDOWS_MANIFEST_RESOURCE "${DYNLEX_WINDOWS_RUNTIME_DIRECTORY}/windows-utf8.res")
+        add_custom_command(
+            OUTPUT "${DYNLEX_WINDOWS_MANIFEST_RESOURCE}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${DYNLEX_WINDOWS_RUNTIME_DIRECTORY}"
+            COMMAND "${CMAKE_RC_COMPILER}" /nologo /fo "${DYNLEX_WINDOWS_MANIFEST_RESOURCE}" windows-utf8.rc
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/metadata"
+            DEPENDS "${CMAKE_SOURCE_DIR}/metadata/windows-utf8.rc" "${DYNLEX_UTF8_MANIFEST}"
+            VERBATIM
+        )
         add_custom_target(
             dynlex_runtime ALL
-            DEPENDS "${DYNLEX_WINDOWS_RUNTIME_ARCHIVE}"
+            DEPENDS "${DYNLEX_WINDOWS_RUNTIME_ARCHIVE}" "${DYNLEX_WINDOWS_MANIFEST_RESOURCE}"
         )
         set(DYNLEX_RUNTIME_LIBRARY_BUILD_PATH "${DYNLEX_WINDOWS_RUNTIME_ARCHIVE}")
         set(DYNLEX_RUNTIME_LIBRARY_FILENAME "libdynlex_runtime.a")
@@ -779,7 +791,6 @@ if(WIN32)
     # LLVM paths and the compiler's source/diagnostic text are UTF-8. Declare
     # that process-wide contract so narrow CRT arguments and filesystem paths
     # use the same encoding, independently of the machine's ANSI code page.
-    set(DYNLEX_UTF8_MANIFEST "${CMAKE_SOURCE_DIR}/metadata/windows-utf8.manifest")
     get_property(DYNLEX_NATIVE_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     foreach(DYNLEX_NATIVE_TARGET IN LISTS DYNLEX_NATIVE_TARGETS)
         get_target_property(DYNLEX_NATIVE_TARGET_TYPE ${DYNLEX_NATIVE_TARGET} TYPE)
@@ -801,7 +812,7 @@ if(TARGET ${PROJECT_NAME})
 endif()
 if(TARGET dynlex_runtime)
     if(WIN32)
-        install(FILES ${DYNLEX_WINDOWS_RUNTIME_ARCHIVE} DESTINATION ${CMAKE_INSTALL_LIBDIR}/dynlex)
+        install(FILES ${DYNLEX_WINDOWS_RUNTIME_ARCHIVE} ${DYNLEX_WINDOWS_MANIFEST_RESOURCE} DESTINATION ${CMAKE_INSTALL_LIBDIR}/dynlex)
     else()
         install(TARGETS dynlex_runtime ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/dynlex)
     endif()

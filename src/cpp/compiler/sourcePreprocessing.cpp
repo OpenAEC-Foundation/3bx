@@ -35,6 +35,9 @@ static std::string extractLeadingIndent(std::string_view text) {
 }
 
 static std::optional<InlineBodySplit> findTopLevelInlineBodySplit(std::string_view text, const SyntaxConfig &syntax) {
+	// Import arguments are paths. A drive colon is not an inline section opener.
+	if (extractDirectiveArgument(text, syntax.importKeyword))
+		return std::nullopt;
 	std::optional<TopLevelSectionOpener> opener = findTopLevelSectionOpener(text, syntax.sectionOpener);
 	if (!opener || opener->bodyOffset >= text.size())
 		return std::nullopt;

@@ -202,11 +202,15 @@ to [check LLVM bootstrap compilers in] {string:root} [from] {string:project} [us
 set args to the command line arguments
 require condition (args' length = 1) reporting "Expected the project directory"
 set project to (the argument at 0 in args) with "\\" replaced by "/"
-set root to the test directory with "\\" replaced by "/"
+set temporary to the test directory
 set selected to the environment variable named "DYNLEX_TEST_BASH"
 check tool result (selected succeeded) reporting (selected's error message)
 check tool result ((selected was found) and (selected's value is a regular file)) reporting "DYNLEX_TEST_BASH must name the Bash executable selected by scripts/test.sh"
 set shell to selected's value
+# Git expands 8.3 aliases in the Windows temporary directory when resolving the shared checkout.
+set root to temporary with "\\" replaced by "/"
+if the build target is Windows:
+    set root to the verified release output of (the test command for shell in temporary with "-c", "cygpath -lm \"$1\"", "test-root" and temporary)
 check LLVM build scripts in project
 check LLVM codegen API in project
 check LLVM checkout contracts in root from project using shell

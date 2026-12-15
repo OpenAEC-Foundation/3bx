@@ -30,6 +30,13 @@ to [run scheduled suite worker] {string:name} [in] {string:root}:
             if name = "data_declaration_cache":
                 sleep for 200 milliseconds
                 write test file dataFinished containing ""
+        else if name = "entrypoint_checker":
+            check tool result (dataFinished is a regular file) reporting "Compiler checks started before cache edits completed"
+            write test file (root + "/compiler-started") containing ""
+            wait for suite marker (root + "/ordinary-started") within 5 seconds
+        else if name = "ordinary":
+            write test file (root + "/ordinary-started") containing ""
+            wait for suite marker (root + "/compiler-started") within 5 seconds
         else:
             check tool result (dataFinished is a regular file) reporting "Fixture workers started before the cache-edit check finished"
 
@@ -69,9 +76,9 @@ set self to the running executable path
 check tool result (self succeeded) reporting (self's error message)
 set executable to self's value with "\\" replaced by "/"
 set shell to the release test shell
-set joined to the string form of "17/12/"
-loop count from 0 to 6: set joined to joined + "completed output"
-for each scenario in ["schedule", "rendezvous", "crash", "workers", "statuses", "fixture-error", "cache-error", "toolchain-error"]:
+set joined to the string form of "17/14/"
+loop count from 0 to 7: set joined to joined + "completed output"
+for each scenario in ["schedule", "rendezvous", "crash", "workers", "statuses", "fixture-error", "cache-error", "toolchain-error", "compiler-error"]:
     set command to the test command for shell in root with (project + "/tests/native/suite/groups.sh"), root, executable, scripts and scenario
     set result to the test result from command within 10 seconds
     if scenario = "crash":
@@ -79,7 +86,7 @@ for each scenario in ["schedule", "rendezvous", "crash", "workers", "statuses", 
     else:
         require successful command result
         if scenario = "schedule":
-            check result printed "6/0/0\n"
+            check result printed "20/0/0\n"
         else if scenario = "rendezvous":
             check result printed "6/2/3\nfixture output\nsecond line\nincremental output\nauxiliary output\nfailure:fixture with whitespace\nfailure:auxiliary\n"
         else if scenario = "workers":

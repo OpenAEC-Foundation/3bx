@@ -43,15 +43,17 @@ to [check source and import edits] in {an incremental test project:project} [wit
     remove test file helper
     check tool result (((the cached build of importedMain in project expecting success false)'s diagnostics) = ((the clean build of importedMain in project expecting success false)'s diagnostics)) reporting "Source and import edits failed"
 
-to [check import spelling keeps section identity] in {an incremental test project:project} [with] {string:fixtures}:
+to [check import spelling keeps section identity] in {an incremental test project:project}:
     set root to project's directory
     set folder to (root + "/section-origin")
     make test directory folder
     set entry to folder + "/main.dl"
-    set helper to root + "/section-origin-helper.dl"
+    # Exercise the section opener in a path on every host. Windows absolute paths include a drive colon.
+    set name to "section-origin-helper.dl" if the build target is Windows, else "section:origin-helper.dl"
+    set helper to root + "/" + name
     write test file helper containing "answer means: 17\n"
     set relative to the string form of ""
-    for each path in [(the string form of "section-origin-helper.dl"), (helper with "\\" replaced by "/")]:
+    for each path in [(the string form of name), (helper with "\\" replaced by "/")]:
         write test file entry containing (formatted "import {path}\n@intrinsic(\"discard\", answer)\n")
         set built to the cached build of entry in project expecting success true
         set owner to the cached declaration starting with "answer:" for built
@@ -68,5 +70,5 @@ set compiler to the absolute test executable for (the argument at 1 in args)
 set root to the test directory
 set project to the incremental test project in root for compiler named "main" at "-O0"
 check source and import edits in project with fixtures
-check import spelling keeps section identity in project with fixtures
+check import spelling keeps section identity in project
 remove test tree root

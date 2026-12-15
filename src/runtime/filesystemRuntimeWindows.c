@@ -1,6 +1,7 @@
 #include "filesystemRuntimeInternal.h"
 
 #include "runtimeError.h"
+#include "windowsFileDisposition.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -396,6 +397,26 @@ static int remove_tree_wide(const wchar_t *path) {
 			return 0;
 		dynlex_runtime_set_windows_error("Could not inspect cleanup path", error_number);
 		return -1;
+	}
+	// Git stores read-only objects. Unlink their directory entries without
+	// changing attributes on other hard links or following reparse points.
+	if ((attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY)) == FILE_ATTRIBUTE_READONLY) {
+		HANDLE file = CreateFileW(
+			path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+			FILE_FLAG_OPEN_REPARSE_POINT, NULL
+		);
+		if (file == INVALID_HANDLE_VALUE) {
+			dynlex_runtime_set_windows_error("Could not open read-only cleanup entry", GetLastError());
+			return -1;
+		}
+		BOOL removed = dynlex_unlink_windows_file(file, DYNLEX_FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE);
+		DWORD error = GetLastError();
+		CloseHandle(file);
+		if (!removed) {
+			dynlex_runtime_set_windows_error("Could not remove read-only cleanup entry", error);
+			return -1;
+		}
+		return 0;
 	}
 	if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
 		BOOL removed = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? RemoveDirectoryW(path) : DeleteFileW(path);

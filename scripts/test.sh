@@ -270,9 +270,28 @@ if [[ "$suite" == required ]]; then
     wait "$data_declarations_worker" || exit "$?"
 fi
 
-# Run fixtures concurrently with the independent auxiliary checks in the short gate.
+run_compiler_checks() {
+    run_auxiliary_test "entrypoint_checker" 60 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_entrypoint_checker.dl" -- "$COMPILER"
+    run_auxiliary_test "numeric_literals" 30 "$PROJECT_DIR/build/dynlex_numeric_literal_test$native_suffix"
+    run_auxiliary_test "class_layout" 30 "$PROJECT_DIR/build/dynlex_class_layout_test$native_suffix"
+    run_auxiliary_test "llvm_optimizer" 10 "$PROJECT_DIR/build/dynlex_llvm_optimizer_test$native_suffix"
+    run_auxiliary_test "compiler_identity" 10 "$PROJECT_DIR/build/dynlex_compiler_identity_test$native_suffix"
+    run_auxiliary_test "storage_scope_index" 10 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_storage_scope_index.dl" -- "$PROJECT_DIR" "$COMPILER"
+    run_auxiliary_test "incremental_cache_entries" 600 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_incremental_cache_entries.dl" -- "$PROJECT_DIR"
+    run_auxiliary_test "cache_codec" 10 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_cache_codec.dl" -- "$PROJECT_DIR"
+    run_auxiliary_test "import_root_consistency" 60 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_import_roots.dl" -- "$PROJECT_DIR" "$COMPILER"
+    run_auxiliary_test "project_package_imports" 30 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_package_imports.dl" -- "$PROJECT_DIR" "$COMPILER"
+    run_auxiliary_test "project_package_manager" 30 node --test "$PROJECT_DIR"/packages/tests/*.test.mjs
+    run_auxiliary_test "pattern_precedence" 60 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_pattern_precedence.dl" -- "$COMPILER" "$PROJECT_DIR/tests/native/precedence/operators.dl"
+    run_auxiliary_test "associative_grouping" 30 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_associative_grouping.dl" -- "$COMPILER"
+    run_auxiliary_test "compiler_stack" 45 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_compiler_stack.dl" -- "$COMPILER"
+}
+
+# Keep the compiler checks independent of suite infrastructure and process tests.
 # Integration checks keep their existing single-group memory budget.
 if [[ "$suite" == required ]]; then
+    start_test_group compiler run_compiler_checks
+    compiler_worker=$test_group_worker
     fixture_workers=()
     fixture_partitions=$(source "$SCRIPT_DIR/llvm_toolchain.sh" && dynlex_parallel_jobs) || exit "$?"
     if ((fixture_partitions > 8)); then fixture_partitions=8; fi
@@ -315,15 +334,7 @@ else
 fi
 run_auxiliary_test "embedded_directory" 10 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_embedded_directory.dl" -- "$PROJECT_DIR"
 run_auxiliary_test "project_version" 10 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_project_version.dl" -- "$PROJECT_DIR"
-run_auxiliary_test "entrypoint_checker" 60 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_entrypoint_checker.dl" -- "$COMPILER"
-run_auxiliary_test "numeric_literals" 30 "$PROJECT_DIR/build/dynlex_numeric_literal_test$native_suffix"
-run_auxiliary_test "class_layout" 30 "$PROJECT_DIR/build/dynlex_class_layout_test$native_suffix"
-run_auxiliary_test "llvm_optimizer" 10 "$PROJECT_DIR/build/dynlex_llvm_optimizer_test$native_suffix"
-run_auxiliary_test "compiler_identity" 10 "$PROJECT_DIR/build/dynlex_compiler_identity_test$native_suffix"
-run_auxiliary_test "storage_scope_index" 10 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_storage_scope_index.dl" -- "$PROJECT_DIR" "$COMPILER"
 run_auxiliary_test "incremental_module_partition" 30 "${RUN_TOOL[@]}" "$SCRIPT_DIR/native_test.dl" -- "$PROJECT_DIR" dynlex_incremental_module_partition_test 1
-run_auxiliary_test "incremental_cache_entries" 600 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_incremental_cache_entries.dl" -- "$PROJECT_DIR"
-run_auxiliary_test "cache_codec" 10 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_cache_codec.dl" -- "$PROJECT_DIR"
 run_auxiliary_test "incremental_compilation_integration" 600 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_incremental_compilation.dl" -- "$PROJECT_DIR" "$COMPILER" --integration
 run_auxiliary_test "address_provenance" 600 "${RUN_TOOL[@]}" "$SCRIPT_DIR/native_test.dl" -- "$PROJECT_DIR" dynlex_address_provenance_test "${CMAKE_BUILD_PARALLEL_LEVEL:-1}"
 run_auxiliary_test "expression_ownership" 600 "${RUN_TOOL[@]}" "$SCRIPT_DIR/native_test.dl" -- "$PROJECT_DIR" dynlex_expression_ownership_test "${CMAKE_BUILD_PARALLEL_LEVEL:-1}"
@@ -344,12 +355,6 @@ run_auxiliary_test "windows_package" 15 "${RUN_TOOL[@]}" "$PROJECT_DIR/tests/rel
 run_auxiliary_test "windows_upgrade_metadata" 10 "${RUN_TOOL[@]}" "$PROJECT_DIR/tests/release/test_windows_upgrade_metadata.dl" -- "$PROJECT_DIR"
 run_auxiliary_test "release_distribution" 30 node "$PROJECT_DIR/tests/release/distribution.mjs"
 run_auxiliary_test "calendar_version" 10 node "$PROJECT_DIR/tests/release/calendar_version.mjs"
-run_auxiliary_test "import_root_consistency" 60 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_import_roots.dl" -- "$PROJECT_DIR" "$COMPILER"
-run_auxiliary_test "project_package_imports" 30 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_package_imports.dl" -- "$PROJECT_DIR" "$COMPILER"
-run_auxiliary_test "project_package_manager" 30 node --test "$PROJECT_DIR"/packages/tests/*.test.mjs
-run_auxiliary_test "pattern_precedence" 60 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_pattern_precedence.dl" -- "$COMPILER" "$PROJECT_DIR/tests/native/precedence/operators.dl"
-run_auxiliary_test "associative_grouping" 30 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_associative_grouping.dl" -- "$COMPILER"
-run_auxiliary_test "compiler_stack" 45 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_compiler_stack.dl" -- "$COMPILER"
 run_auxiliary_test "nested_timeout" 10 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_nested_timeout.dl" -- "$PROJECT_DIR"
 run_auxiliary_test "timeout_output" 10 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_timeout_output.dl" -- "$PROJECT_DIR"
 run_auxiliary_test "completion_visibility" 15 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_completion_visibility.dl" -- "$PROJECT_DIR" "$COMPILER"
