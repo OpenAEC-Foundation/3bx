@@ -319,16 +319,17 @@ static int split_target(
 	return -1;
 }
 
-static void release_parent_guard(DynlexWindowsStaging *staging) {
+static void release_staging_handles(DynlexWindowsStaging *staging) {
+	if (staging->staging != INVALID_HANDLE_VALUE)
+		CloseHandle(staging->staging);
+	staging->staging = INVALID_HANDLE_VALUE;
 	if (staging->parent != INVALID_HANDLE_VALUE)
 		CloseHandle(staging->parent);
 	staging->parent = INVALID_HANDLE_VALUE;
 }
 
 static void destroy_staging(DynlexWindowsStaging *staging) {
-	if (staging->staging != INVALID_HANDLE_VALUE)
-		CloseHandle(staging->staging);
-	release_parent_guard(staging);
+	release_staging_handles(staging);
 	free(staging->parent_path);
 	free(staging->destination_name);
 	free(staging->destination_path);
@@ -474,10 +475,8 @@ static int delete_stage(DynlexWindowsStaging *staging, int32_t failure_operation
 		dynlex_runtime_set_windows_error("Could not remove filesystem staging file", GetLastError());
 		return -1;
 	}
-	CloseHandle(staging->staging);
-	staging->staging = INVALID_HANDLE_VALUE;
 	staging->stage_name_present = false;
-	release_parent_guard(staging);
+	release_staging_handles(staging);
 	return 0;
 }
 
@@ -708,11 +707,12 @@ int dynlex_filesystem_staging_commit(
 		return cleanup_failed_commit(staging, cleanup_succeeded, -1);
 	}
 	size_t name_bytes = wcslen(staging->destination_path) * sizeof(wchar_t);
-	if (name_bytes > MAXDWORD || name_bytes > SIZE_MAX - sizeof(DynlexFileRenameInfo)) {
+	if (name_bytes > MAXDWORD - sizeof(DynlexFileRenameInfo)) {
 		dynlex_runtime_set_error("Filesystem transaction destination is too large");
 		return cleanup_failed_commit(staging, cleanup_succeeded, -1);
 	}
-	size_t information_size = offsetof(DynlexFileRenameInfo, file_name) + name_bytes;
+	// FileNameLength excludes the terminating wide NUL in FileName.
+	size_t information_size = sizeof(DynlexFileRenameInfo) + name_bytes;
 	DynlexFileRenameInfo *information = calloc(1, information_size);
 	if (information == NULL) {
 		dynlex_runtime_set_errno_error("Could not allocate filesystem rename information", ENOMEM);
@@ -721,7 +721,7 @@ int dynlex_filesystem_staging_commit(
 	information->flags = overwrite ? DYNLEX_FILE_RENAME_REPLACE_IF_EXISTS | DYNLEX_FILE_RENAME_POSIX_SEMANTICS : 0;
 	information->root_directory = NULL;
 	information->file_name_length = (DWORD)name_bytes;
-	memcpy(information->file_name, staging->destination_path, name_bytes);
+	memcpy(information->file_name, staging->destination_path, name_bytes + sizeof(wchar_t));
 	FILE_INFO_BY_HANDLE_CLASS rename_class = overwrite ? DYNLEX_FILE_RENAME_INFO_EX_CLASS : DYNLEX_FILE_RENAME_INFO_CLASS;
 	BOOL renamed = SetFileInformationByHandle(staging->staging, rename_class, information, (DWORD)information_size);
 	DWORD error_number = GetLastError();
@@ -735,16 +735,19 @@ int dynlex_filesystem_staging_commit(
 	*committed = 1;
 	bool destination_exists = false;
 	FILE_ID_INFO destination_identity;
-	if (path_identity(
-			staging->destination_path, &destination_exists, &destination_identity, 0,
-			"Could not verify committed filesystem destination"
-		) != 0 ||
-		!destination_exists || !same_identity(&destination_identity, &staging->staging_identity)) {
-		dynlex_runtime_set_error("Committed filesystem destination identity does not match the staging file");
+	int verified = path_identity(
+		staging->destination_path, &destination_exists, &destination_identity, 0,
+		"Could not verify committed filesystem destination"
+	);
+	// Readers that do not share DELETE access must be able to open the
+	// published file even while the caller retains the transaction result.
+	release_staging_handles(staging);
+	if (verified != 0 || !destination_exists || !same_identity(&destination_identity, &staging->staging_identity)) {
+		if (verified == 0)
+			dynlex_runtime_set_error("Committed filesystem destination identity does not match the staging file");
 		staging->state = DYNLEX_FILESYSTEM_STAGING_CLEANUP_FAILED;
 		return -1;
 	}
-	release_parent_guard(staging);
 	*cleanup_succeeded = 1;
 	staging->state = DYNLEX_FILESYSTEM_STAGING_COMMITTED;
 	return 0;

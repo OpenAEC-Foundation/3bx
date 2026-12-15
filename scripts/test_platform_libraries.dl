@@ -42,7 +42,7 @@ set project to the argument at 0 in args
 set compiler to the absolute test executable for (the argument at 1 in args)
 set root to the test directory
 set passed to true
-for each name in ["json_rpc_transport_strict", "workspace_edit_uri"]:
+for each name in ["filesystem_transaction_primitives", "json_rpc_transport_strict", "workspace_edit_uri"]:
     if not (the platform fixture name passed in project using compiler with output in root): set passed to false
 for each name in ["native_abi_tools", "process_windows_lifecycle", "native_pointer_calls", "native_atomics", "json_integer64", "mersenne_twister64", "normal_distribution"]:
     set budget to 30

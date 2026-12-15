@@ -286,7 +286,9 @@ dynlex_prepare_llvm_profile() {
 	if [ ! -f "$input/.dynlex-patched" ] || [ "$(cat "$input/.dynlex-patched")" != "$identity" ]; then
 		cmake -E remove_directory "$build_directory"
 		mkdir -p "$input/llvm"
-		cp -R "$DYNLEX_LLVM_SOURCE_DIR"/{cmake,libc,third-party} "$input/"
+		# Materialize links from the pinned tree. Git Bash can otherwise try
+		# to recreate a relative link before copying its target directory.
+		cp -RL "$DYNLEX_LLVM_SOURCE_DIR"/{cmake,libc,third-party} "$input/"
 		# LLVM_INCLUDE_TESTS is off. Skip the large regression corpus, but
 		# keep unittests because the patches include their upstream tests.
 		local component components=()
@@ -295,7 +297,7 @@ dynlex_prepare_llvm_profile() {
 				components+=("$component")
 			fi
 		done
-		cp -R "${components[@]}" "$input/llvm/"
+		cp -RL "${components[@]}" "$input/llvm/"
 		# Give git apply a local root even inside a DynLex worktree.
 		git init -q "$input"
 		git -C "$input" apply "$DYNLEX_LLVM_PROJECT_DIR"/third_party/llvm/*.patch

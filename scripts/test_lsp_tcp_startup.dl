@@ -4,8 +4,8 @@ import ./tool_test.dl
 to [test editor TCP startup] {string:server} [in] {string:project}:
     if the build target is Windows:
         set startup to a new string buffer containing 512 bytes
-        set status to @intrinsic("call", "ws2_32", "WSAStartup", an integer, 514 as a 16 bit unsigned integer, the data of startup)
-        check tool result (status = 0) reporting (formatted "WSAStartup returned {status}")
+        set startupCode to @intrinsic("call", "ws2_32", "WSAStartup", an integer, 514 as a 16 bit unsigned integer, the data of startup)
+        check tool result (startupCode = 0) reporting (formatted "WSAStartup returned {startupCode}")
     set listener to 0 as a word sized integer
     if the build target is Windows:
         set listener to @intrinsic("call", "ws2_32", "socket", a word sized integer, 2, 1, 0)

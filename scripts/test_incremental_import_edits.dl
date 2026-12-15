@@ -11,12 +11,14 @@ to [check source and import edits] in {an incremental test project:project} [wit
     set timestamp to the product timestamp at main
     create a staging file beside main and set staging to it
     check tool result (staging succeeded) reporting (staging's error message)
-    write the string form of "this is an undefined expression\n" to staging and set written to it
+    set invalidSource to the string form of "this is an undefined expression\n"
+    write invalidSource to staging and set written to it
     check tool result (written succeeded) reporting (written's error message)
     restore metadata from original to written and set restored to it
     check tool result (restored succeeded) reporting (restored's error message)
     commit restored where overwriting is true and durability is false and set committed to it
     check tool result (committed succeeded) reporting (committed's error message)
+    check tool result ((the test file contents at main) = invalidSource) reporting "The committed source differs from the staged contents"
     check tool result ((the product timestamp at main) = timestamp) reporting "Test did not preserve the source timestamp"
     set broken to the cached build of main in project expecting success false
     set reference to the clean build of main in project expecting success false

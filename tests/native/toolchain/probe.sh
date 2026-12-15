@@ -61,11 +61,16 @@ case "$test_case" in
         DYNLEX_LLVM_PROJECT_DIR="$PWD"
         mkdir -p source/{llvm/test,cmake,libc,third-party} third_party/llvm
         printf 'original\n' >source/llvm/input
+        mkdir -p source/llvm/utils/tools
+        printf 'tool\n' >source/llvm/utils/tools/helper
+        (cd source/llvm/utils && ln -s tools/helper helper)
         printf '%s\n' '--- a/llvm/input' '+++ b/llvm/input' '@@ -1 +1 @@' '-original' '+patched' >third_party/llvm/IR.patch
         prepare() {
             dynlex_prepare_llvm_profile "$DYNLEX_LLVM_NATIVE_BUILD_DIR" "$DYNLEX_LLVM_NATIVE_INSTALL_DIR" native
         }
         prepare
+        test ! -L native/build/source/llvm/utils/helper
+        cmp source/llvm/utils/tools/helper native/build/source/llvm/utils/helper
         touch native/build/compiled
         prepare
         test -f native/build/compiled
