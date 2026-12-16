@@ -3,6 +3,13 @@ import lib/geometry.dl
 
 # Shared procedural-art vocabulary for editable fragment shaders.
 
+function blend {arguments:channels} toward sample by weight:
+    replacement:
+        @intrinsic("store", {source}, sample)
+        @intrinsic("store", {amount}, weight)
+        for each {channel} at {index} in channels:
+            add ((the element at index in source) - channel) * amount to channel
+
 a point with x {floating-point number:horizontal} and y {floating-point number:vertical} means: @intrinsic(
     "construct",
     a point,
@@ -106,7 +113,7 @@ to get the spark field at {a point:point} during {a value:phase}:
     set longitude to point's x + warp * 1.7
     set latitude to (point's y + (the signed flow at shifted during (phase + 1.7)) * 1.7)
     set primary to the absolute value of (the sine of (longitude * 1.73 + latitude * 0.31 + phase))
-    set secondary to the absolute value of (the sine of (longitude * -0.27 + latitude * 1.91 - phase * 0.83))
+    set secondary to the absolute value of (the sine of ((longitude * -0.27 + latitude * 1.91) - phase * 0.83))
     set crossing to the square root of (primary * primary + secondary * secondary)
     set brightness to the glow from 0.0 to 0.115 at crossing
     set location to a point with x (longitude * 0.11) and y (latitude * 0.11)

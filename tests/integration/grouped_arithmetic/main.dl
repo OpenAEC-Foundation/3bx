@@ -1,0 +1,54 @@
+import lib/shader_art.dl
+
+set red to 32.0
+set green to 16.0
+set blue to 8.0
+divide red, blue and green by blue
+multiply red, green and blue by (1.0 + green)
+print lines red, green and blue
+
+set x to 3
+set y to 7
+add x to x and y
+subtract 2 from x and y
+print lines x and y
+increment x and y
+decrement x, y and x
+print lines x and y
+clamp x and y between 4 and 6
+print lines x and y
+
+# The existing many-to-one form still adds each operand in order.
+add 1, 2 and 3 to x
+print line x
+
+# Read the first components in order, leaving the alpha channel unused.
+set sample to [8.0, 4.0, 2.0, 1.0] as an aggregate of 4 floating-point number values
+unpack sample into cyan, magenta and yellow
+print lines cyan, magenta and yellow
+
+function the next value from counter:
+    replacement:
+        set {updated} to counter + 1
+        set counter to updated
+        {updated}
+
+set visits to 0
+set first, second and third to 0
+add (the next value from visits) to first, second and third
+clamp first, second and third between (the next value from visits) and (the next value from visits)
+print lines first, second, third and visits
+
+# The blend factor is the original red channel for all three components.
+set red to 0.5
+set green to 1.0
+set blue to 2.0
+blend red, green and blue toward sample by red
+print lines red, green and blue
+
+class a pair:
+    left, right
+set pair to @intrinsic("construct", a pair, 15, 30)
+subtract 5 from pair's left and pair's right
+divide pair's left and pair's right by 5
+print lines pair's left and pair's right

@@ -167,6 +167,11 @@ to destroy the first {integer:count} [item|items] in data:
         destroy the value at (data + index)
 
 the element at {index} in {aggregate} means: @intrinsic("extract element", aggregate, index)
+function unpack aggregate into {arguments:targets}:
+    replacement:
+        @intrinsic("store", {source}, aggregate)
+        for each {target} at {index} in targets:
+            set target to the element at index in source
 the aggregate formed by replacing element {index} in {aggregate} with {value} means: @intrinsic("insert element", aggregate, index, value)
 the item at index in address means: @intrinsic("dereference", address + index)
 the item at index in {an argument pack:values} means: @intrinsic("extract element", values, index)
@@ -375,12 +380,27 @@ function the bitwise inverse of value:
 function multiply value by factor:
 	replacement:
 		set value to value * factor
+function multiply {arguments:targets} by factor:
+    replacement:
+        @intrinsic("store", {scale}, factor)
+        for each {target} in targets:
+            multiply target by scale
 function divide value by divisor:
 	replacement:
 		set value to value / divisor
+function divide {arguments:targets} by divisor:
+    replacement:
+        @intrinsic("store", {denominator}, divisor)
+        for each {target} in targets:
+            divide target by denominator
 function add value to target:
 	replacement:
 		set target to target + value
+function add value to {arguments:targets}:
+    replacement:
+        @intrinsic("store", {amount}, value)
+        for each {target} in targets:
+            add amount to target
 function add value:
     replacement:
         set the subject to it + value
@@ -392,12 +412,25 @@ function add {arguments:values} to target:
 function subtract value from target:
 	replacement:
 		set target to target - value
+function subtract value from {arguments:targets}:
+    replacement:
+        @intrinsic("store", {amount}, value)
+        for each {target} in targets:
+            subtract amount from target
 function increment value:
 	replacement:
 		set value to value + 1
+function increment {arguments:targets}:
+    replacement:
+        for each {target} in targets:
+            increment target
 function decrement value:
 	replacement:
 		set value to value - 1
+function decrement {arguments:targets}:
+    replacement:
+        for each {target} in targets:
+            decrement target
 # Shared IEEE bounds and angular constants. CPU literals are binary64; GPU
 # literals use the target's normal floating-point precision.
 the largest 64 bit floating-point number means: 1.7976931348623157e308 as a 64 bit floating-point number
@@ -416,6 +449,12 @@ function clamp value between low and high:
 			set value to low
 		if value > high:
 			set value to high
+function clamp {arguments:targets} between low and high:
+    replacement:
+        @intrinsic("store", {lower}, low)
+        @intrinsic("store", {upper}, high)
+        for each {target} in targets:
+            clamp target between lower and upper
 
 to get {a number:value} clamped between {a number:low} and {a number:high}:
     return @intrinsic("min", @intrinsic("max", value, low), high)

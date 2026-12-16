@@ -10,6 +10,9 @@ the fragment x coordinate means: the element at 0 in @intrinsic("shader input", 
 the fragment y coordinate means: the element at 1 in @intrinsic("shader input", "FragCoord")
 the horizontal shader derivative of {a value:value} means: @intrinsic("shader derivative", "x", value)
 the vertical shader derivative of {a value:value} means: @intrinsic("shader derivative", "y", value)
+function set the fragment color to {a value:red}, {a value:green} and {a value:blue}:
+    replacement:
+        set the fragment color with a red channel of red, a green channel of green, a blue channel of blue and an alpha channel of 1.0
 function set the fragment color with a red channel of {a value:red}, a green channel of {a value:green}, a blue channel of {a value:blue} and an alpha channel of {a value:alpha}:
     replacement:
         @intrinsic(

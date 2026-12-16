@@ -411,7 +411,7 @@ run_auxiliary_test "json_integer64" 30 "${RUN_TOOL[@]}" "$SCRIPT_DIR/test_json_i
 run_auxiliary_test "json_decimal_oracle" 60 node "$PROJECT_DIR/tests/web/json_numbers.mjs" "$COMPILER"
 if [[ "$suite" == integration ]]; then
     run_auxiliary_test "loop_cleanup_targets" 60 node "$PROJECT_DIR/tests/web/compiler_loops.mjs" "$COMPILER" --shipped
-    for fixture in sequence_values unicode_stream workspace_edit_text workspace_text_plan unicode_properties text_search vector_math vector_components; do
+    for fixture in sequence_values unicode_stream workspace_edit_text workspace_text_plan unicode_properties text_search vector_math vector_components grouped_arithmetic; do
         # Three native compilations (30 seconds each), then a cold browser
         # compiler (60 seconds), plus execution and process startup.
         run_auxiliary_test "${fixture}_targets" 180 node "$PROJECT_DIR/tests/web/library_values.mjs" "$COMPILER" "--case=$fixture" --shipped

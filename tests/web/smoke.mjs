@@ -374,7 +374,7 @@ moduleInstance.ccall("dynlex_web_set_main_source", null, ["string"], [
 set pulse to the shader time
 set pulse to the sine of pulse
 set pulse to pulse saturated
-set the fragment color with a red channel of pulse, a green channel of 0.2, a blue channel of 0.8 and an alpha channel of 1.0
+set the fragment color to pulse, 0.2 and 0.8
 `
 ]);
 const shaderStatus = moduleInstance.ccall(
