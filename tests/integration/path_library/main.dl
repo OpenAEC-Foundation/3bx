@@ -18,7 +18,7 @@ check ("///server///x" lexically normalized using style) against "/server/x"
 check ("../../a/../b" lexically normalized using style) against "../../b"
 check ("/alpha/beta" joined with "../gamma" using style) against "/alpha/gamma"
 check ("/alpha" joined with "/replacement" using style) against "/replacement"
-check (the parent path of "/alpha/beta.txt" using style) against "/alpha"
+check (the parent of "/alpha/beta.txt" using style) against "/alpha"
 check (the parent path of "file.txt" using style) against "."
 check (the filename of "/alpha/beta.txt" using style) against "beta.txt"
 check (the base name of "/alpha/beta.txt" using style) against "beta.txt"
@@ -40,7 +40,7 @@ check (the parent path of "/a/.." using style) against "/a"
 check (the filename of "/a/.." using style) against ".."
 check (the path obtained by resolving "../asset" against "/opt/app/bin" using style) against "/opt/app/asset"
 check (the path obtained by resolving "/replacement" against "/opt/app/bin" using style) against "/replacement"
-check (the path from "/opt/app/share/data" relative to "/opt/app/bin" using style) against "../share/data"
+check ("/opt/app/share/data" relative to "/opt/app/bin" using style) against "../share/data"
 check (the path from "/opt/app/bin" relative to "/opt/app/bin" using style) against "."
 check truth (whether "/" is an absolute path using style)
 check truth (whether "//host/share" is an absolute path using style)
@@ -65,7 +65,7 @@ check (the path obtained by resolving "C:asset" against "c:/opt/app/bin" using w
 check (the path obtained by resolving "\\asset" against "C:/opt/app/bin" using windows) against "C:/asset"
 check (the path from "C:/opt/app" relative to "c:/opt/app/bin" using windows) against ".."
 check (the path from "//server/share/a/b" relative to "//SERVER/share/a/c" using windows) against "../b"
-check (the path from "C:/OPT/App/File.txt" relative to "c:/opt/app" using windows) against "File.txt"
+check ("C:/OPT/App/File.txt" relative to "c:/opt/app" using windows) against "File.txt"
 check truth (whether "C:/alpha" is an absolute path using windows)
 check truth (whether "\\\\server\\share\\alpha" is an absolute path using windows)
 check truth (whether "\\rooted" is an absolute path using windows)

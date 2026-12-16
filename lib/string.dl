@@ -163,6 +163,14 @@ to copy {string:source} into target at offset {integer:offset}:
         store the character at index in source into target at offset + index
         increment index
 
+to copy {string:source} into {string:buffer} at byte {integer:offset}:
+    if (offset < 0) or (offset > buffer's length):
+        abort the program
+    if source's length > buffer's length - offset:
+        abort the program
+    if source's length > 0:
+        ignore @intrinsic("call", "libc", "memmove", a pointer to a byte, the data of buffer + offset, the data of source, source's length as a word sized integer)
+
 to get the [count of decimal digits|number of digits] in {integer:value}:
     set remaining to value / (10 as (the type of value))
     set total to 1

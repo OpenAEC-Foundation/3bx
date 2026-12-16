@@ -271,7 +271,7 @@ to get {file identity:left} identifies the same file as {file identity:right}:
         return false
     return left's representation = right's representation
 
-to get the file system entry at {a value:path}:
+to get the [file system entry|entry] at {a value:path}:
     set prepared to a native filesystem path for path
     if prepared is invalid:
         set message to the string form of "Invalid filesystem path"

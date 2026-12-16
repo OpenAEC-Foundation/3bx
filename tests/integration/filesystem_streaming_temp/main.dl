@@ -4,7 +4,7 @@ create a temporary directory and set first to it
 create a temporary directory and set second to it
 print lines (first succeeded), (second succeeded) and (first's directory path is not second's directory path)
 
-set origin to the file system entry at first's directory path
+set origin to the entry at first's directory path
 set counterpart to the file system entry at second's directory path
 print line ((origin lookup succeeded) and (origin was found)) and (origin is a directory)
 print line ((counterpart lookup succeeded) and (counterpart was found)) and (counterpart is a directory)
@@ -21,7 +21,7 @@ write payload to the file at file and print line it succeeded
 open the file at file for streaming reads
 set input to it
 print line input succeeded
-read up to 3 bytes from input and set initial to it
+read up to 3 bytes from input into initial
 print lines (initial succeeded), initial's count and (initial reached the end of file)
 print lines (the character at 0 in initial's data) and (the character at 1 in initial's data)
 print line (the character at 2 in initial's data)
@@ -41,6 +41,45 @@ open the file at "tests/integration/filesystem_streaming_temp/missing.bin" for s
 set missing to it
 print lines (missing succeeded) and (the length of missing's error message > 0)
 
-remove the filesystem tree at first's directory path and set purge to it
+remove the directory tree at first's directory path and set purge to it
 remove the filesystem tree at second's directory path and set removal to it
 print lines (purge succeeded) and (removal succeeded)
+
+to get the path of a directory left by early return:
+    with a temporary directory as scratch:
+        if scratch failed:
+            abort the program
+        return scratch's directory path
+    return the string ""
+
+set escapedPath to the path of a directory left by early return
+print line (the entry at escapedPath) was absent
+
+to get an opened directory at path:
+    open the directory at path
+    return it
+
+set scopedPath to the string ""
+with a temporary directory as scratch:
+    if scratch failed:
+        abort the program
+    set scopedPath to scratch's directory path
+    set source to formatted "{scopedPath}/source.txt"
+    write "test" to the file at source
+    set target to formatted "{scopedPath}/target.txt"
+    copy the entry at source to target
+    print line it succeeded
+    read the file at target into reading
+    print lines (reading succeeded), (it succeeded) and reading's contents
+
+    with a temporary directory as nested:
+        if nested failed:
+            abort the program
+        print line (the entry at nested's directory path) was found
+    print line (the entry at nested's directory path) was absent
+    print line (the entry at scopedPath) was found
+
+    with (an opened directory at scopedPath):
+        read the next entry from resource
+        print line it was found
+print line (the entry at scopedPath) was absent

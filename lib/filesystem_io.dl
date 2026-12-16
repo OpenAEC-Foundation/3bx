@@ -83,6 +83,31 @@ class:
 
 local class:
     patterns:
+        a temporary directory cleanup
+    members:
+        path as a string
+        owner as a pointer to an integer
+    retain:
+        set owner to the owner of @intrinsic("lifecycle value")
+        if owner != (0 as a pointer to an integer):
+            store (the value at owner) + 1 at owner
+    release:
+        set owner to the owner of @intrinsic("lifecycle value")
+        if owner != (0 as a pointer to an integer):
+            set references to the value at owner
+            if references = 1:
+                set path to the path of @intrinsic("lifecycle value")
+                set removal to the result of deleting the filesystem entry at path
+                deallocate owner
+                if removal failed:
+                    print line formatted "Could not remove temporary directory {path} ({removal's error message})"
+                    ignore @intrinsic("call", "libc", "fflush", an integer, 0 as a pointer)
+                    abort the program
+            else:
+                store references - 1 at owner
+
+local class:
+    patterns:
         [a|] filesystem path
     members:
         data as a pointer to a byte
@@ -645,6 +670,9 @@ local function the result of creating a directory at path:
 flex function read the file at path:
     replacement:
         set the subject to the result of reading the file at path
+flex function read the file at path into {destination}:
+    replacement:
+        @intrinsic("assign", destination, the result of reading the file at path)
 flex function write {string:contents} to the file at path:
     replacement:
         set the subject to the result of writing contents to the file at path
@@ -657,7 +685,7 @@ flex function delete the filesystem entry at path:
 flex function rename the filesystem entry at source to destination:
     replacement:
         set the subject to the result of renaming the filesystem entry at source to destination
-flex function copy the filesystem entry at source to destination:
+flex function copy the [filesystem entry|entry] at source to destination:
     replacement:
         set the subject to the result of copying the filesystem entry at source to destination
 flex function create a directory at path:
@@ -666,7 +694,7 @@ flex function create a directory at path:
 flex function create a directory tree at path:
     replacement:
         set the subject to the result of creating a directory at path
-flex function remove the filesystem tree at path:
+flex function remove the [filesystem tree|directory tree] at path:
     replacement:
         set the subject to the result of deleting the filesystem entry at path
 local function the result of opening a directory at path:
@@ -877,15 +905,36 @@ local function the result of creating a temporary directory:
 flex function open the directory at path:
     replacement:
         set the subject to the result of opening a directory at path
-flex function read the next directory entry from {directory enumeration:enumeration}:
+flex function read the next [directory entry|entry] from {directory enumeration:enumeration}:
     replacement:
         set the subject to the result of reading the next directory entry from enumeration
 flex function open the file at path for streaming reads:
     replacement:
         set the subject to the result of opening a file at path for streaming reads
-flex function read up to {integer:limit} bytes from {file input stream:stream}:
+flex function read up to {integer:limit} [byte|bytes] from {file input stream:stream}:
     replacement:
         set the subject to the result of reading up to limit bytes from stream
+flex function read up to {integer:limit} [byte|bytes] from {file input stream:stream} into {destination}:
+    replacement:
+        @intrinsic("assign", destination, the result of reading up to limit bytes from stream)
 flex function create a temporary directory:
     replacement:
         set the subject to the result of creating a temporary directory
+
+local function the cleanup for {temporary directory result:directory}:
+    execute:
+        set owner to 0 as a pointer to an integer
+        if directory succeeded:
+            allocate (the size of an integer) bytes as a pointer to an integer and set owner to it
+            if owner = (0 as a pointer to an integer):
+                ignore the result of deleting the filesystem entry at directory's directory path
+                abort the program
+            store 0 at owner
+        return @intrinsic("construct", a temporary directory cleanup, directory's directory path, owner)
+
+flex section with a temporary directory as scratch:
+    replacement:
+        @intrinsic("store", {creation}, the result of creating a temporary directory)
+        with (the cleanup for creation):
+            @intrinsic("store", scratch, creation)
+            execute the body

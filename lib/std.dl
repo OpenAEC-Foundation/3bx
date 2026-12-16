@@ -61,6 +61,7 @@ fixed value means: @intrinsic("fix", value)
 signed means: @intrinsic("type", "int")
 unsigned means: @intrinsic("type", "uint")
 floating-point means: @intrinsic("type", "float")
+[a|] {fixed integer:bits}[-bit float] means: @intrinsic("type", "float", bits)
 {fixed integer:bits} bit means: @intrinsic("type", "any", bits)
 [a|an|] {fixed integer:bits} bit {properties} means: @intrinsic("and", @intrinsic("type", "any", bits), properties)
 [a|an|] signed {properties} means: @intrinsic("and", @intrinsic("type", "int"), properties)
@@ -417,7 +418,7 @@ function clamp value between low and high:
 		if value > high:
 			set value to high
 
-to get {a number:value} clamped between {a number:low} and {a number:high}:
+to get [{a number:value} clamped between {a number:low} and {a number:high}|{a number:value} limited to {a number:low} through {a number:high}]:
     return @intrinsic("min", @intrinsic("max", value, low), high)
 
 # --- Math functions ---
@@ -457,10 +458,21 @@ function the ceiling of value:
     execute:
         return @intrinsic("ceil", value)
 
-function the rounded value of number:
+function [the rounded value of number|number rounded]:
     after: default
     execute:
         return @intrinsic("round", number)
+
+function {a number:value} rounded to the nearest {a number:step}:
+    after: default
+    execute:
+        set spacing to step * 1.0
+        if (spacing <= 0.0) or not (spacing is finite):
+            abort the program
+        return (the floor of ((value / spacing) + 0.5)) * spacing
+
+to get {a number:degrees} in radians:
+    return (degrees * (the radians in a half turn)) / 180.0
 
 function value [raised to the power of|to the power of] exponent:
     after: default
@@ -599,6 +611,12 @@ flex function loop while condition:
 flex function execute the body:
     replacement:
         @intrinsic("execute body")
+
+flex section with value:
+    replacement:
+        @intrinsic("store", {resource}, value)
+        execute the body
+
 flex section [loop |]while condition:
     replacement:
         loop while condition
