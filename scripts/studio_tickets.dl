@@ -1,0 +1,34 @@
+# A small concert sells tickets for 15 each. Four more people buy tickets at the door.
+import ./studio_input.dl
+
+to [calculate concert proceeds with] {a pointer to a Studio typist:writer}:
+    type "set attendance to " as writer
+    type "24" deliberately as writer
+    start a new line
+    type "set admission to 15" as writer
+    start a new line
+    type "set expenses to " as writer
+    type "120" deliberately as writer
+    start a new line
+    complete print line at row 347 with writer
+    resize Studio to 390 by 844
+    type "(attendance * " as writer
+    type "admission) - " as writer
+    type "expenses" deliberately as writer
+    dismiss suggestions
+    press "ctrl+space"
+    sleep for 2200 milliseconds
+    press "Escape"
+    click at 173 by 214
+    expect output "240" using Copy at 100 by 572
+
+    click at 129 by 303
+    press "End"
+    press "BackSpace"
+    type "8" deliberately as writer
+    dismiss suggestions
+    resize Studio to 1280 by 900
+    click at 237 by 147
+    expect output "300" using Copy at 107 by 651
+    click at 118 by 316
+    copy and verify source "import lib/std.dl\n\nset attendance to 28\nset admission to 15\nset expenses to 120\nprint line (attendance * admission) - expenses"

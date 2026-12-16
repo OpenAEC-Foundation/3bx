@@ -94,13 +94,18 @@ Use `--site PATH` for another build containing `ide/index.html`. Chrome runs
 muted with a fresh profile and private display and clipboard. Omit `--watch`
 to run entirely in the background. The viewer only displays the replay.
 
-The [rental example](scripts/studio_trip.dl) edits the starter program,
-accepts completions with Tab and the mouse, then checks the result using Copy
-output. It changes the group size after resizing from 1280×900 to 390×844,
-checks that the share changes from 160 to 120 and copies the finished source
-to verify the edits. It uses desktop input
-at both sizes. Screen positions and brightness checks target the default
-Studio layout and theme.
+Both scenarios edit the starter program, accept completions with Tab and
+the mouse, check two runs using Copy output and verify the finished source.
+They use desktop input at both sizes. Screen positions and brightness checks
+target the default Studio layout and theme.
+
+- [`--scenario rental`](scripts/studio_trip.dl) is the default. Change the
+  group size after resizing from 1280×900 to 390×844 and check that each
+  person's share changes from 160 to 120.
+- [`--scenario tickets`](scripts/studio_tickets.dl) calculates concert
+  proceeds. Finish a long expression in the narrow editor, open suggestions
+  with Ctrl+Space, then change attendance and return to the desktop layout.
+  The expected proceeds change from 240 to 300.
 
 Choose `--speed fast`, `normal` or `slow` for base delays of 35, 90 or 210 ms.
 Omit `--seed` for a time-based seed. Reuse the printed seed and speed on the

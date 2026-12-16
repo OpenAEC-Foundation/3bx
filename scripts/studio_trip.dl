@@ -2,11 +2,6 @@
 import ./studio_input.dl
 
 to [split the rental in Studio with] {a pointer to a Studio typist:writer}:
-    wait for Studio
-    click at 126 by 246
-    move away from the code
-    press "Home"
-    press "shift+End"
     type "set rent to " as writer
     type "960" deliberately as writer
     start a new line
@@ -14,12 +9,7 @@ to [split the rental in Studio with] {a pointer to a Studio typist:writer}:
     type "6" deliberately as writer
     start a new line
 
-    type "pri" as writer
-    wait for a suggestion at 70 by 324
-    press "Tab"
-    wait for a suggestion at 112 by 324
-    click at 112 by 324
-    move away from the code
+    complete print line at row 324 with writer
     type "rent / " as writer
     type "guests" deliberately as writer
     dismiss suggestions

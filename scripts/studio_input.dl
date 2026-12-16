@@ -153,3 +153,11 @@ to [type] {C string:text} [as] {a pointer to a Studio typist:writer}:
 to [type] {C string:text} [deliberately as] {a pointer to a Studio typist:writer}:
     sleep for (writer's interval * 3) milliseconds
     type text as writer with interval (writer's interval * 2)
+
+to [complete print line at row] {integer:y} [with] {a pointer to a Studio typist:writer}:
+    type "pri" as writer
+    wait for a suggestion at 70 by y
+    press "Tab"
+    wait for a suggestion at 112 by y
+    click at 112 by y
+    move away from the code
