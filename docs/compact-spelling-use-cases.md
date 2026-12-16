@@ -130,6 +130,20 @@ the string form of {file action:action} means: action's error message
 
 For a counted loop, keep `loop count times:`. The word `times` tells a new reader what `count` measures.
 
+### Repeat a single command
+
+- [ ] Approved
+- [ ] Implemented
+
+`add 1 to x twice` runs the command twice in sequence. `add 1 to x 5 times` is the single-line spelling of this counted loop.
+
+```dynlex
+loop 5 times:
+    add 1 to x
+```
+
+An ordinary flex pattern can capture the command as `{nothing:command}` and evaluate the count once before the first repetition. The suffix binds to the nearest command, so `add 1 to x and add 10 to x twice` adds 21 to `x`. Use an indented loop body for several commands.
+
 ## Collections
 
 | # | Approved | Implemented | Use case | Current | Proposed | Source and distinction |
