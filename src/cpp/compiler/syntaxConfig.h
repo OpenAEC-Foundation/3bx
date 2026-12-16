@@ -43,6 +43,12 @@ struct SyntaxConfig {
 	std::string localName = "local";
 	std::string publicName = "public";
 	std::string exposedName = "exposed";
+	std::string localFunctionGroup = "these functions are local";
+	std::string functionGroup = "in these functions,";
+	std::string shortFunctionGroup = "in these,";
+	std::string localFunctionGroupTransform = "in these local functions,";
+	std::string groupBinding = "each";
+	std::string groupSource = "among";
 	std::string actionShorthand = "to";
 	std::string valueShorthand = "to get";
 	std::string replacementShorthand = "means";

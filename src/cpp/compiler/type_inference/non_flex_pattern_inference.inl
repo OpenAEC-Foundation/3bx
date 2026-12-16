@@ -236,12 +236,18 @@
 		if (storageBinding != paramBindings.end())
 			expr->inferredPointerStorage = storageBinding->second;
 	}
-	for (const auto &[parameterName, outputType] : inst.parameterOutputTypesByName) {
-		auto binding = std::ranges::find_if(paramBindings, [&](const auto &entry) {
-			return entry.first == parameterName;
-		});
-		if (binding != paramBindings.end())
-			refineStorageExpressionType(binding->second, outputType, context, flexBindingFrameStack);
+	// A recursive call can update the same output map as it propagates writes.
+	for (const auto &[parameterName, argument] : paramBindings) {
+		auto output = inst.parameterOutputTypesByName.find(parameterName);
+		if (output == inst.parameterOutputTypesByName.end())
+			continue;
+		if (output->second != inst.parameterTypesByName.at(parameterName))
+			refineStorageExpressionType(argument, output->second, context, flexBindingFrameStack);
+		if (inst.purity == InstantiationPurity::Impure) {
+			auto place = inferLValueAddressProvenance(argument, context, flexBindingFrameStack, false);
+			if (place)
+				invalidateAddressTargets(context, *place, false);
+		}
 	}
 	mergeCalleeGlobalEffectsIntoCaller(context, inst);
 	mergeInstantiationPurityIntoCaller(context, inst);

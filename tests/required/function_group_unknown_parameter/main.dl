@@ -1,0 +1,2 @@
+in these functions, for each operand:
+    to adjust item: @intrinsic("store", item, 0)

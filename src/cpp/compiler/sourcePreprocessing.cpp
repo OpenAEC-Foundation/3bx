@@ -1,8 +1,10 @@
 #include "sourcePreprocessing.h"
 #include "parseContext.h"
 #include "section/parseUtils.h"
+#include "sourceLineBuilder.h"
 #include "sourceSyntax.h"
 #include "syntaxConfig.h"
+#include <algorithm>
 #include <cctype>
 
 SectionLineSyntax sectionLineSyntax(const CodeLine &line, const SyntaxConfig &syntax) {
@@ -189,6 +191,8 @@ static CodeLine *mergeContinuationLines(ParseContext &context, const std::vector
 	return merged;
 }
 
+#include "functionGroups.inl"
+
 bool preprocessSourceLines(ParseContext &context) {
 	std::vector<CodeLine *> input = std::move(context.codeLines), output;
 	SourceTransformState state;
@@ -241,5 +245,5 @@ bool preprocessSourceLines(ParseContext &context) {
 		output.insert(output.end(), context.codeLines.begin(), context.codeLines.end());
 	}
 	context.codeLines = std::move(output);
-	return true;
+	return FunctionGroupExpansion(context).run();
 }

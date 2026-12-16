@@ -286,6 +286,27 @@ static bool variableIsCurrentInstantiationParameter(const InferenceContext &cont
 	return variable && variableReferenceIsCurrentInstantiationParameter(context, variable->definition);
 }
 
+// A by-reference parameter is an output when its storage is written,
+// even when the value has exactly the input type. Type refinements and
+// writes both propagate to the caller through the invocation's output map.
+static void recordParameterOutputType(InferenceContext &context, Variable *variable, bool written = false) {
+	if (!variableIsCurrentInstantiationParameter(context, variable))
+		return;
+	auto parameter = context.currentInstantiation->parameterTypesByName.find(variable->name);
+	requireCompilerInvariant(
+		parameter != context.currentInstantiation->parameterTypesByName.end(),
+		"current instantiation parameter is missing its input type"
+	);
+	auto &outputs = context.currentInstantiation->parameterOutputTypesByName;
+	if (!written && variable->type == parameter->second && !outputs.contains(variable->name))
+		return;
+	if (context.trial) {
+		requireCompilerInvariant(context.trialJournal, "trial parameter refinement requires a rollback journal");
+		context.trialJournal->recordInstantiationWrite(context.currentInstantiation);
+	}
+	outputs[variable->name] = variable->type;
+}
+
 static bool variableIsFixedParameter(const InferenceContext &context, Variable *variable) {
 	return variableIsCurrentInstantiationParameter(context, variable) &&
 		   context.currentInstantiation->requiredCompileTimeParameters.contains(variable->name);

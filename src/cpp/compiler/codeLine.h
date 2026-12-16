@@ -66,6 +66,8 @@ struct CodeLine {
 	bool inlineBodyFollows = false;
 	// declaration syntax normalized into an ordinary function section
 	DefinitionShorthand definitionShorthand = DefinitionShorthand::None;
+	// Locality inherited from an enclosing declaration group.
+	bool groupedLocal = false;
 	// generated structural lines do not represent authored source tokens
 	bool synthetic = false;
 	// whether this logical line reuses a physical indent prefix from another source line

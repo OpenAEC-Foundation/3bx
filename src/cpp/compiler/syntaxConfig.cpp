@@ -435,6 +435,36 @@ bool applySyntaxNode(ParseContext &context, std::string_view path, const ConfigN
 		}
 		return true;
 	}
+	if (node.key == "function groups") {
+		if (node.value) {
+			addConfigError(context, path, node.lineNumber, "config entry 'function groups' cannot define a value");
+			return false;
+		}
+		for (const auto &child : node.children) {
+			std::string *target;
+			if (child->key == "local")
+				target = &config.localFunctionGroup;
+			else if (child->key == "transform")
+				target = &config.functionGroup;
+			else if (child->key == "short transform")
+				target = &config.shortFunctionGroup;
+			else if (child->key == "local transform")
+				target = &config.localFunctionGroupTransform;
+			else if (child->key == "binding")
+				target = &config.groupBinding;
+			else if (child->key == "source")
+				target = &config.groupSource;
+			else {
+				addConfigError(
+					context, path, child->lineNumber, "unknown config key '" + child->key + "' under 'function groups'"
+				);
+				return false;
+			}
+			if (!assignNameValue(context, path, *child, *target, false, true, true))
+				return false;
+		}
+		return true;
+	}
 	if (node.key == "shorthand definitions") {
 		if (node.value) {
 			addConfigError(context, path, node.lineNumber, "config entry 'shorthand definitions' cannot define a value");
@@ -764,6 +794,11 @@ SyntaxConfig::Messages::Messages() {
 	set("conversion requires one parameter", "message",
 		"A conversion must contain exactly one parameter and no other pattern text");
 	set("implicit modifier requires conversion", "message", "The '{modifier}' modifier can only be used with '{conversion}'");
+	set("expected grouped function", "message", "A function group requires an indented function declaration");
+	set("expected group binding", "message", "Expected a parameter after '{binding}' in this function group");
+	set("unknown group parameter", "message", "This function has no parameter named '{name}'");
+	set("duplicate group parameter", "message", "The parameter '{name}' is already bound by this group");
+	set("expected grouped action", "message", "Iteration requires an action with a single function pattern");
 	set("shorthand definition requires pattern", "message", "Definition shorthand '{keyword}' requires a pattern");
 	set("replacement shorthand requires inline body", "message", "'{keyword}' requires an expression on the same line");
 	set("condition shorthand requires boolean", "message", "Condition '{function}' must return a boolean");

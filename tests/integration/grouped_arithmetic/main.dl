@@ -52,3 +52,13 @@ set pair to @intrinsic("construct", a pair, 15, 30)
 subtract 5 from pair's left and pair's right
 divide pair's left and pair's right by 5
 print lines pair's left and pair's right
+
+# A computed destination is resolved once for the whole sequence of inputs.
+to get the counted pointer from address using counter:
+    increment counter
+    return address
+
+set total and visits to 0
+set totalPointer to @intrinsic("address of", total)
+add 1, 2 and 3 to @intrinsic("dereference", the counted pointer from totalPointer using visits)
+print lines total and visits

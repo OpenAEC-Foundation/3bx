@@ -1,0 +1,5 @@
+these functions are local:
+    to get a secret: @intrinsic("return", 20)
+    function another secret:
+        execute: @intrinsic("return", 2)
+to get the sum of secrets: @intrinsic("return", @intrinsic("add", a secret, another secret))

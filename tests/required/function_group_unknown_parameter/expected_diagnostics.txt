@@ -1,0 +1,1 @@
+tests/required/function_group_unknown_parameter/main.dl:8-19: Error: This function has no parameter named 'operand'

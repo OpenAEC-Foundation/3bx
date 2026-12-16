@@ -1,0 +1,5 @@
+import helper.dl
+these functions are local:
+    to get a secret: @intrinsic("return", 1)
+    to get another secret: @intrinsic("return", 4)
+@intrinsic("return", @intrinsic("subtract", @intrinsic("add", the sum of secrets, @intrinsic("add", a secret, another secret)), 27))

@@ -1,0 +1,13 @@
+in these local functions, for each item:
+    to triple item: multiply item by 10
+
+these functions are local:
+    in these functions, for each item:
+        to double item: add 1 to item
+
+to get the local results:
+    set a to 3
+    set b to 4
+    double a and b
+    triple a and b
+    return a + b

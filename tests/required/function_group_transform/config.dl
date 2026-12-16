@@ -1,0 +1,7 @@
+dynlex options:
+    function groups:
+        local: "private actions"
+        transform: "for these actions,"
+        local transform: "for these private actions,"
+        binding: "every"
+        source: "from"

@@ -1,0 +1,9 @@
+flex section while condition:
+    replacement: @intrinsic("loop while", condition)
+to increment target: @intrinsic("store", target, @intrinsic("add", target, 1))
+to get final value:
+    @intrinsic("store", search, 0)
+    while @intrinsic("less than", search, 8):
+        increment search
+    @intrinsic("return", search)
+@intrinsic("return", @intrinsic("subtract", final value, 8))

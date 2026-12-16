@@ -1,0 +1,38 @@
+import lib/std.dl
+import helper.dl
+
+in these functions, for each target and each value:
+    to shift target by value: set target to target * 10 + value
+    to deposit value into target:
+        add value to target
+
+these functions are local:
+    to get twice n: return n * 2
+    in these functions, for each item:
+        to double item: set item to twice item
+
+in these local functions, for each item:
+    to triple item: multiply item by 3
+
+set x to 1
+set y to 2
+shift x and y by 3 and 4
+print lines x and y
+deposit 5 and 6 into x and y
+double x and y
+triple y
+print lines x and y
+print line the local results
+
+in these functions, for each destination:
+    in these functions, for each digit:
+        to record digit on destination: set destination to destination * 10 + digit
+
+set a and b to 0
+record 1 and 2 on a and b
+print lines a and b
+
+# A single first argument must still admit a pack in second position.
+deposit 3 into a and b
+shift a and b by 4
+print lines a and b

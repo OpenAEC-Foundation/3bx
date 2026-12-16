@@ -1,0 +1,20 @@
+# The declaration group supplies the captures. This section decides which
+# arguments to visit, and in which order.
+flex section backwards every item from items:
+    replacement:
+        @intrinsic("store", position, @intrinsic("type extent", items, 0))
+        while @intrinsic("greater than", position, 0):
+            @intrinsic("store", position, @intrinsic("subtract", position, 1))
+            @intrinsic("store", item, @intrinsic("extract element", items, position))
+            @intrinsic("execute body")
+flex section while condition:
+    replacement: @intrinsic("loop while", condition)
+
+for these private actions, backwards every digit:
+    to record digit in total:
+        @intrinsic("store", total, @intrinsic("add", @intrinsic("multiply", total, 10), digit))
+
+@intrinsic("store", total, 0)
+record 1, 2 and 3 in total
+record 4 in total
+@intrinsic("return", @intrinsic("subtract", total, 3214))
