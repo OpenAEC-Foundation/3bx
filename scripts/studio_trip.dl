@@ -1,0 +1,43 @@
+# A weekend rental costs 960 euros. Two more friends join after the first quote.
+import ./studio_input.dl
+
+to [split the rental in Studio with] {a pointer to a Studio typist:writer}:
+    wait for Studio
+    click at 126 by 246
+    move away from the code
+    press "Home"
+    press "shift+End"
+    type "set rent to " as writer
+    type "960" deliberately as writer
+    start a new line
+    type "set guests to " as writer
+    type "6" deliberately as writer
+    start a new line
+
+    type "pri" as writer
+    wait for a suggestion at 70 by 324
+    press "Tab"
+    wait for a suggestion at 112 by 324
+    click at 112 by 324
+    move away from the code
+    type "rent / " as writer
+    type "guests" deliberately as writer
+    dismiss suggestions
+    if writer's misses Run:
+        report replay step "Clicked Find next to Run. Close it and retry."
+        click at 206 by 147
+        sleep for 900 milliseconds
+        press "Escape"
+        sleep for 500 milliseconds
+    click at 237 by 147
+    expect output "160" using Copy at 107 by 651
+
+    resize Studio to 390 by 844
+    click at 162 by 326
+    press "BackSpace"
+    type "8" deliberately as writer
+    dismiss suggestions
+    click at 173 by 214
+    expect output "120" using Copy at 100 by 572
+    click at 118 by 349
+    copy and verify source "import lib/std.dl\n\nset rent to 960\nset guests to 8\nprint line rent / guests"

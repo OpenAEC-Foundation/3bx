@@ -1,0 +1,155 @@
+import ./studio_typing.dl
+import ./fixture_metadata.dl
+import ./tool_clock.dl
+
+to get [the replay output of] {process command:command}:
+    run command and set result to it
+    require successful command result
+    return result's standard output
+
+to [report replay step] {a value:step}:
+    write (formatted "{step}\n") to standard error
+
+to [press] {C string:key}:
+    report replay step (formatted "Key {key}")
+    ignore the replay output of (the test command for "xdotool" in "." with "key" and key)
+    sleep for 300 milliseconds
+
+to [move the pointer to] {integer:x} [by] {integer:y}:
+    set location to the replay output of (the test command for "xdotool" in "." with "getmouselocation" and "--shell")
+    set fields to location split at "\n"
+    set startX to the decimal integer in ((the item at 0 in fields) with "X=" replaced by "")
+    set startY to the decimal integer in ((the item at 1 in fields) with "Y=" replaced by "")
+    free fields
+    if (startX = x) and (startY = y): return nothing
+    # Accelerate at the start of the move and slow down over the control.
+    set command to a process command for "xdotool"
+    for each percent in [3, 10, 21, 36, 53, 69, 82, 92, 98, 100]:
+        add "mousemove" as an argument to command
+        add (the string form of (startX + (((x - startX) * percent) / 100))) as an argument to command
+        add (the string form of (startY + (((y - startY) * percent) / 100))) as an argument to command
+        add "sleep" as an argument to command
+        add "0.025" as an argument to command
+    ignore the replay output of command
+
+to [click at] {integer:x} [by] {integer:y}:
+    report replay step (formatted "Click {x}, {y}")
+    move the pointer to x by y
+    sleep for 150 milliseconds
+    ignore the replay output of (the test command for "xdotool" in "." with "click" and "1")
+    sleep for 450 milliseconds
+
+to [move away from the code]:
+    move the pointer to 600 by 520
+
+to [resize Studio to] {integer:width} [by] {integer:height}:
+    report replay step (formatted "Resize to {width} x {height}")
+    ignore the replay output of (the test command for "timeout" in "." with "10", "xdotool", "search", "--onlyvisible", "--name", "DynLex Studio", "windowsize", (the string form of width) and (the string form of height))
+    sleep for 1200 milliseconds
+    set geometry to the replay output of (the test command for "xdotool" in "." with "search", "--onlyvisible", "--name", "DynLex Studio" and "getwindowgeometry")
+    if not (geometry contains (formatted "Geometry: {width}x{height}")):
+        report replay failure (formatted "Unexpected browser size. {geometry}")
+
+to [dismiss suggestions]:
+    sleep for 1200 milliseconds
+    press "Escape"
+
+to [start a new line]:
+    dismiss suggestions
+    press "Return"
+    sleep for 750 milliseconds
+
+to get [the private display]:
+    set screen to the environment variable named "DISPLAY"
+    check tool result (screen was found) reporting "Missing virtual display"
+    return screen's value
+
+to [report replay failure] {string:reason}:
+    report replay step reason
+    set screenshot to formatted "studio-failure-{the monotonic milliseconds}.png"
+    ignore the replay output of (the test command for "ffmpeg" in "." with "-loglevel", "error", "-f", "x11grab", "-video_size", "1280x900", "-i", (the private display), "-frames:v", "1" and screenshot)
+    report replay step (formatted "Saved {screenshot}")
+    exit the program with status 1
+
+# Check painted text in the browser, including canvas-rendered menus.
+to get [text is visible at] {integer:x} [by] {integer:y} [above] {integer:threshold}:
+    set display to the private display
+    set region to formatted "{display}+{x},{y - 6}"
+    set pixels to the replay output of (the test command for "ffmpeg" in "." with "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "0", "-video_size", "24x12", "-probesize", "32", "-i", region, "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo" and "-")
+    set bright to 0
+    loop index from 0 to (pixels's length):
+        if (((the character at index in pixels) as an integer) bitwise and 255) > threshold:
+            increment bright
+    return bright >= 10
+
+to [wait for] {C string:label} [at] {integer:x} [by] {integer:y} [above] {integer:threshold}:
+    set deadline to the monotonic milliseconds + 30000
+    loop while (the monotonic milliseconds) < deadline:
+        if text is visible at x by y above threshold:
+            return nothing
+        sleep for 200 milliseconds
+    report replay failure (formatted "Timed out waiting for {label} at {x}, {y}")
+
+to [wait for Studio]:
+    report replay step "Waiting for Studio"
+    ignore the replay output of (the test command for "timeout" in "." with "30", "xdotool", "search", "--sync", "--onlyvisible", "--name", "DynLex Studio" and "windowfocus")
+    wait for "the example program" at 128 by 246 above 125
+    resize Studio to 1280 by 900
+
+to [wait for a suggestion at] {integer:x} [by] {integer:y}:
+    report replay step "Waiting for suggestions"
+    # The gray "Finding suggestions" label must not count as a selectable row.
+    wait for "completion" at x by y above 190
+    sleep for 550 milliseconds
+
+to get [the copied text]:
+    run (the test command for "timeout" in "." with "2", "xclip", "-selection", "clipboard" and "-o") and set result to it
+    # Copy is disabled while the output panel is empty.
+    if not (result's standard error contains "target STRING not available"):
+        require successful command result
+    return result's standard output trimmed
+
+to [expect output] {C string:expected} [using Copy at] {integer:x} [by] {integer:y}:
+    set deadline to the monotonic milliseconds + 30000
+    set actual to the string form of ""
+    loop while (the monotonic milliseconds) < deadline:
+        sleep for 650 milliseconds
+        click at x by y
+        set actual to the copied text
+        if actual = expected:
+            report replay step (formatted "Verified output {actual}")
+            return nothing
+    report replay failure (formatted "Expected output {expected}, clipboard contained '{actual}'")
+
+to [copy and verify source] {C string:expected}:
+    press "ctrl+a"
+    press "ctrl+c"
+    set deadline to the monotonic milliseconds + 5000
+    set actual to the copied text
+    loop while (actual != expected) and ((the monotonic milliseconds) < deadline):
+        sleep for 150 milliseconds
+        set actual to the copied text
+    if actual != expected:
+        report replay failure (formatted "Unexpected source after editing. Copied '{actual}'")
+    report replay step "Verified the edited source"
+    press "Right"
+
+to [type] {C string:text} [as] {a pointer to a Studio typist:writer} [with interval] {integer:delay}:
+    report replay step (formatted "Type '{text}' (base delay {delay} ms)")
+    set strokes to the keystrokes for (the string form of text) by writer at delay
+    for each stroke in strokes:
+        if stroke's key = "BackSpace":
+            report replay step (formatted "BackSpace, pause {stroke's pause} ms")
+            ignore the replay output of (the test command for "xdotool" in "." with "key" and "BackSpace")
+        else:
+            report replay step (formatted "  '{stroke's key}' {stroke's pause} ms")
+            ignore the replay output of (the test command for "xdotool" in "." with "type", "--delay", "0", "--" and (stroke's key))
+        sleep for (stroke's pause) milliseconds
+    free strokes
+
+to [type] {C string:text} [as] {a pointer to a Studio typist:writer}:
+    type text as writer with interval (writer's interval)
+
+to [type] {C string:text} [deliberately as] {a pointer to a Studio typist:writer}:
+    sleep for (writer's interval * 3) milliseconds
+    type text as writer with interval (writer's interval * 2)

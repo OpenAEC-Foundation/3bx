@@ -77,6 +77,43 @@ to include optimization of application libraries. Required fixtures retain their
 10-second default (20 seconds on Windows). Fixture-specific compilation budgets
 still apply through `compile_timeout_seconds.txt`.
 
+### Replay a Studio editing session
+
+On Linux, build the local website with Studio and run these commands from the
+DynLex checkout. The replay uses Google Chrome, Xvfb, xvfb-run, xauth, xdotool,
+xclip, FFmpeg and timeout. Live viewing also uses ffplay and mkfifo.
+
+```bash
+./build/dynlex scripts/browser_test_server.dl -o build/fixture-server
+./build/dynlex scripts/studio_replay.dl -o build/studio-replay
+./build/studio-replay --watch --speed normal --seed 8
+```
+
+By default the replay serves `../dynlex-website/build/site` on loopback.
+Use `--site PATH` for another build containing `ide/index.html`. Chrome runs
+muted with a fresh profile and private display and clipboard. Omit `--watch`
+to run entirely in the background. The viewer only displays the replay.
+
+The [rental example](scripts/studio_trip.dl) edits the starter program,
+accepts completions with Tab and the mouse, then checks the result using Copy
+output. It changes the group size after resizing from 1280×900 to 390×844,
+checks that the share changes from 160 to 120 and copies the finished source
+to verify the edits. It uses desktop input
+at both sizes. Screen positions and brightness checks target the default
+Studio layout and theme.
+
+Choose `--speed fast`, `normal` or `slow` for base delays of 35, 90 or 210 ms.
+Omit `--seed` for a time-based seed. Reuse the printed seed and speed on the
+same system to repeat the intended keystrokes, pauses and mistakes. Browser
+rendering and compilation times can change how long the replay waits. The
+[typing code](scripts/studio_typing.dl) varies the rhythm, hits adjacent
+QWERTY keys and backspaces one or two characters before retyping. Some runs
+click Find beside Run and recover with Escape. Completion and output timeouts
+save a screenshot in the working directory and exit with an error.
+
+To check the typing and correction sequences without opening Chrome, run
+`./build/dynlex run scripts/test_studio_typing.dl`.
+
 ## Browser Compiler
 
 DynLex can be built as a browser-hosted compiler module (`dynlex_web.js/.wasm`).
