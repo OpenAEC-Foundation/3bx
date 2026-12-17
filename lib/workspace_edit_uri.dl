@@ -91,7 +91,7 @@ to get native path {string:path} has a symbolic link ancestor within the workspa
             set current to parent's value
     return false
 
-to get the normalized workspace file URI for {string:input} inside {string:root}:
+to get the [normalized workspace file URI|workspace URI] for {string:input} inside {string:root}:
     set platform to the native path style
     if (platform failed) or (platform is unsupported):
         return a failed workspace URI reporting the string form of "Native path style is unsupported"
@@ -114,5 +114,5 @@ to get the normalized workspace file URI for {string:input} inside {string:root}
         return a failed workspace URI reporting the string form of "Workspace edit paths may not traverse symbolic links"
     return a successful workspace URI at location's path, identified by location's identity, with relative path relative's value and directory hint location's directory hint
 
-to get the normalized workspace file URI for {C string:input} inside {string:root}:
+to get the [normalized workspace file URI|workspace URI] for {C string:input} inside {string:root}:
     return the normalized workspace file URI for the string form of input inside root

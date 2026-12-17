@@ -130,6 +130,20 @@ the string form of {file action:action} means: action's error message
 
 For a counted loop, keep `loop count times:`. The word `times` tells a new reader what `count` measures.
 
+### Repeat a single command
+
+- [ ] Approved
+- [ ] Implemented
+
+`add 1 to x twice` runs the command twice in sequence. `add 1 to x 5 times` is the single-line spelling of this counted loop.
+
+```dynlex
+loop 5 times:
+    add 1 to x
+```
+
+An ordinary flex pattern can capture the command as `{nothing:command}` and evaluate the count once before the first repetition. The suffix binds to the nearest command, so `add 1 to x and add 10 to x twice` adds 21 to `x`. Use an indented loop body for several commands.
+
 ## Collections
 
 | # | Approved | Implemented | Use case | Current | Proposed | Source and distinction |
@@ -217,31 +231,67 @@ the generated getters.
 
 | # | Approved | Implemented | Use case | Current | Proposed | Source and distinction |
 |---|---|---|---|---|---|---|
-| 81 | [ ] | [ ] | Name a floating-point type by width | `32 bit floating-point` | `a 32-bit float` | The term names the same concrete 32-bit floating-point type. [Primitive type patterns][std] |
-| 82 | [ ] | [ ] | Compute a rounded quotient of decimal magnitudes | `the rounded decimal quotient of numerator by denominator` | `the rounded quotient of numerator by denominator` | The input types identify the decimal arithmetic. [Decimal conversion call][decimalbinary] |
-| 83 | [ ] | [ ] | Square a field value | `offset's x * offset's x` | `offset's x squared` | Reads the coordinate once and squares it. [Shader signed distances][shaderart] |
+| 81 | [x] | [x] | Name a floating-point type by width | `32 bit floating-point` | `a 32-bit float` | The term names the same concrete 32-bit floating-point type. [Primitive type patterns][std] |
+| 82 | [x] | [x] | Compute a rounded quotient of decimal magnitudes | `the rounded decimal quotient of numerator by denominator` | `the rounded quotient of numerator by denominator` | The input types identify the decimal arithmetic. [Decimal conversion call][decimalbinary] |
+| 83 | [ ] | [ ] | Square a number | `offset's x * offset's x` | `offset's x squared` | An ordinary value function can square any numeric expression and evaluate it once. The field example shows one use. [Shader signed distances][shaderart] |
 | 84 | [ ] | [ ] | Raise a value to a variable power | `value to the power of exponent` | `value raised to exponent` | The exponent can come from an expression or a variable. [Power pattern][std] |
-| 85 | [ ] | [ ] | Select the lower numeric value | `the minimum of left and right` | `the lower of left and right` | Preserves the existing numeric minimum behavior. [Minimum and maximum][std] |
-| 86 | [ ] | [ ] | Get a rounded value | `the rounded value of value` | `value rounded` | Produces the rounded result and preserves the existing rules for halfway values. [Math patterns][std] |
-| 87 | [ ] | [ ] | Limit a value to a range | `value clamped between low and high` | `value limited to low through high` | Produces `low` below the range, `high` above it, and the original value within it. [Clamp patterns][std] |
-| 88 | [ ] | [ ] | Convert an angle from degrees | `degrees * 3.141592653589793 / 180.0` | `degrees in radians` | Produces the converted angle, as needed by the hatch code. [Hatch direction conversion][hatch] |
-| 89 | [ ] | [ ] | Get the length of a vector from its components | `the square root of (dx * dx + dy * dy)` | `the length of a vector (dx, dy)` | The canvas computes this length from its horizontal and vertical offsets. [Canvas magnitude][canvas] |
-| 90 | [ ] | [ ] | Round to the nearest grid step | `(the floor of ((along / 0.05) + 0.5)) * 0.05` | `along rounded to the nearest 0.05` | Preserves the BIM editor's rounding to a grid step, including ties towards the larger coordinate. [Grid snapping][gridsnap] |
+| 85 | [ ] | [ ] | Select the lower numeric value | `the minimum of left and right` | Keep the current spelling. | **Declined.** `Minimum` names the operation clearly. [Minimum and maximum][std] |
+| 86 | [x] | [x] | Get a rounded value | `the rounded value of value` | `value rounded` | Produces the rounded result and preserves the existing rules for halfway values. [Math patterns][std] |
+| 87 | [x] | [x] | Limit a value to a range | `value clamped between low and high` | `value limited to low through high` | Produces `low` below the range, `high` above it, and the original value within it. [Clamp patterns][std] |
+| 88 | [x] | [x] | Convert an angle from degrees | `degrees * 3.141592653589793 / 180.0` | `degrees in radians` | Produces the converted angle, as needed by the hatch code. [Hatch direction conversion][hatch] |
+| 89 | [ ] | [ ] | Get the length of a vector from its components | `the square root of (dx * dx + dy * dy)` | `the length of a vector of dx and dy`<br>`the length of a vector of [dx, dy]` | **Revised.** A vector constructor takes the two components directly or reads them from an array. The existing length function measures the resulting vector. [Vector library][vector] [Canvas magnitude][canvas] |
+| 90 | [x] | [x] | Round to the nearest grid step | `(the floor of ((along / 0.05) + 0.5)) * 0.05` | `along rounded to the nearest 0.05` | Takes a positive, finite step and preserves the BIM editor's rounding rule, including ties toward the larger coordinate. [Grid snapping][gridsnap] |
+
+Cases 86–88 can use ordinary library patterns.
 
 ## File and application workflows
 
 | # | Approved | Implemented | Use case | Current | Proposed | Source and distinction |
 |---|---|---|---|---|---|---|
-| 91 | [ ] | [ ] | Read into a result variable | `read the file at path and set reading to it` | `read the file at path into reading` | Writes the complete read result to `reading`. The same destination rule gives `read up to limit bytes from stream into chunk` for a bounded read. [Workspace file read][editapply] [File search stream read][filesearch] |
-| 92 | [ ] | [ ] | Get the parent of a path | `the parent path of input using style` | `the parent of input using style` | Keeps the lexical path operation and the explicit path style. [Path parent][paths] |
-| 93 | [ ] | [ ] | Find a path relative to a base | `the path from input relative to foundation using style` | `input relative to foundation using style` | The path result still records failure. [Relative paths][paths] |
-| 94 | [ ] | [ ] | Look up a filesystem entry | `the file system entry at path` | `the entry at path` | Preserves the lookup result, including entry type and presence. [Filesystem entry][nativefs] |
-| 95 | [ ] | [ ] | Get the next entry from an open directory | `read the next directory entry from directory` | `read the next entry from directory` | The reader gets one entry from the open directory. [Directory iteration][io] |
-| 96 | [ ] | [ ] | Use a temporary directory for a block | `create a temporary directory and set scratch to it`<br>`remove the filesystem tree at scratch's directory path` | `with a temporary directory as scratch:` | The block works with the creation result and owns the corresponding cleanup. [Temporary directory fixture][temporary] |
-| 97 | [ ] | [ ] | Remove a directory and its descendants | `remove the filesystem tree at path` | `remove the directory tree at path` | Uses the same recursive removal for directories and publishes the operation status. [Filesystem removal][io] |
-| 98 | [ ] | [ ] | Normalize a workspace file URI | `the normalized workspace file URI for input inside root` | `the workspace URI for input inside root` | Keeps both normalization and the workspace boundary check. [Workspace URI handling][uri] |
-| 99 | [ ] | [ ] | Copy text into a string buffer at an offset | `copy label into (the data of buffer) at offset startPlace` | `copy label into buffer at byte startPlace` | The command writes into the buffer at a byte offset. [IFCX label copy][ifcx] |
-| 100 | [ ] | [ ] | Copy a filesystem entry | `copy the filesystem entry at source to destination` | `copy the entry at source to destination` | Copies the entry and publishes the existing operation status. [Filesystem copy][io] |
+| 91 | [x] | [x] | Read into a result variable | `read the file at path and set reading to it` | `read the file at path into reading` | Writes the complete read result to `reading` and publishes it as the subject. The same destination rule gives `read up to limit bytes from stream into chunk` for a bounded read. [Workspace file read][editapply] [File search stream read][filesearch] |
+| 92 | [x] | [x] | Get the parent of a path | `the parent path of input using style` | `the parent of input using style` | Keeps the lexical path operation and the explicit path style. [Path parent][paths] |
+| 93 | [x] | [x] | Find a path relative to a base | `the path from input relative to foundation using style` | `input relative to foundation using style` | The path result still records failure. [Relative paths][paths] |
+| 94 | [x] | [x] | Look up a filesystem entry | `the file system entry at path` | `the entry at path` | Preserves the lookup result, including entry type and presence. [Filesystem entry][nativefs] |
+| 95 | [x] | [x] | Get the next entry from an open directory | `read the next directory entry from directory` | `read the next entry from directory` | The reader gets one entry from the open directory. [Directory iteration][io] |
+| 96 | [x] | [x] | Use a temporary directory for a block | `create a temporary directory and set scratch to it`<br>`remove the filesystem tree at scratch's directory path` | `with a temporary directory as scratch:` | The block works with the creation result and owns the corresponding cleanup. [Temporary directory fixture][temporary] |
+| 97 | [x] | [x] | Remove a directory and its descendants | `remove the filesystem tree at path` | `remove the directory tree at path` | Uses the same recursive removal for directories and publishes the operation status. [Filesystem removal][io] |
+| 98 | [x] | [x] | Normalize a workspace file URI | `the normalized workspace file URI for input inside root` | `the workspace URI for input inside root` | Keeps both normalization and the workspace boundary check. [Workspace URI handling][uri] |
+| 99 | [x] | [x] | Copy text into a string buffer at an offset | `copy label into (the data of buffer) at offset startPlace` | `copy label into buffer at byte startPlace` | The command writes into a writable string buffer at a checked, zero-based byte offset. [IFCX label copy][ifcx] |
+| 100 | [x] | [x] | Copy a filesystem entry | `copy the filesystem entry at source to destination` | `copy the entry at source to destination` | Copies the entry and publishes the existing operation status. [Filesystem copy][io] |
+
+`with expression:` evaluates the expression once and exposes its value as `resource` inside the block. The block releases its reference to a managed value at exit, including an early return.
+
+```dynlex
+to get the input stream for path:
+    open the file at path for streaming reads
+    return it
+
+with (the input stream for path):
+    read up to limit bytes from resource into chunk
+```
+
+`with a temporary directory as scratch:` uses the scoped form internally and gives the body the creation result. Check `scratch failed` to handle creation errors. A successfully created directory is removed at block exit, even if the body saves its path or returns it early. A cleanup failure reports the filesystem error and stops the program.
+
+## Wording decisions
+
+These examples record the design review. The case checkboxes track which examples are available in DynLex today.
+
+| Prefer | Avoid | Reason |
+|---|---|---|
+| `a 2x2 matrix`, `a 3d view`, `the 21st item in values` | Compact spellings invented for the language alone | Use notation people already type and read in the domain. Ordinals give a position in ordinary language. |
+| `45 deg`, `4 m2` | `45deg` or a superscript in the area unit | Keep the space that readers expect and use characters people can type directly. |
+| `string "brick"` | `text "brick"` | The type name tells the reader that the value is a DynLex string. |
+| `set x to a null person pointer` | `set x to null person pointer` | Keep articles when they make the phrase grammatical. |
+| `loop count times:` | `repeat count:` | The header tells the reader what `count` measures. |
+| `whether x is positive: return x > 0` or `x is positive when: x > 0` | `to get integer is positive` | The declaration reads as a condition with a named input. |
+| `repeat x 2 times` | `set x to repeat "hello " 2 times` | Repetition as a command changes the named variable. An assignment needs a value phrase. |
+| `decode source from Base64 into result` | `set result to decode Base64 source` | The command states where the result goes. Use `the Base64 decoding of source` when an expression is needed. |
+| `return whether any item in values passes the test` | `return any item in values satisfies accepts` | Name the test and give the condition a natural subject and verb. See case 46 for its status. |
+| `if it failed:` or `on failure:` after an action | `if filename failed:` for a filename string | A read or lookup result carries failure. The path or filename identifies the input. |
+| `the minimum of left and right` | `the lower of left and right` | The familiar name identifies the operation. |
+| `input has "\r\n" at cursor` | A new special-purpose predicate for the same match | Keep the literal bytes and the position in the phrase. The shipped spelling says `at offset cursor` (case 70). |
+| `the parent of input using style` and `read the next entry from directory` | Repeating `path` or `directory` in the operation name | The typed operands and surrounding function supply the context. Keep an argument such as `style` when it determines behavior. |
+| `with a temporary directory as scratch:` | Repeating setup and cleanup at each exit from the block | The block names the resource and the library handles its lifetime. |
 
 ## What the boundary cases tell us
 
@@ -252,7 +302,7 @@ the generated getters.
 
 ## Source references
 
-Current sources are from DynLex at `9fd6bda2` and Open BIM Studio at `733eb1d`. The spaced dimension, matrix, size, unit, and metric thread patterns were compiled with the current compiler. The checks also exercised the current string cast, inline class members, the item lookup with an arithmetic index, grouped field assignment, counted loop, and match default. Other rows are source-based comparisons, and all proposed spellings remain design examples.
+The baseline comparisons use DynLex at `9fd6bda2` and Open BIM Studio at `733eb1d`. The spaced dimension, matrix, size, unit, and metric thread patterns were checked by compiling them. The case checkboxes record later implementation decisions.
 
 [matrix]: ../lib/matrix.dl
 [std]: ../lib/std.dl

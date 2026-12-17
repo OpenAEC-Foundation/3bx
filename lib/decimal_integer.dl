@@ -149,7 +149,7 @@ to get the bit length of decimal magnitude {a pointer to decimal magnitude:value
         set word to word shifted right by 1
     return result
 
-to get [the rounded decimal quotient of] {a pointer to decimal magnitude:numerator} by {a pointer to decimal magnitude:denominator}:
+to get [the rounded decimal quotient of|the rounded quotient of] {a pointer to decimal magnitude:numerator} by {a pointer to decimal magnitude:denominator}:
     set shift to (the bit length of decimal magnitude numerator) - (the bit length of decimal magnitude denominator)
     require condition (shift < 64) reporting "An exact conversion quotient exceeded 64 bits"
     set result to 0 as a 64 bit unsigned integer

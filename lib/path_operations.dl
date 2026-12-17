@@ -48,7 +48,7 @@ to get {a value:left} [joined with] {a value:right} [using] {path style:style}:
         return the result of parsed path second
     return the joined parsed paths first and second for style style's value
 
-to get [the parent path of] {a value:input} [using] {path style:style}:
+to get [the parent path of|the parent of] {a value:input} [using] {path style:style}:
     set parsed to path input parsed for style style's value normalizing dots false
     if parsed's success = false or parsed's components = 0:
         return the result of parsed path parsed
@@ -125,7 +125,7 @@ to get [the next component end in] {string:text} [starting at] {integer:start}:
         increment cursor
     return cursor
 
-to get [the path from] {a value:input} [relative to] {a value:foundation} [using] {path style:style}:
+to get [the path from|] {a value:input} [relative to] {a value:foundation} [using] {path style:style}:
     set parsed to path input parsed for style style's value normalizing dots true
     if parsed's success = false:
         return the result of parsed path parsed

@@ -10,7 +10,7 @@ set root to temporary's directory path
 set native to the native path style
 set child to root joined with "a b.txt" using native's value
 set uri to the file URI for child's value interpreted as a native path
-set normalized to the normalized workspace file URI for uri's value inside root
+set normalized to the workspace URI for uri's value inside root
 print lines (normalized succeeded), (normalized's path = child's value) and (normalized's relative path = "a b.txt")
 
 set uri to the file URI for root interpreted as a native path
@@ -22,7 +22,7 @@ set text to formatted "{uri's value}/folder/"
 set directory to the normalized workspace file URI for text inside root
 print lines (directory succeeded) and (directory's directory hint)
 
-set invalid to the normalized workspace file URI for "https://example.com/file" inside root
+set invalid to the workspace URI for "https://example.com/file" inside root
 print line invalid succeeded
 
 set invalid to the normalized workspace file URI for "file:///tmp/a%2Fb" using the POSIX path style

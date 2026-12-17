@@ -50,3 +50,10 @@ free lines
 print line the next index of "ba" in "ababa" from 2
 print line the next index of "ba" in "ababa" from 3
 print line the next index of "ba" in "ababa" from 4
+
+set bytes to a new string buffer containing 4 bytes
+copy "abcd" into bytes at byte 0
+set prefix to a new string from (the data of bytes) containing 2 bytes
+copy prefix into bytes at byte 1
+copy "" into bytes at byte 4
+print line bytes

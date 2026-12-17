@@ -17,11 +17,11 @@ exposed function print rounded fraction {a 32 bit floating-point number:value}:
     execute:
         print line (the rounded value of value) as a 32 bit integer
 
-set first to 1.49 as a 32 bit floating-point number
+set first to 1.49 as a 32-bit float
 set positiveTie to 1.5 as a 32 bit floating-point number
 set negativeTie to (-1.5) as a 32 bit floating-point number
 print line (the rounded value of first) as a 32 bit integer
-print line (the rounded value of positiveTie) as a 32 bit integer
+print line (positiveTie rounded) as a 32 bit integer
 print lines ((the rounded value of negativeTie) as a 32 bit integer) and (numeric width of (the rounded value of first))
 print line (numeric width of (the rounded value of 2.5))
 print lines ((fixed rounded (the rounded value of (-2.5))) as a 32 bit integer) and (the rounded value of (-4))
@@ -35,3 +35,9 @@ print rounded signed largeSigned
 print rounded signed (-9007199254740993)
 print rounded fraction positiveTie
 print rounded fraction negativeTie
+
+set degrees to 90
+print line ((degrees in radians) = (the radians in a quarter turn))
+print line (((-0.75) rounded to the nearest 0.5) = -0.5)
+print line ((3 rounded to the nearest 2) = 4)
+print line the size of (a 64-bit float)

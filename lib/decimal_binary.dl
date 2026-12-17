@@ -38,7 +38,7 @@ local function [binary64 from decimal magnitude] {a pointer to decimal magnitude
             shift decimal magnitude (the address of numerator) left by shift
         else:
             shift decimal magnitude (the address of denominator) left by (0 - shift)
-        set mantissa to the rounded decimal quotient of (the address of numerator) by (the address of denominator)
+        set mantissa to the rounded quotient of (the address of numerator) by (the address of denominator)
         free decimal magnitude (the address of numerator)
         free decimal magnitude (the address of denominator)
         set bits to mantissa
