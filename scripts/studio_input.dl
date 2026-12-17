@@ -55,9 +55,8 @@ to [dismiss suggestions]:
     press "Escape"
 
 to [start a new line]:
-    dismiss suggestions
     press "Return"
-    sleep for 750 milliseconds
+    sleep for 350 milliseconds
 
 to get [the private display]:
     set screen to the environment variable named "DISPLAY"
@@ -156,6 +155,9 @@ to [type] {C string:text} [deliberately as] {a pointer to a Studio typist:writer
 
 to [complete print line at row] {integer:y} [with] {a pointer to a Studio typist:writer}:
     type "pri" as writer
+    accept print line at row y
+
+to [accept print line at row] {integer:y}:
     wait for a suggestion at 70 by y
     press "Tab"
     wait for a suggestion at 112 by y

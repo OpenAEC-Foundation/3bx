@@ -20,7 +20,7 @@ to [split the rental in Studio with] {a pointer to a Studio typist:writer}:
         press "Escape"
         sleep for 500 milliseconds
     click at 237 by 147
-    expect output "160" using Copy at 107 by 651
+    expect output "160" using Copy at 1063 by 191
 
     resize Studio to 390 by 844
     click at 162 by 326
@@ -28,6 +28,6 @@ to [split the rental in Studio with] {a pointer to a Studio typist:writer}:
     type "8" deliberately as writer
     dismiss suggestions
     click at 173 by 214
-    expect output "120" using Copy at 100 by 572
+    expect output "120" using Copy at 112 by 584
     click at 118 by 349
     copy and verify source "import lib/std.dl\n\nset rent to 960\nset guests to 8\nprint line rent / guests"

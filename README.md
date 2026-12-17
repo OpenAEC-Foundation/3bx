@@ -96,6 +96,8 @@ to run entirely in the background. The viewer only displays the replay.
 
 Both scenarios edit the starter program, accept completions with Tab and
 the mouse, check two runs using Copy output and verify the finished source.
+The tickets replay also presses Enter with suggestions open, indents with
+Tab and undoes both edits before finishing the word.
 They use desktop input at both sizes. Screen positions and brightness checks
 target the default Studio layout and theme.
 

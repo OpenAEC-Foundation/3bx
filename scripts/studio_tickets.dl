@@ -10,17 +10,27 @@ to [calculate concert proceeds with] {a pointer to a Studio typist:writer}:
     type "set expenses to " as writer
     type "120" deliberately as writer
     start a new line
-    complete print line at row 347 with writer
+    # Break the unfinished line, indent, then undo both edits and resume typing.
+    type "pr" as writer
+    wait for a suggestion at 70 by 347
+    start a new line
+    press "Tab"
+    press "ctrl+z"
+    press "ctrl+z"
+    type "i" as writer
+    accept print line at row 347
     resize Studio to 390 by 844
+    # There is no source below the caret yet. A row here is a stray menu.
+    if text is visible at 30 by 404 above 160:
+        report replay failure "An unrelated completion list opened after 'print line'."
     type "(attendance * " as writer
     type "admission) - " as writer
-    type "expenses" deliberately as writer
-    dismiss suggestions
     press "ctrl+space"
     sleep for 2200 milliseconds
     press "Escape"
+    type "expenses" deliberately as writer
     click at 173 by 214
-    expect output "240" using Copy at 100 by 572
+    expect output "240" using Copy at 112 by 584
 
     click at 129 by 303
     press "End"
@@ -29,6 +39,6 @@ to [calculate concert proceeds with] {a pointer to a Studio typist:writer}:
     dismiss suggestions
     resize Studio to 1280 by 900
     click at 237 by 147
-    expect output "300" using Copy at 107 by 651
+    expect output "300" using Copy at 1063 by 191
     click at 118 by 316
     copy and verify source "import lib/std.dl\n\nset attendance to 28\nset admission to 15\nset expenses to 120\nprint line (attendance * admission) - expenses"
