@@ -9,6 +9,7 @@ class:
         interval as an integer
         remaining as an integer
         misses Run as a boolean
+        observes suggestions as a boolean
 
 class:
     patterns: [a|] Studio keystroke
@@ -20,10 +21,11 @@ to get [a Studio typist at] {a value:pace} [with seed] {integer:seed}:
     seed the random number generator with (seed as a 32 bit unsigned integer)
     set interval to 90
     if (the string form of pace) = "fast": set interval to 35
-    if (the string form of pace) = "slow": set interval to 210
+    set observing to (the string form of pace) = "slow"
+    if observing: set interval to 350
     set miss to ((a random number) mod 4) = 0
     set remaining to 5 + ((a random number) mod 20)
-    return @intrinsic("construct", a Studio typist, interval, remaining, miss)
+    return @intrinsic("construct", a Studio typist, interval, remaining, miss, observing)
 
 to get [a nearby key for] {string:letter}:
     for each keys in ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"]:

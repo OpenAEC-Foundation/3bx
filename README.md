@@ -86,7 +86,7 @@ xclip, FFmpeg and timeout. Live viewing also uses ffplay and mkfifo.
 ```bash
 ./build/dynlex scripts/browser_test_server.dl -o build/fixture-server
 ./build/dynlex scripts/studio_replay.dl -o build/studio-replay
-./build/studio-replay --watch --speed normal --seed 8
+./build/studio-replay --watch --speed slow --seed 8
 ```
 
 By default the replay serves `../dynlex-website/build/site` on loopback.
@@ -109,7 +109,14 @@ target the default Studio layout and theme.
   with Ctrl+Space, then change attendance and return to the desktop layout.
   The expected proceeds change from 240 to 300.
 
-Choose `--speed fast`, `normal` or `slow` for base delays of 35, 90 or 210 ms.
+Choose `--speed fast`, `normal` or `slow` for base delays of 35, 90 or 350 ms.
+Slow is the default. In the slow rental replay, the typist pauses for 650 ms
+after each letter of `pri`, `rent` and `guests`. The replay samples the first
+menu row on screen and logs elapsed time within the word and potential keys
+saved after paying for Tab. These checkpoints use exact prefixes. Elsewhere
+the typist still varies speed and makes mistakes. The checks expect the menu
+to appear after two letters and disappear when only one letter remains.
+The times include screen capture and are not measurements of server latency.
 Omit `--seed` for a time-based seed. Reuse the printed seed and speed on the
 same system to repeat the intended keystrokes, pauses and mistakes. Browser
 rendering and compilation times can change how long the replay waits. The

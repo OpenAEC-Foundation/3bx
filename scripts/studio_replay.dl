@@ -99,7 +99,7 @@ to [replay Studio from] {string:site} [for] {string:scenario} [at] {string:pace}
 
 set options to the tool options taking "--site --speed --seed --scenario" and flags "--watch"
 set scenario to the option "--scenario" in options defaulting to "rental"
-set pace to the option "--speed" in options defaulting to "normal"
+set pace to the option "--speed" in options defaulting to "slow"
 set seed to the integer option "--seed" in options defaulting to ((the current time) as an integer)
 set watch to options has JSON member named "--watch"
 set site to the option "--site" in options defaulting to "../dynlex-website/build/site"

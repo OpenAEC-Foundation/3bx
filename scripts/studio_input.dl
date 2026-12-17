@@ -72,14 +72,18 @@ to [report replay failure] {string:reason}:
 
 # Check painted text in the browser, including canvas-rendered menus.
 to get [text is visible at] {integer:x} [by] {integer:y} [above] {integer:threshold}:
+    return text is visible across 24 pixels at x by y above threshold
+
+to get [text is visible across] {integer:width} [pixels at] {integer:x} [by] {integer:y} [above] {integer:threshold}:
     set display to the private display
     set region to formatted "{display}+{x},{y - 6}"
-    set pixels to the replay output of (the test command for "ffmpeg" in "." with "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "0", "-video_size", "24x12", "-probesize", "32", "-i", region, "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo" and "-")
+    set pixels to the replay output of (the test command for "ffmpeg" in "." with "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "0", "-video_size", (formatted "{width}x12"), "-probesize", "32", "-i", region, "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo" and "-")
     set bright to 0
     loop index from 0 to (pixels's length):
         if (((the character at index in pixels) as an integer) bitwise and 255) > threshold:
             increment bright
-    return bright >= 10
+    # Chrome can briefly paint a solid white window before Studio loads.
+    return (bright >= 10) and (bright < pixels's length)
 
 to [wait for] {C string:label} [at] {integer:x} [by] {integer:y} [above] {integer:threshold}:
     set deadline to the monotonic milliseconds + 30000
@@ -91,8 +95,10 @@ to [wait for] {C string:label} [at] {integer:x} [by] {integer:y} [above] {intege
 
 to [wait for Studio]:
     report replay step "Waiting for Studio"
-    ignore the replay output of (the test command for "timeout" in "." with "30", "xdotool", "search", "--sync", "--onlyvisible", "--name", "DynLex Studio" and "windowfocus")
+    # Looking up windows while Chrome is replacing its startup windows can
+    # race X_GetWindowAttributes. Wait for content before focusing the app.
     wait for "the example program" at 128 by 246 above 125
+    ignore the replay output of (the test command for "xdotool" in "." with "search", "--onlyvisible", "--name", "DynLex Studio" and "windowfocus")
     resize Studio to 1280 by 900
 
 to [wait for a suggestion at] {integer:x} [by] {integer:y}:
@@ -152,10 +158,6 @@ to [type] {C string:text} [as] {a pointer to a Studio typist:writer}:
 to [type] {C string:text} [deliberately as] {a pointer to a Studio typist:writer}:
     sleep for (writer's interval * 3) milliseconds
     type text as writer with interval (writer's interval * 2)
-
-to [complete print line at row] {integer:y} [with] {a pointer to a Studio typist:writer}:
-    type "pri" as writer
-    accept print line at row y
 
 to [accept print line at row] {integer:y}:
     wait for a suggestion at 70 by y

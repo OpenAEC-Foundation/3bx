@@ -3,7 +3,7 @@ import ./studio_typing.dl
 to get [the simulated edit with seed] {integer:seed}:
     set writer to a Studio typist at "normal" with seed seed
     set source to the string form of "set guests to 6 and split the rent among friends"
-    set strokes to the keystrokes for source by (the address of writer) at 90
+    set strokes to the keystrokes for source by (the address of writer) at (writer's interval)
     set buffer and trace to the string form of ""
     set fixes to 0
     for each stroke in strokes:
@@ -21,6 +21,11 @@ to get [the simulated edit with seed] {integer:seed}:
     return trace
 
 loop seed from 1 to 101:
+    set observer to a Studio typist at "slow" with seed seed
+    set strokes to the keystrokes for (the string form of "pri") by (the address of observer) at (observer's interval)
+    for each stroke in strokes:
+        require (stroke's pause >= 200) reporting "Slow typing must leave room for the editor's 120 ms delay and paint."
+    free strokes
     set trace to the simulated edit with seed seed
     require (trace = (the simulated edit with seed seed)) reporting "Identical seeds must replay identical edits and delays"
     require (trace != (the simulated edit with seed (seed + 1))) reporting "Different seeds must vary the edit"
