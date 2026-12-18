@@ -678,8 +678,8 @@ for (const [fixture, message] of [
 }
 
 // Exercise the rebuilt compiler and its embedded standard library with the
-// same numeric and scope-rule regressions as the native compiler.
-for (const fixture of ["scope_rules_function_body", "numeric_library_patterns"]) {
+// same integration fixtures as the native compiler.
+for (const fixture of ["scope_rules_function_body", "numeric_library_patterns", "loop_sugar", "repetition_counts"]) {
   const fixtureRoot = new URL(`../integration/${fixture}/`, import.meta.url);
   const source = await readFile(new URL("main.dl", fixtureRoot), "utf8");
   const expected = await readFile(new URL("expected.txt", fixtureRoot), "utf8");

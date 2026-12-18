@@ -142,7 +142,7 @@ loop 5 times:
     add 1 to x
 ```
 
-The standard library patterns take a command and evaluate the count once before the first repetition. A count of zero or less skips the command. The suffix binds to the nearest command, so `add 1 to x and add 10 to x twice` adds 21 to `x`. Repetition uses the same rules for `it` as a counted loop. Use an indented loop body for several commands.
+The standard library patterns take a command and evaluate the count once before the first repetition. A count of zero or less skips the command. The suffix binds to the nearest command, so `set x to 1 and add 10 to x twice` leaves `x` at 21. When the first command accepts grouped destinations, parentheses mark where that command ends, as in `(add 1 to x) and add 10 to x twice`. Repetition uses the same rules for `it` as a counted loop. Use an indented loop body for several commands.
 
 `once`, `twice`, `thrice`, and `5 times` are all repetition counts. Command suffixes such as `move forward thrice` come with `lib/std.dl`. Import `lib/repetition.dl` to use the standalone words as values, for example in `"ha" repeated thrice` from the text library. This keeps variable names such as `twice` available in projects that use the command suffixes.
 

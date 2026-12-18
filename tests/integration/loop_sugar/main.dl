@@ -37,7 +37,10 @@ add 1 to count count times
 print line count
 
 set x to 0
-add 1 to x and add 10 to x twice
+set x to 1 and add 10 to x twice
+print line x
+set x to 0
+(add 1 to x) and add 10 to x twice
 print line x
 set x to 0
 add 1 to x. add 10 to x 2 times
