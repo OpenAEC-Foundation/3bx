@@ -57,4 +57,12 @@ to [test editor declaration shorthands] {string:server} [in] {string:project}:
     check editor label "return " in completions completion
     free completion
     free lines
+
+    set path to project + "/tests/lsp/flex-header-completions.dl"
+    open test LSP document path containing "flex\n" using client
+    set completion to the test LSP result of "textDocument/completion" at line 0 column 4 in path using client
+    check editor label "flex " in completions completion
+    check editor label "flex function " in completions completion
+    check editor label "flex section " in completions completion
+    free completion
     finish LSP test using client

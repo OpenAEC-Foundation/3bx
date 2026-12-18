@@ -21,3 +21,53 @@ print line sum
 loop reverse from 3 down through 1:
     add reverse to sum
 print line sum
+
+set x to 0
+add 1 to x twice
+print line x
+add 1 to x 5 times
+print line x
+add 100 to x 0 times
+add 100 to x (-1) times
+add 1 to x 1 time
+print line x
+
+set count to 3
+add 1 to count count times
+print line count
+
+set x to 0
+add 1 to x and add 10 to x twice
+print line x
+set x to 0
+add 1 to x. add 10 to x 2 times
+print line x
+
+to get an early result:
+    return 7 twice
+    return 9
+
+to get the runtime result with {integer:count}:
+    print line count
+    return 11 count times
+    return 13
+
+print line an early result
+print line the runtime result with 2
+print line the runtime result with 0
+
+set moves to 0
+function move forward:
+    globals: moves
+    execute:
+        add 1 to moves
+
+set once to 100
+set twice to 200
+set thrice to 300
+move forward thrice
+print line moves
+move forward once
+move forward twice
+print line moves
+print lines once, twice and thrice

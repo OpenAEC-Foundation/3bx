@@ -131,10 +131,10 @@ struct ScopedPureValueReads {
 	~ScopedPureValueReads() { state.valueReadOwners.pop_back(); }
 };
 
-// Resource exhaustion unwinds the entire evaluator. Returning an unknown
-// value locally could let a caller continue and cache a partial result.
+// Unknown control flow and resource exhaustion unwind the entire evaluator.
+// A local unknown result could let a caller continue and cache a partial result.
 struct PureExecutionStopped {
-	const char *detail;
+	const char *detail = nullptr;
 };
 
 struct ScopedPureExecution {
@@ -398,6 +398,12 @@ static PureExpressionExecutionResult evaluatePureExpression(
 			return {pureExecutionStoredValue(expr, state), false, {}};
 		if (kind == IntrinsicKind::ExecuteBody)
 			return executePureSectionFlexCallerBody(expr, state, frame);
+		if (kind == IntrinsicKind::Discard) {
+			auto argument = evaluatePureExpression(expr->arguments[1], state, frame, bindingFrameStack);
+			if (argument.returned)
+				return argument;
+			return {};
+		}
 		if (kind == IntrinsicKind::Return) {
 			if (expr->arguments.size() <= 1)
 				return {{}, true, {}};
@@ -433,7 +439,7 @@ static PureExpressionExecutionResult evaluatePureExpression(
 				return conditionResult;
 			const bool *condition = std::get_if<bool>(&conditionResult.value);
 			if (!condition)
-				return {};
+				throw PureExecutionStopped{};
 			size_t selected = conditional->selected(*condition);
 			return selected ? evaluatePureExpression(expr->arguments[selected], state, frame, bindingFrameStack)
 							: PureExpressionExecutionResult{*condition, false, {}};
@@ -556,7 +562,7 @@ static PureExpressionExecutionResult executePureSectionBodyOnce(
 				);
 				auto *condition = std::get_if<bool>(&headerResult.sectionOutcome.read().conditionValue);
 				if (!condition)
-					return {};
+					throw PureExecutionStopped{};
 				if (*condition) {
 					selectedBranch = k;
 					break;
@@ -603,7 +609,7 @@ static PureExpressionExecutionResult executePureSection(
 		auto selector =
 			getCompileTimeIntegerBits(headerResult.sectionOutcome.read().conditionValue, selectorType.numericSize * 8);
 		if (!selector)
-			return {};
+			throw PureExecutionStopped{};
 		ScopedPureActiveBody activeBody(state, body);
 		std::optional<size_t> defaultLineIndex;
 		for (size_t index = 0; index < section->codeLines.size(); index++) {
@@ -621,6 +627,8 @@ static PureExpressionExecutionResult executePureSection(
 			);
 			auto caseValue =
 				getCompileTimeIntegerBits(caseResult.sectionOutcome.read().conditionValue, selectorType.numericSize * 8);
+			if (!caseValue)
+				throw PureExecutionStopped{};
 			if (caseValue != selector)
 				continue;
 			CodeLine *caseLine = section->codeLines[index];
@@ -655,7 +663,7 @@ static PureExpressionExecutionResult executePureSection(
 		);
 		auto *condition = std::get_if<bool>(&headerResult.sectionOutcome.read().conditionValue);
 		if (!condition)
-			return {};
+			throw PureExecutionStopped{};
 		if (!*condition)
 			return {};
 		PureExpressionExecutionResult bodyResult = executePureSectionBodyOnce(state, frame, section, body, bindingFrameStack);
@@ -682,7 +690,8 @@ static CompileTimeValue evaluatePureFunctionCallReturnValue(
 	try {
 		return executePureInstantiationReturnValue(executionState, section, instantiation, argumentValues);
 	} catch (const PureExecutionStopped &stopped) {
-		context.fail(buildFailureDetailDiagnostic(expr->range, stopped.detail), 0);
+		if (stopped.detail)
+			context.fail(buildFailureDetailDiagnostic(expr->range, stopped.detail), 0);
 		return {};
 	}
 }

@@ -1,0 +1,24 @@
+import lib/repetition.dl
+import lib/text.dl
+
+whether {integer:actual} jumps match {repetition count:repetitions}:
+    return actual = repetitions's count
+
+print line 1 jumps match once
+print line 2 jumps match twice
+print line 2 jumps match thrice
+set jumpsMade to 0
+add 1 to jumpsMade thrice
+print line jumpsMade jumps match thrice
+print line 4 jumps match 4 times
+
+print line "ha" repeated thrice
+set word to string "go"
+set repetitions to 3 times
+repeat word repetitions
+print line word
+
+set wide to 18446744073709551615
+set wideRepetitions to wide times
+print line wideRepetitions's count = wide
+print line the size of (the type of wideRepetitions's count)

@@ -1,0 +1,43 @@
+class a box:
+    value
+
+flex section while condition:
+    replacement:
+        @intrinsic("loop while", condition)
+
+flex section if condition:
+    replacement:
+        @intrinsic("if", condition)
+
+flex section switch value:
+    replacement:
+        @intrinsic("switch", value)
+
+flex section case value:
+    replacement:
+        @intrinsic("case", value)
+
+to get the loop result:
+    @intrinsic("store", box, @intrinsic("construct", a box, 1))
+    while @intrinsic("equal", @intrinsic("property", box, "value"), 1):
+        @intrinsic("return", 7)
+    @intrinsic("return", 9)
+
+to get the branch result:
+    @intrinsic("store", box, @intrinsic("construct", a box, 1))
+    if @intrinsic("equal", 1, 1):
+        if @intrinsic("equal", @intrinsic("property", box, "value"), 1):
+            @intrinsic("return", 7)
+    @intrinsic("return", 9)
+
+to get the switch result:
+    @intrinsic("store", box, @intrinsic("construct", a box, 1))
+    @intrinsic("store", answer, 9)
+    switch @intrinsic("property", box, "value"):
+        case 1:
+            @intrinsic("store", answer, 7)
+    @intrinsic("return", answer)
+
+@intrinsic("store", total, @intrinsic("add", the loop result, the branch result))
+@intrinsic("store", total, @intrinsic("add", total, the switch result))
+@intrinsic("return", @intrinsic("subtract", total, 21))

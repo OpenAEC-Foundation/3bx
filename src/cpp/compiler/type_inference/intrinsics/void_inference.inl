@@ -1,4 +1,17 @@
 void ExpressionInferenceSupport::inferVoidIntrinsic(IntrinsicKind kind) {
+	if (kind == IntrinsicKind::Discard) {
+		auto withoutExpansion = [](Expression *) -> std::optional<FlexBindingExpansion> {
+			return std::nullopt;
+		};
+		Expression *argument =
+			resolveThroughBindingLayers(expr->arguments[1], flexBindingFrameStack, withoutExpansion).expression;
+		if (argument->sectionOutcome.read().kind == Expression::SectionOutcome::Kind::FunctionReturn)
+			expr->sectionOutcome = argument->sectionOutcome;
+		else
+			expr->sectionOutcome.reset();
+		expr->type = {DataType::Kind::Void};
+		return;
+	}
 	if (kind == IntrinsicKind::CheckDeallocation &&
 		!ensureExpressionType(expr->arguments[1], context, flexBindingFrameStack).isPointer()) {
 		failIntrinsicArgumentRequirement(1, "a pointer");

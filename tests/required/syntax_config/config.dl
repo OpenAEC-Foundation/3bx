@@ -1,6 +1,7 @@
 dynlex options:
     import: "importeer"
     function: "functie"
+    flex: "macro"
     shorthand definitions:
         action: "om"
         value: "om te krijgen"

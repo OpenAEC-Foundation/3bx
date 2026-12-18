@@ -125,11 +125,13 @@ Section *Section::createSection(ParseContext &context, CodeLine *line) {
 			crashCompilerBug("missing definition shorthand kind");
 		}
 	} else {
-		// Parse keywords until we hit a section type keyword (function, section)
+		// Parse modifiers and the optional explicit definition type.
 		while (!remaining.empty()) {
-			std::size_t spaceIndex = remaining.find(' ');
-			std::string_view current = (spaceIndex != std::string::npos) ? remaining.substr(0, spaceIndex) : remaining;
-			remaining = (spaceIndex != std::string::npos) ? remaining.substr(spaceIndex + 1) : std::string_view{};
+			std::string_view unparsed = remaining;
+			std::size_t spaceIndex = remaining.find_first_of(" \t");
+			std::string_view current = remaining.substr(0, spaceIndex);
+			std::size_t next = remaining.find_first_not_of(" \t", spaceIndex);
+			remaining = next != std::string_view::npos ? remaining.substr(next) : std::string_view{};
 
 			if (current == syntax.flexName) {
 				isFlex = true;
@@ -156,10 +158,12 @@ Section *Section::createSection(ParseContext &context, CodeLine *line) {
 				newSection = new ClassSection(this, Range(line, line->patternText));
 				break;
 			} else {
-				// Unknown keyword - not a section definition
+				remaining = unparsed;
 				break;
 			}
 		}
+		if (!newSection && isFlex)
+			newSection = new FunctionSection(this);
 	}
 
 	if (newSection) {
@@ -174,7 +178,7 @@ Section *Section::createSection(ParseContext &context, CodeLine *line) {
 				"modifier", syntax.implicitName, "conversion", syntax.conversionName
 			));
 		}
-		// Remaining contains the pattern after the section type keyword
+		// Remaining contains the pattern after the definition header.
 		if (!remaining.empty()) {
 			newSection->patternDefinitions.push_back(new PatternDefinition(Range(line, remaining), newSection));
 		} else if (newSection->isConversion) {

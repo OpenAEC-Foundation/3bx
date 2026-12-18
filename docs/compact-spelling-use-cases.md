@@ -132,8 +132,8 @@ For a counted loop, keep `loop count times:`. The word `times` tells a new reade
 
 ### Repeat a single command
 
-- [ ] Approved
-- [ ] Implemented
+- [x] Approved
+- [x] Implemented
 
 `add 1 to x twice` runs the command twice in sequence. `add 1 to x 5 times` is the single-line spelling of this counted loop.
 
@@ -142,7 +142,20 @@ loop 5 times:
     add 1 to x
 ```
 
-An ordinary flex pattern can capture the command as `{nothing:command}` and evaluate the count once before the first repetition. The suffix binds to the nearest command, so `add 1 to x and add 10 to x twice` adds 21 to `x`. Use an indented loop body for several commands.
+The standard library patterns take a command and evaluate the count once before the first repetition. A count of zero or less skips the command. The suffix binds to the nearest command, so `add 1 to x and add 10 to x twice` adds 21 to `x`. Repetition uses the same rules for `it` as a counted loop. Use an indented loop body for several commands.
+
+`once`, `twice`, `thrice`, and `5 times` are all repetition counts. Command suffixes such as `move forward thrice` come with `lib/std.dl`. Import `lib/repetition.dl` to use the standalone words as values, for example in `"ha" repeated thrice` from the text library. This keeps variable names such as `twice` available in projects that use the command suffixes.
+
+A pattern can capture the same value with `{repetition count:repetitions}` and read its integer with `repetitions's count`.
+
+```dynlex
+import lib/repetition.dl
+
+whether {integer:actual} jumps match {repetition count:repetitions}:
+    return actual = repetitions's count
+
+print line 3 jumps match thrice
+```
 
 ## Collections
 

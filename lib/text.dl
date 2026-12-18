@@ -140,7 +140,8 @@ flex function replace original with replacement in {string:text}:
         @intrinsic("store", {target}, the address of text)
         set (the value at target) to (the value at target) with original replaced by replacement
 
-to get {string:text} repeated {integer:count} times:
+to get {string:text} repeated {repetition count:repetitions}:
+    set count to repetitions's count
     if count < 0:
         abort the program
     set result to a new string buffer containing (the length of text * count) bytes
@@ -150,13 +151,13 @@ to get {string:text} repeated {integer:count} times:
         increment repetition
     return result
 
-to get {C string:text} repeated {integer:count} times:
-    return (the string form of text) repeated count times
+to get {C string:text} repeated {repetition count:repetitions}:
+    return (the string form of text) repeated repetitions
 
-flex function repeat {string:text} {integer:count} times:
+flex repeat {string:text} {repetition count:repetitions}:
     replacement:
         @intrinsic("store", {target}, the address of text)
-        set (the value at target) to (the value at target) repeated count times
+        set (the value at target) to (the value at target) repeated repetitions
 
 to get {string:text} split at {string:separator}:
     if the length of separator = 0:

@@ -632,6 +632,45 @@ flex section loop count [time|times]:
             execute the body
             @intrinsic("store", iteration, iteration + 1)
 
+class [a|] repetition count:
+    count
+
+local flex a repetition count from {integer:count}:
+    replacement:
+        @intrinsic("construct", a repetition count, count)
+
+the repetition count for once means: a repetition count from 1
+the repetition count for twice means: a repetition count from 2
+the repetition count for thrice means: a repetition count from 3
+{integer:count} [time|times] means: a repetition count from count
+
+local flex repeat {nothing:command} for {repetition count:repetitions}:
+    replacement:
+        @intrinsic("store", {remaining}, repetitions's count)
+        loop while remaining > (0 as (the type of remaining)):
+            @intrinsic("discard", command)
+            @intrinsic("store", remaining, remaining - (1 as (the type of remaining)))
+
+flex {nothing:command} once:
+    before: $ and $
+    replacement:
+        repeat command for (the repetition count for once)
+
+flex {nothing:command} twice:
+    before: $ and $
+    replacement:
+        repeat command for (the repetition count for twice)
+
+flex {nothing:command} thrice:
+    before: $ and $
+    replacement:
+        repeat command for (the repetition count for thrice)
+
+flex {nothing:command} {integer:count} [time|times]:
+    before: $ and $
+    replacement:
+        repeat command for (count times)
+
 flex section loop index from start to end:
     replacement:
         @intrinsic("store", index, start)

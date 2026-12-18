@@ -66,10 +66,10 @@ to get [the round trip decimal form of] {floating-point number:value}:
         set finished to down or up
         set rounding to up
         if down and up:
-            set twice to a copy of decimal magnitude (the address of numerator)
-            multiply decimal magnitude (the address of twice) by (2 as a 32 bit unsigned integer) adding (0 as a 32 bit unsigned integer)
-            set comparison to compare decimal magnitude (the address of twice) with (the address of denominator)
-            free decimal magnitude (the address of twice)
+            set doubledNumerator to a copy of decimal magnitude (the address of numerator)
+            multiply decimal magnitude (the address of doubledNumerator) by (2 as a 32 bit unsigned integer) adding (0 as a 32 bit unsigned integer)
+            set comparison to compare decimal magnitude (the address of doubledNumerator) with (the address of denominator)
+            free decimal magnitude (the address of doubledNumerator)
             set rounding to (comparison > 0) or ((comparison = 0) and ((digit bitwise and 1) != 0))
         if finished = false:
             multiply decimal magnitude (the address of numerator) by (10 as a 32 bit unsigned integer) adding (0 as a 32 bit unsigned integer)

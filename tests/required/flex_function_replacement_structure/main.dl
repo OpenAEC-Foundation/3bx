@@ -2,7 +2,7 @@ function ignore value:
     replacement:
         @intrinsic("discard", value)
 
-flex function set variable to value:
+flex set variable to value:
     replacement:
         @intrinsic("store", variable, value)
 
@@ -18,14 +18,16 @@ flex section else:
     replacement:
         @intrinsic("else")
 
-flex function clamp variable between low and high:
+local flex clamp variable between low and high:
     replacement:
         if @intrinsic("less than", variable, low):
             set variable to low
         if @intrinsic("greater than", variable, high):
             set variable to high
 
-flex function print the compile-time selected branch:
+flex:
+    patterns:
+        print the compile-time selected branch
     replacement:
         if @intrinsic("equal", 1, 0):
             @intrinsic("discard", @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "int", 32), 1, "%d\n", 1))

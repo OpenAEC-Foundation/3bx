@@ -1,0 +1,5 @@
+import lib/std.dl
+
+once means: the repetition count for once
+twice means: the repetition count for twice
+thrice means: the repetition count for thrice

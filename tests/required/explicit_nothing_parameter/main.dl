@@ -6,4 +6,13 @@ flex function continue after {nothing:action}:
     replacement:
         @intrinsic("discard", action)
 
+flex function leave with value:
+    replacement:
+        @intrinsic("return", value)
+
+to get the returned number:
+    continue after leave with 7
+    leave with 9
+
+@intrinsic("discard", @intrinsic("variadic call", "libc", "printf", @intrinsic("type", "int", 32), 1, "%d\n", the returned number))
 continue after finish

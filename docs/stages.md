@@ -197,6 +197,9 @@ an inline replacement expression. `when:` becomes a flex function with a replace
 follow on the same line or be indented. The two condition shorthands require a boolean result. Logical
 indentation and source slices preserve the authored nesting and diagnostic locations.
 
+`flex` and `flex function` declare the same kind of replacement pattern for commands and expressions.
+`flex section` declares a pattern that can use the caller's indented body.
+
 A class can declare fields directly in its body. Direct field lines use the same comma-separated member
 grammar and type resolution as lines inside `members:`.
 
@@ -852,6 +855,10 @@ enclosing caller with an unknown value or cache a partial result as a completed 
 Unwinding restores active body and flex scopes; an inference trial still owns its usual
 diagnostics and cache journal. Compiler invariant failures remain compiler failures.
 
+When pure execution cannot determine the path through a conditional, switch, or
+loop, it unwinds the root evaluation and leaves execution to the generated code.
+An unresolved condition can still affect later stores and returns in the caller.
+
 Pure Store execution resolves the destination through all caller binding layers
 and already selected flex expansions, using the same shared traversal as purity
 classification and code generation. The right-hand side still evaluates in its
@@ -985,6 +992,9 @@ The `store` and `assign` intrinsics infer their destination type from the assign
 We prefer sub-first, aka `left = subexpression`, just like pattern matching.
 
 A function's return value may never be unused. This prevents wrong groupings. Public value-producing patterns therefore use noun, adjective, or predicate phrases whose values are consumed by their surrounding sentence. Imperative action patterns return `nothing`. Only replacement-level compiler or library code may intentionally drop a raw intrinsic result with the `discard` intrinsic.
+
+Discarding a command preserves any function return produced while executing it. Inference reads that outcome through the
+argument's existing bindings, and pure execution propagates the transfer without discarding the function's return value.
 
 Enclosed expressions like `1 + 4` in `the minimum of 1 + 4 and 5 + 6` are inferred first. When an ordering in the parent expression fails, different orderings in enclosed expressions are tried.
 

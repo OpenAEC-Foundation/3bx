@@ -20,3 +20,14 @@ waarde is nul wanneer: waarde = 0
 
 toon 1 is positief
 toon 0 is nul
+
+macro opvolger van waarde:
+    replacement:
+        waarde + 1
+
+macro functie voorganger van waarde:
+    replacement:
+        waarde - 1
+
+toon opvolger van 7
+toon voorganger van 7
