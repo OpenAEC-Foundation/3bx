@@ -1,5 +1,7 @@
 # DynLex
 
+[![Join the DynLex Discord](https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&logoColor=white)](https://dynlex.com/discord)
+
 A natural-language-like programming language that compiles to native code via LLVM.
 
 UI libraries and the native/browser ribbon, Snake and text demos live in the separate
