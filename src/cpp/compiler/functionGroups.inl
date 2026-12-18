@@ -125,17 +125,22 @@ class FunctionGroupExpansion {
 	expandMember(CodeLine *line, SectionLineSyntax lex, const std::vector<FunctionGroup> &stack, const SyntaxConfig &syntax) {
 		auto pattern = textFrom(*line, lex);
 		if (line->definitionShorthand == DefinitionShorthand::None) {
+			bool isFlex = false;
+			std::string_view keyword;
 			while (true) {
-				auto token = pattern.substr(0, pattern.find(' '));
-				if (token != syntax.localName && token != syntax.publicName && token != syntax.flexName &&
-					token != syntax.exposedName)
+				keyword = pattern.substr(0, pattern.find_first_of(" \t"));
+				if (keyword != syntax.localName && keyword != syntax.publicName && keyword != syntax.flexName &&
+					keyword != syntax.exposedName && keyword != syntax.implicitName)
 					break;
-				pattern = trimSourceIndent(pattern.substr(token.size()));
+				isFlex = isFlex || keyword == syntax.flexName;
+				pattern = trimSourceIndent(pattern.substr(keyword.size()));
 			}
 			auto explicitPattern = extractDirectiveArgument(pattern, syntax.functionName);
-			if (!explicitPattern && pattern != syntax.functionName)
+			if (explicitPattern || keyword == syntax.functionName)
+				pattern = explicitPattern.value_or(std::string_view{});
+			else if (!isFlex || keyword == syntax.sectionName || keyword == syntax.className ||
+					 keyword == syntax.conversionName)
 				return invalidMember(Range(line, pattern));
-			pattern = explicitPattern.value_or(std::string_view{});
 		}
 		line->groupedLocal = std::ranges::any_of(stack, &FunctionGroup::local);
 		std::vector<std::string> sections;

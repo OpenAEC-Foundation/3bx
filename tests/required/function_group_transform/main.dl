@@ -11,8 +11,9 @@ flex section while condition:
     replacement: @intrinsic("loop while", condition)
 
 for these private actions, backwards every digit:
-    to record digit in total:
-        @intrinsic("store", total, @intrinsic("add", @intrinsic("multiply", total, 10), digit))
+    flex record digit in total:
+        replacement:
+            @intrinsic("store", total, @intrinsic("add", @intrinsic("multiply", total, 10), digit))
 
 @intrinsic("store", total, 0)
 record 1, 2 and 3 in total
