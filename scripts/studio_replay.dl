@@ -1,0 +1,116 @@
+import ./tool_options.dl
+import ./studio_trip.dl
+import ./studio_tickets.dl
+
+to get [the replay child for] {process command:command}:
+    launch command and set child to it
+    check tool result (child was launched) reporting (the starting error of child)
+    return child
+
+to get [the streaming replay child for] {process command:command}:
+    configure command merging errors true inheriting output true isolating children false
+    return the replay child for command
+
+to [edit the example for] {string:scenario} [with] {a pointer to a Studio typist:writer}:
+    wait for Studio
+    click at 126 by 246
+    move away from the code
+    press "Home"
+    press "shift+End"
+    if scenario = "tickets":
+        calculate concert proceeds with writer
+    else:
+        split the rental in Studio with writer
+
+to [play] {string:scenario} [with] {a pointer to a Studio typist:writer} [showing] {string:pipe}:
+    # Only pixels leave Xvfb. The viewer never receives simulated input.
+    set capture to the streaming replay child for (the test command for "ffmpeg" in "." with "-loglevel", "error", "-y", "-f", "x11grab", "-video_size", "1280x900", "-framerate", "15", "-probesize", "32", "-i", (the private display), "-c:v", "rawvideo", "-f", "nut" and pipe)
+    edit the example for scenario with writer
+    sleep for 2000 milliseconds
+    clean up capture
+
+to [run the Studio session for] {string:scenario} [in] {string:profile} [at] {string:url} [with] {a pointer to a Studio typist:writer} [watching] {boolean:watch}:
+    set authority to the environment variable named "XAUTHORITY"
+    check tool result (authority's value = (profile + "/Xauthority")) reporting "Replay input requires its own Xvfb session"
+    set command to the test command for "google-chrome" in "." with "--ozone-platform=x11", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--mute-audio", (formatted "--user-data-dir={profile}/chrome"), "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--window-position=0,0", "--window-size=1280,900" and (formatted "--app={url}/ide/")
+    set browser to the replay child for command
+    if watch:
+        play scenario with writer showing (profile + "/video")
+    else:
+        edit the example for scenario with writer
+    terminate browser
+    wait for browser
+
+to get [the session result for] {process command:session}:
+    set child to the streaming replay child for session
+    wait for child and set status to it
+    check tool result (status succeeded) reporting (status's error message)
+    return (status's exit code = 0) and (not (status reports termination))
+
+to get [the watched session result for] {process command:session} [using] {string:pipe}:
+    ignore the replay output of (the test command for "mkfifo" in "." with pipe)
+    set viewer to the streaming replay child for (the test command for "ffplay" in "." with "-loglevel", "error", "-autoexit", "-window_title", "DynLex Studio replay", "-x", "1024", "-y", "720", "-framedrop", "-probesize", "32", "-f", "nut", "-i" and pipe)
+    set passed to the session result for session
+    clean up viewer
+    return passed
+
+to [remove the browser profile at] {string:profile}:
+    # Chrome's network service can finish a profile write after the main process exits.
+    set deadline to the monotonic milliseconds + 3000
+    loop while true:
+        remove the filesystem tree at profile and set removal to it
+        if removal succeeded: return nothing
+        check tool result ((the monotonic milliseconds) < deadline) reporting (removal's error message)
+        sleep for 100 milliseconds
+
+to [replay Studio from] {string:site} [for] {string:scenario} [at] {string:pace} [with seed] {integer:seed} [watching] {boolean:watch}:
+    check tool result ((site + "/ide/index.html") is a regular file) reporting (formatted "Missing Studio build in {site}")
+    for each name in ["xvfb-run", "Xvfb", "xauth", "google-chrome", "xdotool", "ffmpeg", "xclip", "timeout"]:
+        ignore the absolute test executable for (the string form of name)
+    if watch:
+        ignore the absolute test executable for (the string form of "mkfifo")
+        ignore the absolute test executable for (the string form of "ffplay")
+    set executable to the running executable path
+    set directory to the running executable directory
+    check tool result (executable succeeded) reporting (executable's error message)
+    check tool result (directory succeeded) reporting (directory's error message)
+    set server to the replay child for (the test command for (directory's value + "/fixture-server") in "." with site and "0")
+    read the standard output of server and set ready to it
+    check tool result (ready succeeded) reporting (ready's error message)
+    set origin to ready's contents trimmed
+    check tool result (origin starts with "http://127.0.0.1:") reporting "Studio server failed to start"
+    set profile to the test directory
+    set auth to profile + "/Xauthority"
+    write test file auth containing ""
+    set session to the test command for "xvfb-run" in "." with "-a", "-f", auth, "-s", "-noreset -screen 0 1280x900x24", (executable's value), "--scenario", scenario, "--speed", pace, "--seed" and (the string form of seed)
+    set environment variable "DYNLEX_REPLAY_PROFILE" of session to profile
+    set environment variable "DYNLEX_REPLAY_ORIGIN" of session to origin
+    unset environment variable "WAYLAND_DISPLAY" of session
+    unset environment variable "WAYLAND_SOCKET" of session
+    set passed to false
+    if watch:
+        add "--watch" as an argument to session
+        set passed to the watched session result for session using (profile + "/video")
+    else:
+        set passed to the session result for session
+    clean up server
+    remove the browser profile at profile
+    check tool result passed reporting "Studio replay failed"
+
+set options to the tool options taking "--site --speed --seed --scenario" and flags "--watch"
+set scenario to the option "--scenario" in options defaulting to "rental"
+set pace to the option "--speed" in options defaulting to "slow"
+set seed to the integer option "--seed" in options defaulting to ((the current time) as an integer)
+set watch to options has JSON member named "--watch"
+set site to the option "--site" in options defaulting to "../dynlex-website/build/site"
+free options
+check tool result (scenario is one of "rental" and "tickets") reporting "Choose --scenario rental or tickets"
+check tool result (pace is one of "fast", "normal" and "slow") reporting "Choose --speed fast, normal or slow"
+set profile to the environment variable named "DYNLEX_REPLAY_PROFILE"
+if profile was found:
+    set origin to the environment variable named "DYNLEX_REPLAY_ORIGIN"
+    set writer to a Studio typist at pace with seed seed
+    run the Studio session for scenario in (profile's value) at (origin's value) with (the address of writer) watching watch
+else:
+    report replay step (formatted "Replay with --scenario {scenario} --speed {pace} --seed {seed}")
+    replay Studio from site for scenario at pace with seed seed watching watch

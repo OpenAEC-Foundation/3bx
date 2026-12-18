@@ -1,0 +1,70 @@
+import lib/list.dl
+import lib/text.dl
+import lib/utf8.dl
+import lib/random.dl
+
+class:
+    patterns: [a|] Studio typist
+    members:
+        interval as an integer
+        remaining as an integer
+        misses Run as a boolean
+        observes suggestions as a boolean
+
+class:
+    patterns: [a|] Studio keystroke
+    members:
+        key as a string
+        pause as an integer
+
+to get [a Studio typist at] {a value:pace} [with seed] {integer:seed}:
+    seed the random number generator with (seed as a 32 bit unsigned integer)
+    set interval to 90
+    if (the string form of pace) = "fast": set interval to 35
+    set observing to (the string form of pace) = "slow"
+    if observing: set interval to 350
+    set miss to ((a random number) mod 4) = 0
+    set remaining to 5 + ((a random number) mod 20)
+    return @intrinsic("construct", a Studio typist, interval, remaining, miss, observing)
+
+to get [a nearby key for] {string:letter}:
+    for each keys in ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"]:
+        set row to the string form of keys
+        set position to the index of letter in row
+        if position >= 0:
+            set step to 1
+            if (position = (row's length - 1)) or ((position > 0) and (((a random number) mod 2) = 0)):
+                set step to -1
+            return the substring of row from (position + step) spanning 1 byte
+    return the string form of ""
+
+to [schedule] {a value:key} [then pause] {integer:duration} [in] {a pointer to a list:strokes}:
+    append (@intrinsic("construct", a Studio keystroke, the string form of key, duration)) to strokes
+
+to get [the keystrokes for] {string:source} [by] {a pointer to a Studio typist:writer} [at] {integer:delay}:
+    set strokes to an empty list of Studio keystroke
+    set index to 0
+    loop while index < source's length:
+        set character to the UTF8 character at index in source
+        require (character's valid) reporting "Invalid UTF-8 in the scenario"
+        set letter to the substring of source from index spanning (character's next - index) bytes
+        set index to character's next
+        if writer's remaining > 0: decrement writer's remaining
+        if writer's remaining = 0:
+            set adjacent to a nearby key for letter
+            if adjacent is not empty:
+                set notice to 380 + ((a random number) mod 480)
+                # Sometimes the next key is already in motion when we spot the typo.
+                if (index < source's length) and (((a random number) mod 3) = 0):
+                    set following to the UTF8 character at index in source
+                    schedule adjacent then pause delay in strokes
+                    schedule (the substring of source from index spanning (following's next - index) bytes) then pause notice in strokes
+                    schedule "BackSpace" then pause 115 in strokes
+                else:
+                    schedule adjacent then pause notice in strokes
+                schedule "BackSpace" then pause (150 + ((a random number) mod 190)) in strokes
+                set writer's remaining to 24 + ((a random number) mod 24)
+        set weight to 65 + ((a random number) mod 71)
+        if letter = " ": add 60 to weight
+        schedule letter then pause ((delay * weight) / 100) in strokes
+    return strokes
