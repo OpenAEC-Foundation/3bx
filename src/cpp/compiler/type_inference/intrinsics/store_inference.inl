@@ -440,6 +440,8 @@ static void inferStoreEffects(Expression *expr, InferenceContext &context, const
 			CompileTimeValue assignedValue = context.lookupExpressionValue(valueExpr);
 			if (variable->isGlobal)
 				context.noteWrittenGlobalReference(variable->definition);
+			else
+				recordParameterOutputType(context, variable, true);
 			context.setKnownConstant(variableStorageKey(destinationExpr), assignedValue);
 			context.setAddressProvenance(
 				variableStorageKey(destinationExpr), inferAddressProvenance(valueExpr, context, valueBindingFrameStack)

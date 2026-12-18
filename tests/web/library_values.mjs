@@ -9,7 +9,7 @@ import {observeAllocations} from './allocation_probe.mjs';
 import {nativeText} from './native_text.mjs';
 const root=path.resolve(import.meta.dirname,'../..');
 const compiler=path.resolve(process.argv[2]??path.join(root,'build/dynlex'));
-const fixtures=['sequence_values','unicode_stream','workspace_edit_text','workspace_text_plan','unicode_properties','text_search','vector_math','vector_components'];
+const fixtures=['sequence_values','unicode_stream','workspace_edit_text','workspace_text_plan','unicode_properties','text_search','vector_math','vector_components','grouped_arithmetic','function_groups'];
 assert(process.argv.slice(3).every(argument=>argument==='--shipped' || argument.startsWith('--case=')),'Unknown library fixture option');
 const selected=process.argv.filter(argument=>argument.startsWith('--case=')).map(argument=>argument.slice(7));
 assert(selected.every(name=>fixtures.includes(name)),'Unknown library fixture');
@@ -29,7 +29,6 @@ async function runWasm(name,target) {
 try {
   for(const name of cases) {
     const entry=`tests/integration/${name}/main.dl`;
-    const source=await fs.readFile(path.join(root,entry),'utf8');
     expected.set(name,await fs.readFile(path.join(root,`tests/integration/${name}/expected.txt`),'utf8'));
     for(const optimization of ['O0','O2']) {
       const binary=path.join(directory,name+'.out');
@@ -41,7 +40,12 @@ try {
     await runWasm(name,'native compiler/Wasm');
     if(process.argv.includes('--shipped')) {
       const request=path.join(directory,'request.json');
-      await fs.writeFile(request,JSON.stringify({sources:{[entry]:source},jobs:[{entry,kind:'wasm',output:name+'.wasm'}]}));
+      const sources={};
+      const folder=path.posix.dirname(entry);
+      for(const file of await fs.readdir(path.join(root,folder))) {
+        if(file.endsWith('.dl')) sources[folder+'/'+file]=await fs.readFile(path.join(root,folder,file),'utf8');
+      }
+      await fs.writeFile(request,JSON.stringify({sources,jobs:[{entry,kind:'wasm',output:name+'.wasm'}]}));
       // Include cold startup of the shipped LLVM/Wasm compiler. On one CPU,
       // the previous compiler already takes about 32 seconds for workspace edits.
       execFileSync(process.execPath,[path.join(root,'scripts/compile_project.mjs'),request,directory],{cwd:root,stdio:'inherit',timeout:60000});

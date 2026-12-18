@@ -1,4 +1,4 @@
-lib/std.dl:9-46: Error: Variable 'value' cannot change type from a 32-bit integer to a 64-bit floating-point number
+lib/std.dl:9-46: Error: Variable 'target' cannot change type from a 32-bit integer to a 64-bit floating-point number
   note: while inferring intrinsic 'assign' in '@intrinsic("assign", variable, value)' with arguments [a 32-bit integer, a 64-bit floating-point number] -> an unresolved value lib/std.dl:9-46
-  note: while inferring call 'set target to target + value' with arguments [a 32-bit integer, a 64-bit floating-point number] -> an unresolved value lib/std.dl:3-31
+  note: while inferring call 'set target to target + value' with arguments [a 32-bit integer, a 64-bit floating-point number] -> an unresolved value lib/std.dl:29-57
   note: while inferring call 'add 0.5 to value' with arguments [a 64-bit floating-point number, a 32-bit integer] -> an unresolved value tests/integration/stable_variable_type/main.dl:1-17

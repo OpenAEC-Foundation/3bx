@@ -1,0 +1,2 @@
+these functions are local:
+    @intrinsic("return", 0)

@@ -70,24 +70,6 @@ static int getRefinedClassInstantiationIndex(
 	return existingIndex;
 }
 
-static void recordParameterOutputType(InferenceContext &context, Variable *variable) {
-	if (!variableIsCurrentInstantiationParameter(context, variable))
-		return;
-	auto parameter = context.currentInstantiation->parameterTypesByName.find(variable->name);
-	requireCompilerInvariant(
-		parameter != context.currentInstantiation->parameterTypesByName.end(),
-		"current instantiation parameter is missing its input type"
-	);
-	if (context.trial) {
-		requireCompilerInvariant(context.trialJournal, "trial parameter refinement requires a rollback journal");
-		context.trialJournal->recordInstantiationWrite(context.currentInstantiation);
-	}
-	if (variable->type == parameter->second)
-		context.currentInstantiation->parameterOutputTypesByName.erase(variable->name);
-	else
-		context.currentInstantiation->parameterOutputTypesByName[variable->name] = variable->type;
-}
-
 #include "storage_type_refinement.inl"
 
 static bool refineStorageExpressionType(

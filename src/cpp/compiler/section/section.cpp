@@ -169,6 +169,8 @@ Section *Section::createSection(ParseContext &context, CodeLine *line) {
 	if (newSection) {
 		newSection->isFlex = isFlex;
 		auto *definition = static_cast<DefinitionSection *>(newSection);
+		if (line->groupedLocal)
+			localModifier = Range(line, line->patternText);
 		definition->localModifier = localModifier;
 		definition->publicModifier = publicModifier;
 		newSection->isExposed = isExposed;

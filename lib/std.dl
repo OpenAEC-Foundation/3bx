@@ -168,6 +168,11 @@ to destroy the first {integer:count} [item|items] in data:
         destroy the value at (data + index)
 
 the element at {index} in {aggregate} means: @intrinsic("extract element", aggregate, index)
+function unpack aggregate into {arguments:targets}:
+    replacement:
+        @intrinsic("store", {source}, aggregate)
+        for each {target} at {index} in targets:
+            set target to the element at index in source
 the aggregate formed by replacing element {index} in {aggregate} with {value} means: @intrinsic("insert element", aggregate, index, value)
 the item at index in address means: @intrinsic("dereference", address + index)
 the item at index in {an argument pack:values} means: @intrinsic("extract element", values, index)
@@ -373,32 +378,25 @@ function the bitwise inverse of value:
     execute:
         return @intrinsic("bitwise not", value)
 
-function multiply value by factor:
-	replacement:
-		set value to value * factor
-function divide value by divisor:
-	replacement:
-		set value to value / divisor
-function add value to target:
-	replacement:
-		set target to target + value
+in these functions, for each target and each value:
+    to divide target by value: set target to target / value
+    to multiply target by value: set target to target * value
+    to add value to target: set target to target + value
+    to subtract value from target: set target to target - value
+
 function add value:
     replacement:
         set the subject to it + value
-function add {arguments:values} to target:
-    replacement:
-        @intrinsic("store", {destination}, @intrinsic("address of", target))
-        for each {value} in values:
-            add value to @intrinsic("dereference", destination)
-function subtract value from target:
-	replacement:
-		set target to target - value
-function increment value:
-	replacement:
-		set value to value + 1
-function decrement value:
-	replacement:
-		set value to value - 1
+
+in these functions, for each target:
+    to increment target: set target to target + 1
+    to decrement target: set target to target - 1
+    to clamp target between {low} and {high}:
+        if target < low:
+            set target to low
+        if target > high:
+            set target to high
+
 # Shared IEEE bounds and angular constants. CPU literals are binary64; GPU
 # literals use the target's normal floating-point precision.
 the largest 64 bit floating-point number means: 1.7976931348623157e308 as a 64 bit floating-point number
@@ -410,13 +408,6 @@ to get {floating-point number:value} is finite:
     return (value - value) = 0.0
 
 # --- Clamping ---
-
-function clamp value between low and high:
-	replacement:
-		if value < low:
-			set value to low
-		if value > high:
-			set value to high
 
 to get [{a number:value} clamped between {a number:low} and {a number:high}|{a number:value} limited to {a number:low} through {a number:high}]:
     return @intrinsic("min", @intrinsic("max", value, low), high)
@@ -695,6 +686,27 @@ flex section for each item [at index|] in values:
         loop index from 0 to the length of collection:
             @intrinsic("store", item, the item at index in collection)
             execute the body
+
+# Grouped actions retain the caller's writable targets. Evaluate each input
+# once before applying it to every destination, even if an input aliases one.
+flex section for each target among {arguments:targets}:
+    replacement:
+        for each target in targets:
+            execute the body
+
+flex section for each target among {arguments:targets} and each value among {arguments:values}:
+    replacement:
+        if (the length of targets) = 1:
+            for each {place} in targets:
+                @intrinsic("store", {destination}, @intrinsic("address of", place))
+                for each target among @intrinsic("dereference", destination):
+                    for each value in values:
+                        execute the body
+        else:
+            for each {input} in values:
+                @intrinsic("store", value, input)
+                for each target in targets:
+                    execute the body
 
 flex section for each item [at index|] in values backwards:
     replacement:

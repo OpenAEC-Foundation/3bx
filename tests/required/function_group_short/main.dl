@@ -1,0 +1,17 @@
+flex section while condition:
+    replacement: @intrinsic("loop while", condition)
+flex section for each item among values:
+    replacement:
+        @intrinsic("store", position, 0)
+        while @intrinsic("less than", position, @intrinsic("type extent", values, 0)):
+            @intrinsic("store", item, @intrinsic("extract element", values, position))
+            @intrinsic("execute body")
+            @intrinsic("store", position, @intrinsic("add", position, 1))
+
+in these, for each digit:
+    to record digit in total:
+        @intrinsic("store", total, @intrinsic("add", @intrinsic("multiply", total, 10), digit))
+
+@intrinsic("store", total, 0)
+record 4 and 2 in total
+@intrinsic("return", @intrinsic("subtract", total, 42))

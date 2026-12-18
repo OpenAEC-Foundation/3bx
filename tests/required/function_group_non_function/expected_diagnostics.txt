@@ -1,0 +1,1 @@
+tests/required/function_group_non_function/main.dl:5-28: Error: A function group requires an indented function declaration

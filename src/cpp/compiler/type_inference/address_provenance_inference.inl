@@ -350,6 +350,8 @@ static void noteAddressTargetWrite(InferenceContext &context, const VariableStor
 	Variable *variable = variableForAddressTarget(target);
 	if (variable && variable->isGlobal)
 		context.noteWrittenGlobalReference(target.definition);
+	else if (variable)
+		recordParameterOutputType(context, variable, true);
 }
 
 static void addUnknownAddressUniverse(InferenceContext &context, VariableStorageSet &targets) {

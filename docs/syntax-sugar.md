@@ -63,6 +63,58 @@ The following examples give exact savings for each form. `⏎` denotes one LF ne
 
 `x mod y`, `x modulo y` and `x % y` have the same remainder operation. Grouped assignment evaluates its right-hand value once, then assigns that value to each target. Grouped append preserves item order. It evaluates its destination once. Grouped addition also evaluates its destination once, then invokes the ordinary scalar `add` definition for each item, preserving custom overloads.
 
+## Grouped actions
+
+Write the operation once for a single argument. The group header names the
+parameters that can also take a comma-separated list of arguments.
+Both `in these functions,` and the shorter `in these,` introduce an iteration
+clause. The declarations inside keep their ordinary `to` syntax.
+
+```dynlex
+import lib/std.dl
+
+in these functions, for each target and each value:
+    to shift target by value: set target to target * 10 + value
+    to deposit value into target: add value to target
+
+set x to 1
+set y to 2
+shift x and y by 3 and 4
+print lines x and y
+```
+
+This prints 134 and 234. The standard library applies 3 to x and y, then
+4 to x and y. It evaluates each input once, so `add x to x and y` uses
+the original x twice. Each call resolves the scalar operation using the
+individual arguments' types. For a single destination and several inputs,
+the section resolves the destination once, even for an indexed expression.
+With multiple destinations, it visits them left to right for each input.
+
+Iteration applies to actions with one pattern and single-word iterator names.
+Declare one or two iterators with the standard library, or nest groups to
+compose additional loops. A runtime collection passed as a single argument
+keeps its scalar behavior. The list in a grouped call is an argument pack,
+so the compiler expands the calls without a runtime loop.
+
+A group can also use one iterator. Parameters outside the iteration can
+be shared across all calls. Give a shared input an explicit capture such
+as `{limit}` to evaluate it once before iteration.
+
+```dynlex
+in these local functions, for each item:
+    to cap item at {limit}:
+        if item > limit:
+            set item to limit
+```
+
+See [function groups](scope_rules.md#function-groups) for file visibility.
+The iteration phrase resolves to a section defined in DynLex. For example,
+`for each item` supplies the iterator and its argument pack to the section
+`for each item among items`. A section can choose its own ordering. A
+single argument still selects the original scalar action.
+
+## Argument packs
+
 Argument packs use this literal declaration syntax:
 
 ```dl

@@ -11,15 +11,47 @@ if this is a vertex shader:
     set position to the vertex input named "position" at location 0 of type an aggregate of 4 floating-point number values
     set material to the vertex input named "material" at location 1 of type an unsigned 32 bit integer
     set the flat shader interpolant named "material" at location 3 to material
-    set the output position with x (the element at 0 in position), y (the element at 1 in position), z (the element at 2 in position) and w (the element at 3 in position)
+    unpack position into clipX, clipY, clipZ and clipW
+    set the output position with x clipX, y clipY, z clipZ and w clipW
 
 if this is a fragment shader:
     set material to the flat shader interpolant named "material" at location 3 of type an unsigned 32 bit integer
     set shade to 0.25
     if material = 1 and the fragment is front facing:
         set shade to 0.75
-    set the fragment color with a red channel of shade, a green channel of shade, a blue channel of shade and an alpha channel of 1.0
+    set the fragment color to shade, shade and shade
 ```
+
+## Working with several components
+
+`unpack` reads consecutive components starting at zero. You can leave off
+trailing components, for example to read RGB from an RGBA sample.
+`set the fragment color to red, green and blue` writes opaque RGB.
+Use the named channel form for an explicit alpha value.
+
+```dynlex
+import lib/shader_art.dl
+
+set packed to [127.0, 0.0, 63.5, 1.0] as an aggregate of 4 floating-point number values
+unpack packed into red, green and blue
+divide red, green and blue by 127.0
+set sky to [0.2, 0.4, 0.8] as an aggregate of 3 floating-point number values
+blend red, green and blue toward sky by 0.25
+multiply red, green and blue by 1.2
+clamp red, green and blue between 0.0 and 1.0
+```
+
+`blend` comes from `lib/shader_art.dl`. A weight of zero keeps each original
+channel and a weight of one takes the corresponding component from the sample.
+
+`unpack` and grouped arithmetic come from `lib/std.dl` and also work outside
+shaders. They evaluate shared inputs once before updating targets from left to right.
+For example, `add x to x and y` adds the original x to both variables.
+`add x and y to total` adds two values to one variable. You can also write
+`subtract margin from width and height`, `increment row and column` and
+`decrement lives and attempts`.
+
+## Interpolation
 
 Use `smooth shader interpolant` (also spelled `perspective shader interpolant`)
 for perspective-correct floating-point values and `flat shader interpolant` for

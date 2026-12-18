@@ -38,6 +38,13 @@ dynlex options:
             classes: "classes are local"
             sections: "sections are local"
             conversions: "conversions are local"
+    function groups:
+        local: "these functions are local"
+        transform: "in these functions,"
+        short transform: "in these,"
+        local transform: "in these local functions,"
+        binding: "each"
+        source: "among"
     shorthand definitions:
         action: "to"
         value: "to get"
@@ -53,6 +60,11 @@ dynlex options:
         after: "after"
         associativity: "associativity"
     messages:
+        expected grouped function: "A function group requires an indented function declaration"
+        expected group binding: "Expected a parameter after '{binding}' in this function group"
+        unknown group parameter: "This function has no parameter named '{name}'"
+        duplicate group parameter: "The parameter '{name}' is already bound by this group"
+        expected grouped action: "Iteration requires an action with a single function pattern"
         could not import main file: "couldn't import main file: {path}"
         cyclic run dependency: "Cyclic run dependency: {path}"
         failed to build run target: "Failed to build run target: {path}"

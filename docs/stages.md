@@ -200,6 +200,18 @@ indentation and source slices preserve the authored nesting and diagnostic locat
 `flex` and `flex function` declare the same kind of replacement pattern for commands and expressions.
 `flex section` declares a pattern that can use the caller's indented body.
 
+Function groups operate on normalized declarations before section analysis.
+The source transform retains the authored scalar declaration and maps a local
+group to the same visibility rule as a local modifier. For an iteration clause
+it adds one replacement overload with argument packs at the named captures.
+Each binding in the clause supplies an iterator and its pack to an ordinary
+section pattern. That section controls ordering, evaluation and repetition
+through the existing static loop and body expansion rules. The generated
+call uses ordinary scalar overload resolution. Nested clauses wrap the call
+in source order. The group spelling and binding markers are configured in
+`lib/config.dl`. Group normalization runs on both fresh and restored source
+chunks, retaining source slices and alignment of section-line metadata.
+
 A class can declare fields directly in its body. Direct field lines use the same comma-separated member
 grammar and type resolution as lines inside `members:`.
 
@@ -740,6 +752,11 @@ retained inference snapshots therefore preserve independent conditions and condi
 A section flex replacement is executed line by line in source order during inference, compile-time execution, and code generation. `execute body` transfers execution to the caller body at that exact point; if neither an outcome nor an executed `execute body` consumes it, the caller body executes after the replacement. Variables introduced by the active replacement scopes are bound structurally while the caller body runs, then those bindings end when control returns to the replacement. Every flex invocation allocates unbound runtime locals in its declaration scope as well as its replacement scopes. An optional parameter absent from the selected pattern path has local storage when the replacement assigns it; allocation supplies no initial value. Bound parameters continue to refer to caller arguments. Managed locals are released when their owning invocation ends. These rules use the already-selected flex definition, inferred replacement body, and section ownership stacks. They do not rediscover behavior from pattern text.
 
 We track each variable that could possibly be a constant. A variable reference can be constant. Constant means compile-time-known here. It does not guarantee that the value does not change later. Execution-state maps retain an explicit unknown entry after a write or control-flow merge invalidates a previously known value, so an older expression value cannot reappear as the current variable value.
+
+The output map of a function instantiation records writes through reference
+parameters even when their types stay the same. An impure call invalidates the
+corresponding caller storage, so a loop counter changed by the call loses
+its previous constant value. Type refinements propagate through the same map.
 
 The same execution walk records pointer facts. Address provenance retains a set of possible variable-storage targets,
 an explicit null alternative, static literal storage, and whether other origins are unknown. A null pointer and a value
