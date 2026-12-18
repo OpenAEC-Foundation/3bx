@@ -1,0 +1,34 @@
+import ./studio_typing.dl
+
+to get [the simulated edit with seed] {integer:seed}:
+    set writer to a Studio typist at "normal" with seed seed
+    set source to the string form of "set guests to 6 and split the rent among friends"
+    set strokes to the keystrokes for source by (the address of writer) at (writer's interval)
+    set buffer and trace to the string form of ""
+    set fixes to 0
+    for each stroke in strokes:
+        set trace to trace + (formatted "{stroke's key}/{stroke's pause} ")
+        require (stroke's pause > 0) reporting "A keystroke needs a delay"
+        if stroke's key = "BackSpace":
+            require (buffer's length > 0) reporting "Correction before the first letter"
+            set buffer to the substring of buffer from 0 spanning (buffer's length - 1) bytes
+            increment fixes
+        else:
+            set buffer to buffer + (stroke's key)
+    free strokes
+    require (buffer = source) reporting "Backspacing and retyping must restore the intended program"
+    require (1 <= fixes <= 4) reporting "Expected an occasional typo"
+    return trace
+
+loop seed from 1 to 101:
+    set observer to a Studio typist at "slow" with seed seed
+    set strokes to the keystrokes for (the string form of "pri") by (the address of observer) at (observer's interval)
+    for each stroke in strokes:
+        require (stroke's pause >= 200) reporting "Slow typing must leave room for the editor's 120 ms delay and paint."
+    free strokes
+    set trace to the simulated edit with seed seed
+    require (trace = (the simulated edit with seed seed)) reporting "Identical seeds must replay identical edits and delays"
+    require (trace != (the simulated edit with seed (seed + 1))) reporting "Different seeds must vary the edit"
+    require ((a nearby key for (the string form of "a")) = "s") reporting "A must not wrap to another row"
+    require ((a nearby key for (the string form of "0")) = "9") reporting "Zero must stay on the number row"
+print line "Verified typing and recovery for 100 seeds."

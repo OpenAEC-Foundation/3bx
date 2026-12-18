@@ -77,6 +77,57 @@ to include optimization of application libraries. Required fixtures retain their
 10-second default (20 seconds on Windows). Fixture-specific compilation budgets
 still apply through `compile_timeout_seconds.txt`.
 
+### Replay a Studio editing session
+
+On Linux, build the local website with Studio and run these commands from the
+DynLex checkout. The replay uses Google Chrome, Xvfb, xvfb-run, xauth, xdotool,
+xclip, FFmpeg and timeout. Live viewing also uses ffplay and mkfifo.
+
+```bash
+./build/dynlex scripts/browser_test_server.dl -o build/fixture-server
+./build/dynlex scripts/studio_replay.dl -o build/studio-replay
+./build/studio-replay --watch --speed slow --seed 8
+```
+
+By default the replay serves `../dynlex-website/build/site` on loopback.
+Use `--site PATH` for another build containing `ide/index.html`. Chrome runs
+muted with a fresh profile and private display and clipboard. Omit `--watch`
+to run entirely in the background. The viewer only displays the replay.
+
+Both scenarios edit the starter program, accept completions with Tab and
+the mouse, check two runs using Copy output and verify the finished source.
+The tickets replay also presses Enter with suggestions open, indents with
+Tab and undoes both edits before finishing the word.
+They use desktop input at both sizes. Screen positions and brightness checks
+target the default Studio layout and theme.
+
+- [`--scenario rental`](scripts/studio_trip.dl) is the default. Change the
+  group size after resizing from 1280×900 to 390×844 and check that each
+  person's share changes from 160 to 120.
+- [`--scenario tickets`](scripts/studio_tickets.dl) calculates concert
+  proceeds. Finish a long expression in the narrow editor, open suggestions
+  with Ctrl+Space, then change attendance and return to the desktop layout.
+  The expected proceeds change from 240 to 300.
+
+Choose `--speed fast`, `normal` or `slow` for base delays of 35, 90 or 350 ms.
+Slow is the default. In the slow rental replay, the typist pauses for 650 ms
+after each letter of `pri`, `rent` and `guests`. The replay samples the first
+menu row on screen and logs elapsed time within the word and potential keys
+saved after paying for Tab. These checkpoints use exact prefixes. Elsewhere
+the typist still varies speed and makes mistakes. The checks expect the menu
+to appear after two letters and disappear when only one letter remains.
+The times include screen capture and are not measurements of server latency.
+Omit `--seed` for a time-based seed. Reuse the printed seed and speed on the
+same system to repeat the intended keystrokes, pauses and mistakes. Browser
+rendering and compilation times can change how long the replay waits. The
+[typing code](scripts/studio_typing.dl) varies the rhythm, hits adjacent
+QWERTY keys and backspaces one or two characters before retyping. Some runs
+click Find beside Run and recover with Escape. Completion and output timeouts
+save a screenshot in the working directory and exit with an error.
+
+To check the typing and correction sequences without opening Chrome, run
+`./build/dynlex run scripts/test_studio_typing.dl`.
+
 ## Browser Compiler
 
 DynLex can be built as a browser-hosted compiler module (`dynlex_web.js/.wasm`).
